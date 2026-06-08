@@ -14,7 +14,296 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      addresses: {
+        Row: {
+          created_at: string
+          full_address: string
+          geocode_status: Database["public"]["Enums"]["geocode_status_enum"]
+          id: string
+          lat: number | null
+          lng: number | null
+          normalized_address: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          full_address: string
+          geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
+          id?: string
+          lat?: number | null
+          lng?: number | null
+          normalized_address: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          full_address?: string
+          geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
+          id?: string
+          lat?: number | null
+          lng?: number | null
+          normalized_address?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      operational_visits: {
+        Row: {
+          address_id: string
+          cod_summary: string | null
+          contract_number: string | null
+          created_at: string
+          end_time: string | null
+          id: string
+          source_rule: Database["public"]["Enums"]["visit_source_rule_enum"]
+          start_time: string | null
+          technician_id: string
+          total_service_orders: number
+          visit_date: string
+          work_order: string | null
+        }
+        Insert: {
+          address_id: string
+          cod_summary?: string | null
+          contract_number?: string | null
+          created_at?: string
+          end_time?: string | null
+          id?: string
+          source_rule: Database["public"]["Enums"]["visit_source_rule_enum"]
+          start_time?: string | null
+          technician_id: string
+          total_service_orders?: number
+          visit_date: string
+          work_order?: string | null
+        }
+        Update: {
+          address_id?: string
+          cod_summary?: string | null
+          contract_number?: string | null
+          created_at?: string
+          end_time?: string | null
+          id?: string
+          source_rule?: Database["public"]["Enums"]["visit_source_rule_enum"]
+          start_time?: string | null
+          technician_id?: string
+          total_service_orders?: number
+          visit_date?: string
+          work_order?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "operational_visits_address_id_fkey"
+            columns: ["address_id"]
+            isOneToOne: false
+            referencedRelation: "addresses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "operational_visits_technician_id_fkey"
+            columns: ["technician_id"]
+            isOneToOne: false
+            referencedRelation: "technicians"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      raw_attendances: {
+        Row: {
+          address_id: string | null
+          cod: string
+          contract_number: string | null
+          destination_address: string
+          end_time: string | null
+          id: string
+          imported_at: string
+          normalized_address: string
+          registration_date: string
+          service_order: string
+          start_time: string | null
+          technician_id: string
+          technician_name_original: string
+          work_order: string | null
+        }
+        Insert: {
+          address_id?: string | null
+          cod: string
+          contract_number?: string | null
+          destination_address: string
+          end_time?: string | null
+          id?: string
+          imported_at?: string
+          normalized_address: string
+          registration_date: string
+          service_order: string
+          start_time?: string | null
+          technician_id: string
+          technician_name_original: string
+          work_order?: string | null
+        }
+        Update: {
+          address_id?: string | null
+          cod?: string
+          contract_number?: string | null
+          destination_address?: string
+          end_time?: string | null
+          id?: string
+          imported_at?: string
+          normalized_address?: string
+          registration_date?: string
+          service_order?: string
+          start_time?: string | null
+          technician_id?: string
+          technician_name_original?: string
+          work_order?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "raw_attendances_address_id_fkey"
+            columns: ["address_id"]
+            isOneToOne: false
+            referencedRelation: "addresses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "raw_attendances_technician_id_fkey"
+            columns: ["technician_id"]
+            isOneToOne: false
+            referencedRelation: "technicians"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      route_waypoints: {
+        Row: {
+          created_at: string
+          exclusion_reason: string | null
+          id: string
+          is_excluded: boolean
+          manually_reordered: boolean
+          operational_visit_id: string
+          route_id: string
+          sequence_number: number
+        }
+        Insert: {
+          created_at?: string
+          exclusion_reason?: string | null
+          id?: string
+          is_excluded?: boolean
+          manually_reordered?: boolean
+          operational_visit_id: string
+          route_id: string
+          sequence_number: number
+        }
+        Update: {
+          created_at?: string
+          exclusion_reason?: string | null
+          id?: string
+          is_excluded?: boolean
+          manually_reordered?: boolean
+          operational_visit_id?: string
+          route_id?: string
+          sequence_number?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "route_waypoints_operational_visit_id_fkey"
+            columns: ["operational_visit_id"]
+            isOneToOne: false
+            referencedRelation: "operational_visits"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "route_waypoints_route_id_fkey"
+            columns: ["route_id"]
+            isOneToOne: false
+            referencedRelation: "routes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      routes: {
+        Row: {
+          created_at: string
+          home_address_snapshot: string
+          home_lat_snapshot: number | null
+          home_lng_snapshot: number | null
+          id: string
+          is_manual: boolean
+          route_date: string
+          technician_id: string
+          total_km: number | null
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          home_address_snapshot: string
+          home_lat_snapshot?: number | null
+          home_lng_snapshot?: number | null
+          id?: string
+          is_manual?: boolean
+          route_date: string
+          technician_id: string
+          total_km?: number | null
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          home_address_snapshot?: string
+          home_lat_snapshot?: number | null
+          home_lng_snapshot?: number | null
+          id?: string
+          is_manual?: boolean
+          route_date?: string
+          technician_id?: string
+          total_km?: number | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "routes_technician_id_fkey"
+            columns: ["technician_id"]
+            isOneToOne: false
+            referencedRelation: "technicians"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      technicians: {
+        Row: {
+          base_address: string | null
+          created_at: string
+          geocode_status: Database["public"]["Enums"]["geocode_status_enum"]
+          id: string
+          lat: number | null
+          lng: number | null
+          normalized_name: string
+          technician_name: string
+          updated_at: string
+        }
+        Insert: {
+          base_address?: string | null
+          created_at?: string
+          geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
+          id?: string
+          lat?: number | null
+          lng?: number | null
+          normalized_name: string
+          technician_name: string
+          updated_at?: string
+        }
+        Update: {
+          base_address?: string | null
+          created_at?: string
+          geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
+          id?: string
+          lat?: number | null
+          lng?: number | null
+          normalized_name?: string
+          technician_name?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
@@ -23,7 +312,8 @@ export type Database = {
       [_ in never]: never
     }
     Enums: {
-      [_ in never]: never
+      geocode_status_enum: "pending" | "success" | "failed" | "manual"
+      visit_source_rule_enum: "wo_grouping" | "composite_grouping"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -150,6 +440,9 @@ export type CompositeTypes<
 
 export const Constants = {
   public: {
-    Enums: {},
+    Enums: {
+      geocode_status_enum: ["pending", "success", "failed", "manual"],
+      visit_source_rule_enum: ["wo_grouping", "composite_grouping"],
+    },
   },
 } as const
