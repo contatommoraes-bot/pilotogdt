@@ -1,0 +1,240 @@
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
+import { useState } from "react";
+import * as XLSX from "xlsx";
+import { supabase } from "@/integrations/supabase/client";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import {
+  importAttendances,
+  type RawExcelRow,
+  type ImportReport,
+} from "@/lib/api/import-attendances.functions";
+
+export const Route = createFileRoute("/_authenticated/import")({
+  ssr: false,
+  component: ImportPage,
+});
+
+const HEADER_MAP: Record<keyof RawExcelRow, string[]> = {
+  data_cadastro: ["data cadastro", "data de cadastro", "datacadastro"],
+  tecnico: ["técnico", "tecnico"],
+  wo: ["wo", "work order", "ordem", "ordem de servico"],
+  os: ["os", "ordem de serviço", "service order"],
+  contrato: ["contrato", "contract", "numero contrato", "número do contrato"],
+  cod: ["cod"],
+  endereco: ["endereço", "endereco", "destino", "endereço destino"],
+  inicio: ["início", "inicio", "hora inicio", "start"],
+  fim: ["fim", "hora fim", "end"],
+};
+
+function normalizeHeader(h: string): string {
+  return h
+    .toString()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
+}
+
+function buildHeaderIndex(headers: string[]): Record<keyof RawExcelRow, number | null> {
+  const normalized = headers.map(normalizeHeader);
+  const out: Record<string, number | null> = {};
+  for (const key of Object.keys(HEADER_MAP) as (keyof RawExcelRow)[]) {
+    const aliases = HEADER_MAP[key].map(normalizeHeader);
+    const idx = normalized.findIndex((h) => aliases.includes(h));
+    out[key] = idx === -1 ? null : idx;
+  }
+  return out as Record<keyof RawExcelRow, number | null>;
+}
+
+function excelSerialToDate(serial: number): string {
+  // Excel date serial (1900-based, com bug do 1900 leap)
+  const ms = Math.round((serial - 25569) * 86400 * 1000);
+  const d = new Date(ms);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function excelFractionToTime(fraction: number): string {
+  const totalSec = Math.round(fraction * 86400);
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function cellToString(v: unknown, kind: "date" | "time" | "text"): string | null {
+  if (v === null || v === undefined || v === "") return null;
+  if (typeof v === "number") {
+    if (kind === "date") return excelSerialToDate(v);
+    if (kind === "time") {
+      const frac = v - Math.floor(v);
+      return excelFractionToTime(frac >= 0 ? frac : v);
+    }
+    return String(v);
+  }
+  return String(v).trim();
+}
+
+function ImportPage() {
+  const navigate = useNavigate();
+  const importFn = useServerFn(importAttendances);
+  const [file, setFile] = useState<File | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [report, setReport] = useState<ImportReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
+
+  async function handleImport(e: React.FormEvent) {
+    e.preventDefault();
+    if (!file) return;
+    setLoading(true);
+    setError(null);
+    setReport(null);
+    setWarnings([]);
+
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: "array", cellDates: false });
+      const sheetName = wb.SheetNames[0];
+      const sheet = wb.Sheets[sheetName];
+      const aoa = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: true, defval: null });
+
+      if (aoa.length < 2) {
+        setError("Planilha vazia ou sem dados.");
+        setLoading(false);
+        return;
+      }
+
+      const headers = (aoa[0] as unknown[]).map((h) => (h ?? "").toString());
+      const idx = buildHeaderIndex(headers);
+
+      const missing = (Object.keys(idx) as (keyof RawExcelRow)[]).filter(
+        (k) => idx[k] === null && k !== "os" && k !== "wo" && k !== "contrato",
+      );
+      if (missing.length > 0) {
+        setError(`Cabeçalhos obrigatórios não encontrados: ${missing.join(", ")}`);
+        setLoading(false);
+        return;
+      }
+
+      const rows: RawExcelRow[] = [];
+      for (let i = 1; i < aoa.length; i++) {
+        const r = aoa[i] as unknown[];
+        if (!r || r.every((c) => c === null || c === "")) continue;
+        rows.push({
+          data_cadastro: cellToString(idx.data_cadastro != null ? r[idx.data_cadastro] : null, "date"),
+          tecnico: cellToString(idx.tecnico != null ? r[idx.tecnico] : null, "text"),
+          wo: cellToString(idx.wo != null ? r[idx.wo] : null, "text"),
+          os: cellToString(idx.os != null ? r[idx.os] : null, "text"),
+          contrato: cellToString(idx.contrato != null ? r[idx.contrato] : null, "text"),
+          cod: cellToString(idx.cod != null ? r[idx.cod] : null, "text"),
+          endereco: cellToString(idx.endereco != null ? r[idx.endereco] : null, "text"),
+          inicio: cellToString(idx.inicio != null ? r[idx.inicio] : null, "time"),
+          fim: cellToString(idx.fim != null ? r[idx.fim] : null, "time"),
+        });
+      }
+
+      const result = await importFn({ data: { rows } });
+      setReport(result);
+      if (result.invalidRowsDiscarded > 0) {
+        setWarnings([`${result.invalidRowsDiscarded} linha(s) descartada(s) por dados estruturais obrigatórios faltando (técnico, endereço, data ou COD).`]);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSignOut() {
+    await supabase.auth.signOut();
+    navigate({ to: "/auth" });
+  }
+
+  return (
+    <div className="min-h-screen bg-background">
+      <header className="border-b">
+        <div className="mx-auto flex max-w-4xl items-center justify-between px-6 py-4">
+          <h1 className="text-lg font-semibold">GDT v2 — Importação</h1>
+          <Button variant="ghost" size="sm" onClick={handleSignOut}>Sair</Button>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-4xl space-y-6 px-6 py-8">
+        <Card>
+          <CardHeader>
+            <CardTitle>Importar planilha Connect/TOA</CardTitle>
+            <CardDescription>
+              O arquivo é processado linha a linha. Registros com COD vazio, "-" ou
+              "0 - CONTRATO DESATRIBUÍDO" são descartados. Duplicatas (mesmo hash) são ignoradas.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={handleImport} className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="file">Arquivo (.xlsx)</Label>
+                <Input
+                  id="file"
+                  type="file"
+                  accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                  onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                />
+              </div>
+              <Button type="submit" disabled={!file || loading}>
+                {loading ? "Importando..." : "Importar"}
+              </Button>
+            </form>
+            {error && <p className="mt-4 text-sm text-destructive">{error}</p>}
+          </CardContent>
+        </Card>
+
+        {report && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Relatório da importação</CardTitle>
+              <CardDescription>Processado em {(report.durationMs / 1000).toFixed(2)}s</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <dl className="grid grid-cols-2 gap-4 text-sm">
+                <Stat label="Total de linhas do Excel" value={report.totalRows} />
+                <Stat label="Importadas" value={report.imported} highlight />
+                <Stat label="Ignoradas (duplicidade)" value={report.duplicatesIgnored} />
+                <Stat label="Descartadas (COD inválido)" value={report.invalidCodDiscarded} />
+                <Stat label="Descartadas (linha inválida)" value={report.invalidRowsDiscarded} />
+                <Stat label="Técnicos criados" value={report.techniciansCreated} />
+              </dl>
+              {report.techniciansCreatedNames.length > 0 && (
+                <div className="mt-6">
+                  <h4 className="mb-2 text-sm font-medium">Novos técnicos criados:</h4>
+                  <ul className="list-inside list-disc text-sm text-muted-foreground">
+                    {report.techniciansCreatedNames.map((n) => (
+                      <li key={n}>{n}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {warnings.map((w, i) => (
+                <p key={i} className="mt-4 text-sm text-amber-600">{w}</p>
+              ))}
+            </CardContent>
+          </Card>
+        )}
+      </main>
+    </div>
+  );
+}
+
+function Stat({ label, value, highlight }: { label: string; value: number; highlight?: boolean }) {
+  return (
+    <div className="rounded-lg border p-3">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className={`mt-1 text-2xl font-semibold ${highlight ? "text-primary" : ""}`}>{value}</dd>
+    </div>
+  );
+}

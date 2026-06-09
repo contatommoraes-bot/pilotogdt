@@ -110,6 +110,7 @@ export type Database = {
       raw_attendances: {
         Row: {
           address_id: string | null
+          attendance_hash: string
           cod: string
           contract_number: string | null
           destination_address: string
@@ -126,6 +127,7 @@ export type Database = {
         }
         Insert: {
           address_id?: string | null
+          attendance_hash: string
           cod: string
           contract_number?: string | null
           destination_address: string
@@ -142,6 +144,7 @@ export type Database = {
         }
         Update: {
           address_id?: string | null
+          attendance_hash?: string
           cod?: string
           contract_number?: string | null
           destination_address?: string

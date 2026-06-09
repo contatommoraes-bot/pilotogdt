@@ -1,0 +1,278 @@
+import { createServerFn } from "@tanstack/react-start";
+import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+
+/**
+ * Linha bruta vinda do Excel já com os campos mapeados pelos
+ * cabeçalhos esperados do Connect/TOA.
+ */
+export type RawExcelRow = {
+  data_cadastro: string | null; // pode vir como texto "dd/mm/yyyy" ou yyyy-mm-dd
+  tecnico: string | null;
+  wo: string | null;
+  os: string | null;
+  contrato: string | null;
+  cod: string | null;
+  endereco: string | null;
+  inicio: string | null; // "HH:MM" ou "HH:MM:SS"
+  fim: string | null;
+};
+
+export type ImportReport = {
+  totalRows: number;
+  imported: number;
+  duplicatesIgnored: number;
+  invalidCodDiscarded: number;
+  invalidRowsDiscarded: number;
+  techniciansCreated: number;
+  techniciansCreatedNames: string[];
+  durationMs: number;
+};
+
+const INVALID_COD_VALUES = new Set([
+  "",
+  "-",
+  "0 - CONTRATO DESATRIBUÍDO",
+  "0 - CONTRATO DESATRIBUIDO",
+]);
+
+const norm = (s: string | null | undefined) =>
+  (s ?? "").toString().trim().toUpperCase();
+
+/** Converte "02/05/2026" ou "2026-05-02" ou Date string em YYYY-MM-DD. */
+function parseDate(v: string | null): string | null {
+  if (!v) return null;
+  const s = v.toString().trim();
+  if (!s) return null;
+  // dd/mm/yyyy
+  const br = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (br) {
+    const [, d, m, y] = br;
+    return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+  }
+  // yyyy-mm-dd
+  const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (iso) {
+    const [, y, m, d] = iso;
+    return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+  }
+  // tentativa final via Date
+  const dt = new Date(s);
+  if (!isNaN(dt.getTime())) {
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, "0");
+    const d = String(dt.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+  return null;
+}
+
+/** Converte "HH:MM" ou "HH:MM:SS" em "HH:MM:SS" (ou null). */
+function parseTime(v: string | null): string | null {
+  if (v === null || v === undefined) return null;
+  const s = v.toString().trim();
+  if (!s) return null;
+  const m = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (!m) return null;
+  const [, h, mi, se] = m;
+  return `${h.padStart(2, "0")}:${mi}:${se ?? "00"}`;
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const buf = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest("SHA-256", buf);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+export const importAttendances = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data: { rows: RawExcelRow[] }) => {
+    if (!data || !Array.isArray(data.rows)) {
+      throw new Error("rows deve ser um array");
+    }
+    return data;
+  })
+  .handler(async ({ data, context }) => {
+    const t0 = Date.now();
+    const { supabase } = context;
+    const rows = data.rows;
+
+    const report: ImportReport = {
+      totalRows: rows.length,
+      imported: 0,
+      duplicatesIgnored: 0,
+      invalidCodDiscarded: 0,
+      invalidRowsDiscarded: 0,
+      techniciansCreated: 0,
+      techniciansCreatedNames: [],
+      durationMs: 0,
+    };
+
+    // 1) Filtra por COD inválido + linhas estruturalmente inválidas e prepara hashes.
+    type Prepared = {
+      registration_date: string;
+      technician_name_original: string;
+      normalized_technician: string;
+      work_order: string | null;
+      service_order: string;
+      contract_number: string | null;
+      cod: string;
+      destination_address: string;
+      normalized_address: string;
+      start_time: string | null;
+      end_time: string | null;
+      attendance_hash: string;
+    };
+
+    const prepared: Prepared[] = [];
+
+    for (const r of rows) {
+      const codRaw = (r.cod ?? "").toString().trim();
+      if (INVALID_COD_VALUES.has(codRaw.toUpperCase())) {
+        report.invalidCodDiscarded++;
+        continue;
+      }
+
+      const tech = (r.tecnico ?? "").toString().trim();
+      const addr = (r.endereco ?? "").toString().trim();
+      const regDate = parseDate(r.data_cadastro);
+
+      if (!tech || !addr || !regDate || !codRaw) {
+        report.invalidRowsDiscarded++;
+        continue;
+      }
+
+      const wo = r.wo ? r.wo.toString().trim() || null : null;
+      const os = (r.os ?? "").toString().trim();
+      const contract = r.contrato ? r.contrato.toString().trim() || null : null;
+      const start = parseTime(r.inicio);
+      const end = parseTime(r.fim);
+
+      const hashSource = [
+        regDate,
+        norm(tech),
+        norm(contract),
+        norm(wo),
+        norm(addr),
+        start ?? "",
+        end ?? "",
+      ].join("|");
+      const attendance_hash = await sha256Hex(hashSource);
+
+      prepared.push({
+        registration_date: regDate,
+        technician_name_original: tech,
+        normalized_technician: norm(tech),
+        work_order: wo,
+        service_order: os,
+        contract_number: contract,
+        cod: codRaw,
+        destination_address: addr,
+        normalized_address: norm(addr),
+        start_time: start,
+        end_time: end,
+        attendance_hash,
+      });
+    }
+
+    if (prepared.length === 0) {
+      report.durationMs = Date.now() - t0;
+      return report;
+    }
+
+    // 2) Garante técnicos: busca existentes, cria os faltantes.
+    const uniqueTechs = Array.from(
+      new Map(
+        prepared.map((p) => [
+          p.normalized_technician,
+          { normalized_name: p.normalized_technician, technician_name: p.technician_name_original },
+        ]),
+      ).values(),
+    );
+
+    const { data: existingTechs, error: techSelErr } = await supabase
+      .from("technicians")
+      .select("id, normalized_name")
+      .in(
+        "normalized_name",
+        uniqueTechs.map((t) => t.normalized_name),
+      );
+    if (techSelErr) throw new Error(`Erro lendo técnicos: ${techSelErr.message}`);
+
+    const techMap = new Map<string, string>();
+    for (const t of existingTechs ?? []) techMap.set(t.normalized_name, t.id);
+
+    const missing = uniqueTechs.filter((t) => !techMap.has(t.normalized_name));
+    if (missing.length > 0) {
+      const { data: inserted, error: techInsErr } = await supabase
+        .from("technicians")
+        .insert(missing)
+        .select("id, normalized_name, technician_name");
+      if (techInsErr) throw new Error(`Erro criando técnicos: ${techInsErr.message}`);
+      for (const t of inserted ?? []) {
+        techMap.set(t.normalized_name, t.id);
+        report.techniciansCreated++;
+        report.techniciansCreatedNames.push(t.technician_name);
+      }
+    }
+
+    // 3) Filtra hashes já existentes no banco (dedup).
+    const allHashes = prepared.map((p) => p.attendance_hash);
+    const existingHashes = new Set<string>();
+    // chunk para evitar URL muito longa
+    const chunkSize = 500;
+    for (let i = 0; i < allHashes.length; i += chunkSize) {
+      const slice = allHashes.slice(i, i + chunkSize);
+      const { data: existing, error } = await supabase
+        .from("raw_attendances")
+        .select("attendance_hash")
+        .in("attendance_hash", slice);
+      if (error) throw new Error(`Erro verificando duplicidade: ${error.message}`);
+      for (const e of existing ?? []) existingHashes.add(e.attendance_hash as string);
+    }
+
+    // dedup também dentro do próprio batch
+    const seenInBatch = new Set<string>();
+    const toInsert = [];
+    for (const p of prepared) {
+      if (existingHashes.has(p.attendance_hash) || seenInBatch.has(p.attendance_hash)) {
+        report.duplicatesIgnored++;
+        continue;
+      }
+      seenInBatch.add(p.attendance_hash);
+      toInsert.push({
+        technician_id: techMap.get(p.normalized_technician)!,
+        technician_name_original: p.technician_name_original,
+        work_order: p.work_order,
+        service_order: p.service_order,
+        contract_number: p.contract_number,
+        cod: p.cod,
+        destination_address: p.destination_address,
+        normalized_address: p.normalized_address,
+        registration_date: p.registration_date,
+        start_time: p.start_time,
+        end_time: p.end_time,
+        attendance_hash: p.attendance_hash,
+      });
+    }
+
+    // 4) Insere em chunks. Usa onConflict para suportar duplicatas concorrentes silenciosamente.
+    const insertChunk = 500;
+    for (let i = 0; i < toInsert.length; i += insertChunk) {
+      const slice = toInsert.slice(i, i + insertChunk);
+      const { data: ins, error } = await supabase
+        .from("raw_attendances")
+        .upsert(slice, { onConflict: "attendance_hash", ignoreDuplicates: true })
+        .select("id");
+      if (error) throw new Error(`Erro inserindo registros: ${error.message}`);
+      const insertedCount = ins?.length ?? 0;
+      report.imported += insertedCount;
+      // qualquer diferença para slice.length veio de corrida concorrente -> trata como duplicata
+      const skipped = slice.length - insertedCount;
+      if (skipped > 0) report.duplicatesIgnored += skipped;
+    }
+
+    report.durationMs = Date.now() - t0;
+    return report;
+  });
