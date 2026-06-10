@@ -53,19 +53,21 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     if (visitsErr) throw new Error(`Erro ao buscar visitas: ${visitsErr.message}`);
     if (!visits || visits.length === 0) throw new Error("Nenhuma visita encontrada para este técnico nesta data.");
 
-    // 2. Geocodificação de endereços pendentes
-    const uniqueAddressIds = [...new Set(visits.map((v) => v.address_id).filter((id): id is string => id !== null))];
-    
-    // Buscar também o endereço base do técnico
-    const { data: tech } = await supabase
+    // 2. Validar endereço base do técnico
+    const { data: tech, error: techErr } = await supabase
       .from("technicians")
       .select("base_address_id")
       .eq("id", data.technicianId)
       .single();
 
-    if (tech?.base_address_id) {
-      uniqueAddressIds.push(tech.base_address_id);
+    if (techErr) throw new Error(`Erro ao buscar técnico: ${techErr.message}`);
+    if (!tech?.base_address_id) {
+      throw new Error("Técnico sem endereço base cadastrado.");
     }
+
+    // 3. Geocodificação de endereços pendentes
+    const uniqueAddressIds = [...new Set(visits.map((v) => v.address_id).filter((id): id is string => id !== null))];
+    uniqueAddressIds.push(tech.base_address_id);
 
     report.geocoding.total = uniqueAddressIds.length;
 
@@ -117,7 +119,6 @@ export const runPhase5Test = createServerFn({ method: "POST" })
           technician_id: data.technicianId,
           route_date: data.date,
           status: "DRAFT",
-          base_address_snapshot: "Endereço Base",
         })
         .select("id")
         .single();
