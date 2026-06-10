@@ -14,14 +14,63 @@ export type Database = {
   }
   public: {
     Tables: {
+      address_corrections: {
+        Row: {
+          address_id: string
+          corrected_by: string | null
+          correction_reason: string | null
+          created_at: string | null
+          id: string
+          new_latitude: number | null
+          new_longitude: number | null
+          old_latitude: number | null
+          old_longitude: number | null
+        }
+        Insert: {
+          address_id: string
+          corrected_by?: string | null
+          correction_reason?: string | null
+          created_at?: string | null
+          id?: string
+          new_latitude?: number | null
+          new_longitude?: number | null
+          old_latitude?: number | null
+          old_longitude?: number | null
+        }
+        Update: {
+          address_id?: string
+          corrected_by?: string | null
+          correction_reason?: string | null
+          created_at?: string | null
+          id?: string
+          new_latitude?: number | null
+          new_longitude?: number | null
+          old_latitude?: number | null
+          old_longitude?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "address_corrections_address_id_fkey"
+            columns: ["address_id"]
+            isOneToOne: false
+            referencedRelation: "addresses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       addresses: {
         Row: {
           created_at: string
           full_address: string
           geocode_status: Database["public"]["Enums"]["geocode_status_enum"]
+          geocoding_status: string | null
           id: string
+          last_geocoded_at: string | null
           lat: number | null
+          latitude: number | null
           lng: number | null
+          longitude: number | null
+          manual_correction: boolean | null
           normalized_address: string
           updated_at: string
         }
@@ -29,9 +78,14 @@ export type Database = {
           created_at?: string
           full_address: string
           geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
+          geocoding_status?: string | null
           id?: string
+          last_geocoded_at?: string | null
           lat?: number | null
+          latitude?: number | null
           lng?: number | null
+          longitude?: number | null
+          manual_correction?: boolean | null
           normalized_address: string
           updated_at?: string
         }
@@ -39,9 +93,14 @@ export type Database = {
           created_at?: string
           full_address?: string
           geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
+          geocoding_status?: string | null
           id?: string
+          last_geocoded_at?: string | null
           lat?: number | null
+          latitude?: number | null
           lng?: number | null
+          longitude?: number | null
+          manual_correction?: boolean | null
           normalized_address?: string
           updated_at?: string
         }
@@ -61,10 +120,12 @@ export type Database = {
           registration_date: string
           source_rule: Database["public"]["Enums"]["visit_source_rule_enum"]
           start_time: string | null
+          stop_reason: string | null
           technician_id: string
           total_service_orders: number
           updated_at: string
           visit_anomaly: boolean
+          visit_type: string | null
           work_order: string | null
         }
         Insert: {
@@ -80,10 +141,12 @@ export type Database = {
           registration_date: string
           source_rule: Database["public"]["Enums"]["visit_source_rule_enum"]
           start_time?: string | null
+          stop_reason?: string | null
           technician_id: string
           total_service_orders?: number
           updated_at?: string
           visit_anomaly?: boolean
+          visit_type?: string | null
           work_order?: string | null
         }
         Update: {
@@ -99,10 +162,12 @@ export type Database = {
           registration_date?: string
           source_rule?: Database["public"]["Enums"]["visit_source_rule_enum"]
           start_time?: string | null
+          stop_reason?: string | null
           technician_id?: string
           total_service_orders?: number
           updated_at?: string
           visit_anomaly?: boolean
+          visit_type?: string | null
           work_order?: string | null
         }
         Relationships: [
@@ -299,6 +364,7 @@ export type Database = {
       technicians: {
         Row: {
           base_address: string | null
+          base_address_id: string | null
           created_at: string
           geocode_status: Database["public"]["Enums"]["geocode_status_enum"]
           id: string
@@ -310,6 +376,7 @@ export type Database = {
         }
         Insert: {
           base_address?: string | null
+          base_address_id?: string | null
           created_at?: string
           geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
           id?: string
@@ -321,6 +388,7 @@ export type Database = {
         }
         Update: {
           base_address?: string | null
+          base_address_id?: string | null
           created_at?: string
           geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
           id?: string
@@ -330,7 +398,15 @@ export type Database = {
           technician_name?: string
           updated_at?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "technicians_base_address_id_fkey"
+            columns: ["base_address_id"]
+            isOneToOne: false
+            referencedRelation: "addresses"
+            referencedColumns: ["id"]
+          },
+        ]
       }
     }
     Views: {
