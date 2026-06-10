@@ -252,6 +252,50 @@ export default function TechniciansBasePage() {
                 </div>
               </div>
 
+              {editingAddress && (
+                <Card className="bg-muted/50 border-dashed">
+                  <CardHeader className="py-3">
+                    <CardTitle className="text-sm">Correção Manual de GEO</CardTitle>
+                    <CardDescription className="text-xs">{editingAddress.full_address}</CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-3 py-3">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-[10px]">Latitude</Label>
+                        <Input 
+                          size={1}
+                          className="h-8 text-sm"
+                          value={manualCoords.lat}
+                          onChange={(e) => setManualCoords(prev => ({ ...prev, lat: e.target.value }))}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[10px]">Longitude</Label>
+                        <Input 
+                          size={1}
+                          className="h-8 text-sm"
+                          value={manualCoords.lng}
+                          onChange={(e) => setManualCoords(prev => ({ ...prev, lng: e.target.value }))}
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[10px]">Motivo</Label>
+                      <Input 
+                        className="h-8 text-sm"
+                        placeholder="Ex: Localização exata da portaria"
+                        value={manualCoords.reason}
+                        onChange={(e) => setManualCoords(prev => ({ ...prev, reason: e.target.value }))}
+                      />
+                    </div>
+                    <div className="flex gap-2">
+                      <Button size="sm" className="flex-1 h-8" onClick={handleManualCorrection}>Salvar GEO</Button>
+                      <Button size="sm" variant="ghost" className="h-8" onClick={() => setEditingAddress(null)}>Cancelar</Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
               <div className="relative">
                 <div className="absolute inset-0 flex items-center">
                   <span className="w-full border-t" />
