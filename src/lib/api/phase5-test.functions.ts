@@ -55,6 +55,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       .order("start_time", { ascending: true, nullsFirst: true });
 
     if (visitsErr) throw new Error(`Erro ao buscar visitas: ${visitsErr.message}`);
+    report.routing.visitsFound = visits?.length || 0;
     if (!visits || visits.length === 0) throw new Error("Nenhuma visita encontrada para este técnico nesta data.");
 
     // Verificar se as visitas precisam de backfill (se o endereço mestre agora tem coordenadas)
