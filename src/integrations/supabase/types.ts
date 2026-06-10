@@ -65,6 +65,8 @@ export type Database = {
           geocode_status: Database["public"]["Enums"]["geocode_status_enum"]
           geocoding_status: string | null
           id: string
+          last_attempt_at: string | null
+          last_error: string | null
           last_geocoded_at: string | null
           lat: number | null
           latitude: number | null
@@ -72,6 +74,7 @@ export type Database = {
           longitude: number | null
           manual_correction: boolean | null
           normalized_address: string
+          retry_count: number | null
           updated_at: string
         }
         Insert: {
@@ -80,6 +83,8 @@ export type Database = {
           geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
           geocoding_status?: string | null
           id?: string
+          last_attempt_at?: string | null
+          last_error?: string | null
           last_geocoded_at?: string | null
           lat?: number | null
           latitude?: number | null
@@ -87,6 +92,7 @@ export type Database = {
           longitude?: number | null
           manual_correction?: boolean | null
           normalized_address: string
+          retry_count?: number | null
           updated_at?: string
         }
         Update: {
@@ -95,6 +101,8 @@ export type Database = {
           geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
           geocoding_status?: string | null
           id?: string
+          last_attempt_at?: string | null
+          last_error?: string | null
           last_geocoded_at?: string | null
           lat?: number | null
           latitude?: number | null
@@ -102,6 +110,7 @@ export type Database = {
           longitude?: number | null
           manual_correction?: boolean | null
           normalized_address?: string
+          retry_count?: number | null
           updated_at?: string
         }
         Relationships: []
@@ -350,12 +359,12 @@ export type Database = {
           approved_by_name: string | null
           approved_distance_meters: number | null
           approved_duration_seconds: number | null
+          base_address_snapshot: string
+          base_lat_snapshot: number | null
+          base_lng_snapshot: number | null
           calculated_distance_meters: number | null
           calculated_duration_seconds: number | null
           created_at: string
-          home_address_snapshot: string
-          home_lat_snapshot: number | null
-          home_lng_snapshot: number | null
           id: string
           is_manual: boolean
           locked_at: string | null
@@ -381,12 +390,12 @@ export type Database = {
           approved_by_name?: string | null
           approved_distance_meters?: number | null
           approved_duration_seconds?: number | null
+          base_address_snapshot: string
+          base_lat_snapshot?: number | null
+          base_lng_snapshot?: number | null
           calculated_distance_meters?: number | null
           calculated_duration_seconds?: number | null
           created_at?: string
-          home_address_snapshot: string
-          home_lat_snapshot?: number | null
-          home_lng_snapshot?: number | null
           id?: string
           is_manual?: boolean
           locked_at?: string | null
@@ -412,12 +421,12 @@ export type Database = {
           approved_by_name?: string | null
           approved_distance_meters?: number | null
           approved_duration_seconds?: number | null
+          base_address_snapshot?: string
+          base_lat_snapshot?: number | null
+          base_lng_snapshot?: number | null
           calculated_distance_meters?: number | null
           calculated_duration_seconds?: number | null
           created_at?: string
-          home_address_snapshot?: string
-          home_lat_snapshot?: number | null
-          home_lng_snapshot?: number | null
           id?: string
           is_manual?: boolean
           locked_at?: string | null
@@ -497,7 +506,12 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      fn_backfill_visit_snapshots: {
+        Args: never
+        Returns: {
+          updated_count: number
+        }[]
+      }
     }
     Enums: {
       geocode_status_enum: "pending" | "success" | "failed" | "manual"
