@@ -21,6 +21,7 @@ export interface Phase5TestReport {
     status: "success" | "failed" | "pending";
     totalDistanceMeters: number;
     waypointsCount: number;
+    points: Array<{ label: string; address: string; lat: number; lng: number }>;
     error?: string;
   };
   timestamp: string;
@@ -39,20 +40,48 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       date: data.date,
       routeId: null,
       geocoding: { total: 0, completed: 0, failed: 0, manual: 0, details: [] },
-      routing: { status: "pending", totalDistanceMeters: 0, waypointsCount: 0 },
+      routing: { status: "pending", totalDistanceMeters: 0, waypointsCount: 0, points: [] },
       timestamp: new Date().toISOString(),
     };
 
     // 1. Buscar Visitas do técnico na data
     const { data: visits, error: visitsErr } = await supabase
       .from("operational_visits")
-      .select("id, address_id, normalized_address, start_time")
+      .select("id, address_id, normalized_address, start_time, snapshot_latitude, snapshot_longitude")
       .eq("technician_id", data.technicianId)
       .eq("registration_date", data.date)
       .order("start_time", { ascending: true, nullsFirst: true });
 
     if (visitsErr) throw new Error(`Erro ao buscar visitas: ${visitsErr.message}`);
     if (!visits || visits.length === 0) throw new Error("Nenhuma visita encontrada para este técnico nesta data.");
+
+    // Verificar se as visitas precisam de backfill (se o endereço mestre agora tem coordenadas)
+    const visitsNeedingCoords = visits.filter(v => !v.snapshot_latitude && v.address_id);
+    if (visitsNeedingCoords.length > 0) {
+      const addrIds = [...new Set(visitsNeedingCoords.map(v => v.address_id).filter((id): id is string => id !== null))];
+      const { data: masterAddrs } = await supabase
+        .from("addresses")
+        .select("id, latitude, longitude")
+        .in("id", addrIds);
+      
+      const addrMapForBackfill = new Map(masterAddrs?.map(a => [a.id, a]) || []);
+      
+      for (const v of visits) {
+        if (!v.snapshot_latitude && v.address_id) {
+          const m = addrMapForBackfill.get(v.address_id);
+          if (m?.latitude && m?.longitude) {
+            v.snapshot_latitude = m.latitude;
+            v.snapshot_longitude = m.longitude;
+            // Opcional: Persistir no banco se necessário, mas para o teste o objeto em memória já ajuda
+            await supabase.from("operational_visits").update({
+              snapshot_latitude: m.latitude,
+              snapshot_longitude: m.longitude,
+              geo_source: 'test_auto_backfill'
+            }).eq("id", v.id);
+          }
+        }
+      }
+    }
 
     // 2. Validar endereço base do técnico
     const { data: tech, error: techErr } = await supabase
@@ -152,12 +181,13 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     const addressIds = [...uniqueAddressIds];
     const { data: addressesData } = await supabase
       .from("addresses")
-      .select("id, latitude, longitude")
+      .select("id, full_address, latitude, longitude")
       .in("id", addressIds);
 
     const addrMap = new Map(addressesData?.map(a => [a.id, a]) || []);
 
     const waypointsToInsert = [];
+    const routePoints: Array<{ label: string; address: string; lat: number; lng: number }> = [];
     let seq = 1;
 
     // Início: Base
@@ -165,41 +195,60 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     if (baseAddr?.latitude && baseAddr?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: visits[0].id, // Temporariamente usando a primeira visita como ID para a base (para evitar erro de tipo)
+            operational_visit_id: visits[0].id, // Usando a ID da primeira visita mas marcando como ponto de base
             sequence_number: seq++,
             snapshot_latitude: baseAddr.latitude,
             snapshot_longitude: baseAddr.longitude,
             is_excluded: false
+        });
+        routePoints.push({
+            label: "BASE (INÍCIO)",
+            address: baseAddr.full_address || "Endereço Base",
+            lat: baseAddr.latitude,
+            lng: baseAddr.longitude
         });
     }
 
     // Intermediários: Visitas
     for (const v of visits) {
-        if (!v.address_id) continue;
-        const vAddr = addrMap.get(v.address_id);
-        if (vAddr?.latitude && vAddr?.longitude) {
+        // Agora usamos as coordenadas do objeto v (que podem ter sido atualizadas pelo backfill)
+        if (v.snapshot_latitude && v.snapshot_longitude) {
             waypointsToInsert.push({
                 route_id: route.id,
                 operational_visit_id: v.id,
                 sequence_number: seq++,
-                snapshot_latitude: vAddr.latitude,
-                snapshot_longitude: vAddr.longitude,
+                snapshot_latitude: v.snapshot_latitude,
+                snapshot_longitude: v.snapshot_longitude,
                 is_excluded: false
+            });
+            routePoints.push({
+                label: `VISITA (${v.id.substring(0,8)})`,
+                address: v.normalized_address || "Endereço da Visita",
+                lat: v.snapshot_latitude,
+                lng: v.snapshot_longitude
             });
         }
     }
 
-    // Fim: Retorno à Base (Opcional, mas comum em roteamento)
+    // Fim: Retorno à Base
     if (baseAddr?.latitude && baseAddr?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: visits[visits.length - 1].id,
+            operational_visit_id: visits[visits.length - 1].id, // Usando a ID da última visita
             sequence_number: seq++,
             snapshot_latitude: baseAddr.latitude,
             snapshot_longitude: baseAddr.longitude,
             is_excluded: false
         });
+        routePoints.push({
+            label: "BASE (FIM)",
+            address: baseAddr.full_address || "Endereço Base",
+            lat: baseAddr.latitude,
+            lng: baseAddr.longitude
+        });
     }
+
+    report.routing.points = routePoints;
 
     if (waypointsToInsert.length > 0) {
         const { error: wpInsertErr } = await supabase.from("route_waypoints").insert(waypointsToInsert);

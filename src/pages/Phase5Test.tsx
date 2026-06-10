@@ -173,6 +173,33 @@ export default function Phase5TestPage() {
                   <p className="text-red-500 mt-2 italic">{report.routing.error}</p>
                 )}
               </div>
+              
+              {report.routing.points && report.routing.points.length > 0 && (
+                <div className="mt-4 space-y-2 pt-4 border-t">
+                  <h4 className="text-xs font-bold uppercase text-muted-foreground">Sequência da Rota</h4>
+                  <div className="space-y-2">
+                    {report.routing.points.map((pt, idx) => (
+                      <div key={idx} className="flex gap-3 text-xs bg-muted p-2 rounded relative">
+                        <div className="flex flex-col items-center">
+                          <div className="w-5 h-5 rounded-full bg-primary text-white flex items-center justify-center text-[10px] font-bold">
+                            {idx + 1}
+                          </div>
+                          {idx < report.routing.points.length - 1 && (
+                            <div className="w-0.5 h-full bg-border absolute top-7"></div>
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="font-bold truncate" title={pt.label}>{pt.label}</p>
+                          <p className="text-muted-foreground truncate" title={pt.address}>{pt.address}</p>
+                          <p className="text-[10px] font-mono text-muted-foreground mt-1">
+                            {pt.lat.toFixed(6)}, {pt.lng.toFixed(6)}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </CardContent>
           </Card>
         </div>
