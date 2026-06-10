@@ -31,7 +31,7 @@ export interface Phase5TestReport {
     }>;
   };
   routing: {
-    status: "success" | "failed" | "pending";
+    status: "success" | "failed" | "pending" | "partial_success";
     totalDistanceMeters: number;
     waypointsCount: number;
     visitsFound: number;
@@ -383,7 +383,8 @@ export const runPhase5Test = createServerFn({ method: "POST" })
         // @ts-ignore
         const routeResult = await internalCalculateRouteKM(supabase, route.id);
         if (routeResult.success) {
-            report.routing.status = "success";
+            const isPartial = (report.routing.visitsFound - report.routing.visitsIncluded) > 0;
+            report.routing.status = isPartial ? "partial_success" : "success";
             report.routing.totalDistanceMeters = routeResult.totalDistanceMeters || 0;
         } else {
             report.routing.status = "failed";

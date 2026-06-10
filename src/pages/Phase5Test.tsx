@@ -284,14 +284,28 @@ export default function Phase5TestPage() {
             <CardContent className="space-y-4">
               <div className="flex justify-between items-center">
                 <span className="text-2xl font-bold">
-                  {report.routing.status === 'success' 
+                  {report.routing.status === 'success' || report.routing.status === 'partial_success'
                     ? `${(report.routing.totalDistanceMeters / 1000).toFixed(2)} km` 
                     : 'Falha'}
                 </span>
-                <span className={`text-xs px-2 py-1 rounded ${report.routing.status === 'success' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-                  {report.routing.status.toUpperCase()}
+                <span className={`text-xs px-2 py-1 rounded ${
+                  report.routing.status === 'success' ? 'bg-green-100 text-green-700' : 
+                  report.routing.status === 'partial_success' ? 'bg-amber-100 text-amber-700' :
+                  'bg-red-100 text-red-700'
+                }`}>
+                  {report.routing.status === 'partial_success' ? 'SUCESSO PARCIAL' : report.routing.status.toUpperCase()}
                 </span>
               </div>
+              
+              {report.routing.status === 'partial_success' && (
+                <Alert className="bg-amber-50 border-amber-200">
+                  <Navigation className="h-4 w-4 text-amber-600" />
+                  <AlertTitle className="text-amber-800 text-xs font-bold uppercase">KM Parcial</AlertTitle>
+                  <AlertDescription className="text-amber-700 text-[10px]">
+                    O KM foi calculado parcialmente. Existem visitas sem coordenadas e ignoradas na rota.
+                  </AlertDescription>
+                </Alert>
+              )}
               <div className="text-sm space-y-1">
                 <p><strong>Visitas Encontradas:</strong> {report.routing.visitsFound}</p>
                 <p><strong>Visitas Incluídas:</strong> {report.routing.visitsIncluded}</p>
