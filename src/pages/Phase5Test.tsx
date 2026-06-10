@@ -9,6 +9,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Loader2, CheckCircle2, XCircle, MapPin, Navigation } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { toast } from 'sonner';
 
 export default function Phase5TestPage() {
   const [techId, setTechId] = useState('');
@@ -20,8 +21,8 @@ export default function Phase5TestPage() {
   const [loadingTechs, setLoadingTechs] = useState(true);
   const [editingAddress, setEditingAddress] = useState<any>(null);
   const [manualCoords, setManualCoords] = useState({ lat: "", lng: "", reason: "" });
-  const updateGeocodingFn = useServerFn(updateAddressGeocoding);
   const { toast } = require("sonner");
+  const updateGeocodingFn = useServerFn(updateAddressGeocoding);
 
   useEffect(() => {
     async function fetchTechnicians() {
