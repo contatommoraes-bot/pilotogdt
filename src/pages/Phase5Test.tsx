@@ -303,6 +303,28 @@ export default function Phase5TestPage() {
                           <p className="text-[10px] font-mono text-muted-foreground mt-1">
                             {pt.lat.toFixed(6)}, {pt.lng.toFixed(6)}
                           </p>
+                          {pt.details && (
+                            <div className="mt-2 p-2 bg-red-50 border border-red-100 rounded text-[9px] text-red-700 space-y-1">
+                              <p><strong>Motivo:</strong> {pt.details.reason}</p>
+                              <div className="grid grid-cols-2 gap-x-4">
+                                <p>Address ID: {pt.details.address_id}</p>
+                                <p>GEO Status: {pt.details.geocoding_status}</p>
+                                <p>Addr Lat/Lng: {pt.details.address_lat || 'null'}, {pt.details.address_lng || 'null'}</p>
+                                <p>Snap Lat/Lng: {pt.details.snapshot_latitude || 'null'}, {pt.details.snapshot_longitude || 'null'}</p>
+                              </div>
+                              <Button 
+                                variant="outline" 
+                                size="sm" 
+                                className="h-6 text-[9px] mt-1 bg-white"
+                                onClick={() => {
+                                  setEditingAddress({ id: pt.details.address_id, full_address: pt.address });
+                                  setManualCoords({ lat: "", lng: "", reason: "Correção manual via auditoria de rota" });
+                                }}
+                              >
+                                Corrigir GEO deste Endereço
+                              </Button>
+                            </div>
+                          )}
                         </div>
                       </div>
                     ))}

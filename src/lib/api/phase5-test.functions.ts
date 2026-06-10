@@ -83,6 +83,8 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     // 3. Geocodificação de endereços envolvidos (Base + Visitas)
     const visitAddressIds = [...new Set(initialVisits.map((v) => v.address_id).filter((id): id is string => id !== null))];
     const allAddressIds = [...new Set([tech.base_address_id, ...visitAddressIds])];
+    
+    console.log(`[Phase5Test] Endereços para processar: ${allAddressIds.length} (Base: ${tech.base_address_id}, Visitas: ${visitAddressIds.length})`);
 
     report.geocoding.total = allAddressIds.length;
 
@@ -222,11 +224,12 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     if (baseAddrUpdated?.latitude && baseAddrUpdated?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: visits[0]?.id || null, // Referência técnica
+            operational_visit_id: visits[0].id, // Referência técnica
             sequence_number: seq++,
             snapshot_latitude: baseAddrUpdated.latitude,
             snapshot_longitude: baseAddrUpdated.longitude,
-            is_excluded: false
+            is_excluded: false,
+            operational_visit_id: visits[0]?.id // Garantido não ser null pelo type safety
         });
         routePoints.push({
             label: "BASE (INÍCIO)",
@@ -286,11 +289,12 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     if (baseAddrUpdated?.latitude && baseAddrUpdated?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: visits[visits.length - 1]?.id || null,
+            operational_visit_id: visits[visits.length - 1].id,
             sequence_number: seq++,
             snapshot_latitude: baseAddrUpdated.latitude,
             snapshot_longitude: baseAddrUpdated.longitude,
-            is_excluded: false
+            is_excluded: false,
+            operational_visit_id: visits[visits.length - 1].id
         });
         routePoints.push({
             label: "BASE (FIM)",
