@@ -60,10 +60,12 @@ export type Database = {
       }
       addresses: {
         Row: {
+          city: string | null
           created_at: string
           full_address: string
           geocode_status: Database["public"]["Enums"]["geocode_status_enum"]
           geocoding_status: string | null
+          house_number: string | null
           id: string
           last_attempt_at: string | null
           last_error: string | null
@@ -73,15 +75,21 @@ export type Database = {
           lng: number | null
           longitude: number | null
           manual_correction: boolean | null
+          neighborhood: string | null
           normalized_address: string
+          postal_code: string | null
           retry_count: number | null
+          state: string | null
+          street_name: string | null
           updated_at: string
         }
         Insert: {
+          city?: string | null
           created_at?: string
           full_address: string
           geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
           geocoding_status?: string | null
+          house_number?: string | null
           id?: string
           last_attempt_at?: string | null
           last_error?: string | null
@@ -91,15 +99,21 @@ export type Database = {
           lng?: number | null
           longitude?: number | null
           manual_correction?: boolean | null
+          neighborhood?: string | null
           normalized_address: string
+          postal_code?: string | null
           retry_count?: number | null
+          state?: string | null
+          street_name?: string | null
           updated_at?: string
         }
         Update: {
+          city?: string | null
           created_at?: string
           full_address?: string
           geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
           geocoding_status?: string | null
+          house_number?: string | null
           id?: string
           last_attempt_at?: string | null
           last_error?: string | null
@@ -109,8 +123,12 @@ export type Database = {
           lng?: number | null
           longitude?: number | null
           manual_correction?: boolean | null
+          neighborhood?: string | null
           normalized_address?: string
+          postal_code?: string | null
           retry_count?: number | null
+          state?: string | null
+          street_name?: string | null
           updated_at?: string
         }
         Relationships: []
@@ -119,21 +137,28 @@ export type Database = {
         Row: {
           address_id: string | null
           anomaly_reason: string | null
+          city: string | null
           cod_summary: string | null
           contract_number: string | null
           created_at: string
           destination_address: string | null
           end_time: string | null
+          full_geocode_address: string | null
           geo_source: string | null
+          house_number: string | null
           id: string
+          neighborhood: string | null
           normalized_address: string | null
+          postal_code: string | null
           registration_date: string
           snapshot_address: string | null
           snapshot_latitude: number | null
           snapshot_longitude: number | null
           source_rule: Database["public"]["Enums"]["visit_source_rule_enum"]
           start_time: string | null
+          state: string | null
           stop_reason: string | null
+          street_name: string | null
           technician_id: string
           total_service_orders: number
           updated_at: string
@@ -144,21 +169,28 @@ export type Database = {
         Insert: {
           address_id?: string | null
           anomaly_reason?: string | null
+          city?: string | null
           cod_summary?: string | null
           contract_number?: string | null
           created_at?: string
           destination_address?: string | null
           end_time?: string | null
+          full_geocode_address?: string | null
           geo_source?: string | null
+          house_number?: string | null
           id?: string
+          neighborhood?: string | null
           normalized_address?: string | null
+          postal_code?: string | null
           registration_date: string
           snapshot_address?: string | null
           snapshot_latitude?: number | null
           snapshot_longitude?: number | null
           source_rule: Database["public"]["Enums"]["visit_source_rule_enum"]
           start_time?: string | null
+          state?: string | null
           stop_reason?: string | null
+          street_name?: string | null
           technician_id: string
           total_service_orders?: number
           updated_at?: string
@@ -169,21 +201,28 @@ export type Database = {
         Update: {
           address_id?: string | null
           anomaly_reason?: string | null
+          city?: string | null
           cod_summary?: string | null
           contract_number?: string | null
           created_at?: string
           destination_address?: string | null
           end_time?: string | null
+          full_geocode_address?: string | null
           geo_source?: string | null
+          house_number?: string | null
           id?: string
+          neighborhood?: string | null
           normalized_address?: string | null
+          postal_code?: string | null
           registration_date?: string
           snapshot_address?: string | null
           snapshot_latitude?: number | null
           snapshot_longitude?: number | null
           source_rule?: Database["public"]["Enums"]["visit_source_rule_enum"]
           start_time?: string | null
+          state?: string | null
           stop_reason?: string | null
+          street_name?: string | null
           technician_id?: string
           total_service_orders?: number
           updated_at?: string
@@ -220,15 +259,20 @@ export type Database = {
           contract_number: string | null
           destination_address: string
           end_time: string | null
+          full_geocode_address: string | null
+          house_number: string | null
           id: string
           imported_at: string
+          neighborhood: string | null
           normalized_address: string
+          number_raw: string | null
           numero: string | null
           operational_visit_id: string | null
           pais: string | null
           registration_date: string
           service_order: string
           start_time: string | null
+          street_name: string | null
           technician_id: string
           technician_name_original: string
           uf: string | null
@@ -245,15 +289,20 @@ export type Database = {
           contract_number?: string | null
           destination_address: string
           end_time?: string | null
+          full_geocode_address?: string | null
+          house_number?: string | null
           id?: string
           imported_at?: string
+          neighborhood?: string | null
           normalized_address: string
+          number_raw?: string | null
           numero?: string | null
           operational_visit_id?: string | null
           pais?: string | null
           registration_date: string
           service_order: string
           start_time?: string | null
+          street_name?: string | null
           technician_id: string
           technician_name_original: string
           uf?: string | null
@@ -270,15 +319,20 @@ export type Database = {
           contract_number?: string | null
           destination_address?: string
           end_time?: string | null
+          full_geocode_address?: string | null
+          house_number?: string | null
           id?: string
           imported_at?: string
+          neighborhood?: string | null
           normalized_address?: string
+          number_raw?: string | null
           numero?: string | null
           operational_visit_id?: string | null
           pais?: string | null
           registration_date?: string
           service_order?: string
           start_time?: string | null
+          street_name?: string | null
           technician_id?: string
           technician_name_original?: string
           uf?: string | null

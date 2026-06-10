@@ -1,0 +1,10 @@
+ALTER TABLE public.addresses 
+ADD COLUMN IF NOT EXISTS street_name TEXT,
+ADD COLUMN IF NOT EXISTS house_number TEXT,
+ADD COLUMN IF NOT EXISTS neighborhood TEXT,
+ADD COLUMN IF NOT EXISTS city TEXT,
+ADD COLUMN IF NOT EXISTS state TEXT,
+ADD COLUMN IF NOT EXISTS postal_code TEXT;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.addresses TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.addresses TO service_role;

@@ -159,13 +159,31 @@ export default function Phase5TestPage() {
                           </span>
                         </div>
                         <p className="text-xs font-medium truncate mb-1" title={item.address}>{item.address}</p>
+                        <div className="flex flex-wrap gap-x-2 gap-y-1 mb-1">
+                          {item.house_number && (
+                            <span className="text-[9px] bg-amber-50 text-amber-700 px-1 border border-amber-200 rounded">
+                              Nº {item.house_number}
+                            </span>
+                          )}
+                          {item.neighborhood && (
+                            <span className="text-[9px] bg-blue-50 text-blue-700 px-1 border border-blue-200 rounded">
+                              Bairro: {item.neighborhood}
+                            </span>
+                          )}
+                          {item.city && (
+                            <span className="text-[9px] bg-purple-50 text-purple-700 px-1 border border-purple-200 rounded">
+                              {item.city}
+                            </span>
+                          )}
+                        </div>
                         {item.query_used && item.query_used !== item.address && (
-                          <p className="text-[10px] text-muted-foreground italic truncate" title={`Query: ${item.query_used}`}>
-                            Query: {item.query_used}
+                          <p className="text-[10px] text-muted-foreground italic truncate bg-slate-50 p-1 rounded border border-slate-100" title={`Query Geocoding: ${item.query_used}`}>
+                            Query GEO: {item.query_used}
                           </p>
                         )}
                         {item.coords && (
-                          <p className="text-[10px] font-mono text-muted-foreground">
+                          <p className="text-[10px] font-mono text-muted-foreground mt-1 flex items-center gap-1">
+                            <Navigation className="h-2 w-2" />
                             {item.coords.lat.toFixed(6)}, {item.coords.lng.toFixed(6)}
                           </p>
                         )}
