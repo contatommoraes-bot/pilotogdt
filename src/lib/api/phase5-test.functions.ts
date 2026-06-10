@@ -131,29 +131,38 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     report.routeId = route.id;
 
     // 4. Montar Waypoints (Base -> Visitas -> Base)
+    // Primeiro, limpamos waypoints antigos
     await supabase.from("route_waypoints").delete().eq("route_id", route.id);
+
+    // Buscamos as coordenadas de todos os endereços envolvidos em paralelo
+    const addressIds = [...uniqueAddressIds];
+    const { data: addressesData } = await supabase
+      .from("addresses")
+      .select("id, latitude, longitude")
+      .in("id", addressIds);
+
+    const addrMap = new Map(addressesData?.map(a => [a.id, a]) || []);
 
     const waypointsToInsert = [];
     let seq = 1;
 
     // Início: Base
-    if (tech?.base_address_id) {
-        const { data: baseAddr } = await supabase.from("addresses").select("latitude, longitude").eq("id", tech.base_address_id).single();
-        if (baseAddr?.latitude && baseAddr?.longitude) {
-            waypointsToInsert.push({
-                route_id: route.id,
-                operational_visit_id: visits[0].id, 
-                sequence_number: seq++,
-                snapshot_latitude: baseAddr.latitude,
-                snapshot_longitude: baseAddr.longitude,
-            });
-        }
+    const baseAddr = addrMap.get(tech.base_address_id);
+    if (baseAddr?.latitude && baseAddr?.longitude) {
+        waypointsToInsert.push({
+            route_id: route.id,
+            operational_visit_id: null, // Base não é uma visita
+            sequence_number: seq++,
+            snapshot_latitude: baseAddr.latitude,
+            snapshot_longitude: baseAddr.longitude,
+            is_excluded: false
+        });
     }
 
     // Intermediários: Visitas
     for (const v of visits) {
         if (!v.address_id) continue;
-        const { data: vAddr } = await supabase.from("addresses").select("latitude, longitude").eq("id", v.address_id).single();
+        const vAddr = addrMap.get(v.address_id);
         if (vAddr?.latitude && vAddr?.longitude) {
             waypointsToInsert.push({
                 route_id: route.id,
@@ -161,22 +170,21 @@ export const runPhase5Test = createServerFn({ method: "POST" })
                 sequence_number: seq++,
                 snapshot_latitude: vAddr.latitude,
                 snapshot_longitude: vAddr.longitude,
+                is_excluded: false
             });
         }
     }
 
-    // Fim: Retorno à Base
-    if (tech?.base_address_id) {
-        const { data: baseAddr } = await supabase.from("addresses").select("latitude, longitude").eq("id", tech.base_address_id).single();
-        if (baseAddr?.latitude && baseAddr?.longitude) {
-            waypointsToInsert.push({
-                route_id: route.id,
-                operational_visit_id: visits[visits.length - 1].id,
-                sequence_number: seq++,
-                snapshot_latitude: baseAddr.latitude,
-                snapshot_longitude: baseAddr.longitude,
-            });
-        }
+    // Fim: Retorno à Base (Opcional, mas comum em roteamento)
+    if (baseAddr?.latitude && baseAddr?.longitude) {
+        waypointsToInsert.push({
+            route_id: route.id,
+            operational_visit_id: null,
+            sequence_number: seq++,
+            snapshot_latitude: baseAddr.latitude,
+            snapshot_longitude: baseAddr.longitude,
+            is_excluded: false
+        });
     }
 
     if (waypointsToInsert.length > 0) {
