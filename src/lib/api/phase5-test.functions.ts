@@ -14,6 +14,7 @@ export interface Phase5TestReport {
     total: number;
     completed: number;
     failed: number;
+    manual: number;
     details: Array<{ address: string; status: string; coords?: { lat: number; lng: number } }>;
   };
   routing: {
