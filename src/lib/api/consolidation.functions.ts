@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { getOrCreateAddress } from "./geocoding.functions";
 
 export type ConsolidationReport = {
   totalRawProcessed: number;
@@ -115,6 +116,13 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
 
       if (isAnomaly) report.totalAnomalies++;
 
+      // Garantir endereço mestre persistido
+      const masterAddress = await getOrCreateAddress(
+        supabase,
+        group.normalized_address,
+        group.destination_address
+      );
+
       // Inserir visita
       const { data: visit, error: visitErr } = await supabase
         .from("operational_visits")
@@ -125,7 +133,7 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
           contract_number: group.contract_number,
           destination_address: group.destination_address,
           normalized_address: group.normalized_address,
-          address_id: group.address_id,
+          address_id: masterAddress.id, // Usa o ID do endereço mestre
           start_time: group.start_time,
           end_time: group.end_time,
           total_service_orders: totalOS,
