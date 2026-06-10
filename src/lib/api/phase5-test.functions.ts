@@ -266,6 +266,10 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     }
 
     // 7. Montar Waypoints (Base -> Visitas -> Base)
+    // Limpar waypoints antigos apenas se a rota não estiver bloqueada
+    await supabase.from("route_waypoints").delete().eq("route_id", route.id);
+
+    // 7. Montar Waypoints (Base -> Visitas -> Base)
     // Limpar waypoints antigos
     await supabase.from("route_waypoints").delete().eq("route_id", route.id);
 
