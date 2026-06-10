@@ -1,4 +1,3 @@
-import { createFileRoute } from "@tanstack/react-router";
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useServerFn } from "@tanstack/react-start";
@@ -8,11 +7,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Loader2, Search, MapPin, Plus } from "lucide-react";
-import { useToast } from "@/hooks/use-toast";
 import { setTechnicianBaseAddress } from "@/lib/api/geocoding.functions";
+import { toast } from "sonner";
 
 export default function TechniciansBasePage() {
-  const { toast } = useToast();
   const setBaseAddressFn = useServerFn(setTechnicianBaseAddress);
   const [loading, setLoading] = useState(true);
   const [techs, setTechs] = useState<any[]>([]);
@@ -37,7 +35,7 @@ export default function TechniciansBasePage() {
       .order("technician_name");
 
     if (error) {
-      toast({ variant: "destructive", title: "Erro ao buscar técnicos", description: error.message });
+      toast.error("Erro ao buscar técnicos: " + error.message);
     } else {
       setTechs(data || []);
     }
@@ -63,13 +61,13 @@ export default function TechniciansBasePage() {
     if (!selectedTech) return;
     try {
       await setBaseAddressFn({ data: { technicianId: selectedTech.id, addressId } });
-      toast({ title: "Sucesso", description: "Endereço base vinculado ao técnico." });
+      toast.success("Endereço base vinculado ao técnico.");
       setSelectedTech(null);
       setAddressSearch("");
       setAddresses([]);
       fetchTechnicians();
     } catch (err: any) {
-      toast({ variant: "destructive", title: "Erro ao vincular", description: err.message });
+      toast.error("Erro ao vincular: " + err.message);
     }
   }
 
@@ -77,7 +75,6 @@ export default function TechniciansBasePage() {
     if (!selectedTech || !newAddress) return;
     setCreatingAddress(true);
     try {
-      // Usar a mesma lógica de normalização se possível, ou apenas inserir
       const normalized = newAddress.toUpperCase().trim();
       const { data: addr, error } = await supabase
         .from("addresses")
@@ -94,7 +91,7 @@ export default function TechniciansBasePage() {
       await handleLinkAddress(addr.id);
       setNewAddress("");
     } catch (err: any) {
-      toast({ variant: "destructive", title: "Erro ao criar endereço", description: err.message });
+      toast.error("Erro ao criar endereço: " + err.message);
     } finally {
       setCreatingAddress(false);
     }
@@ -198,7 +195,7 @@ export default function TechniciansBasePage() {
                         <MapPin className="h-4 w-4 text-muted-foreground shrink-0" />
                         <span className="text-sm truncate">{addr.full_address}</span>
                       </div>
-                      <Button variant="outline" size="xs" className="opacity-0 group-hover:opacity-100 transition-opacity">
+                      <Button variant="outline" size="sm" className="opacity-0 group-hover:opacity-100 transition-opacity">
                         Vincular
                       </Button>
                     </div>
