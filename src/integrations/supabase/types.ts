@@ -50,44 +50,59 @@ export type Database = {
       operational_visits: {
         Row: {
           address_id: string
+          anomaly_reason: string | null
           cod_summary: string | null
           contract_number: string | null
           created_at: string
+          destination_address: string | null
           end_time: string | null
           id: string
+          normalized_address: string | null
+          registration_date: string
           source_rule: Database["public"]["Enums"]["visit_source_rule_enum"]
           start_time: string | null
           technician_id: string
           total_service_orders: number
-          visit_date: string
+          updated_at: string
+          visit_anomaly: boolean
           work_order: string | null
         }
         Insert: {
           address_id: string
+          anomaly_reason?: string | null
           cod_summary?: string | null
           contract_number?: string | null
           created_at?: string
+          destination_address?: string | null
           end_time?: string | null
           id?: string
+          normalized_address?: string | null
+          registration_date: string
           source_rule: Database["public"]["Enums"]["visit_source_rule_enum"]
           start_time?: string | null
           technician_id: string
           total_service_orders?: number
-          visit_date: string
+          updated_at?: string
+          visit_anomaly?: boolean
           work_order?: string | null
         }
         Update: {
           address_id?: string
+          anomaly_reason?: string | null
           cod_summary?: string | null
           contract_number?: string | null
           created_at?: string
+          destination_address?: string | null
           end_time?: string | null
           id?: string
+          normalized_address?: string | null
+          registration_date?: string
           source_rule?: Database["public"]["Enums"]["visit_source_rule_enum"]
           start_time?: string | null
           technician_id?: string
           total_service_orders?: number
-          visit_date?: string
+          updated_at?: string
+          visit_anomaly?: boolean
           work_order?: string | null
         }
         Relationships: [
@@ -118,6 +133,7 @@ export type Database = {
           id: string
           imported_at: string
           normalized_address: string
+          operational_visit_id: string | null
           registration_date: string
           service_order: string
           start_time: string | null
@@ -135,6 +151,7 @@ export type Database = {
           id?: string
           imported_at?: string
           normalized_address: string
+          operational_visit_id?: string | null
           registration_date: string
           service_order: string
           start_time?: string | null
@@ -152,6 +169,7 @@ export type Database = {
           id?: string
           imported_at?: string
           normalized_address?: string
+          operational_visit_id?: string | null
           registration_date?: string
           service_order?: string
           start_time?: string | null
@@ -165,6 +183,13 @@ export type Database = {
             columns: ["address_id"]
             isOneToOne: false
             referencedRelation: "addresses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "raw_attendances_operational_visit_id_fkey"
+            columns: ["operational_visit_id"]
+            isOneToOne: false
+            referencedRelation: "operational_visits"
             referencedColumns: ["id"]
           },
           {
