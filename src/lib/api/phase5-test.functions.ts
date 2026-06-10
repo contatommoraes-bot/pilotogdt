@@ -151,7 +151,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     if (baseAddr?.latitude && baseAddr?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: null, // Base não é uma visita
+            operational_visit_id: undefined, // Base não é uma visita, deixar undefined para o Supabase
             sequence_number: seq++,
             snapshot_latitude: baseAddr.latitude,
             snapshot_longitude: baseAddr.longitude,
@@ -179,7 +179,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     if (baseAddr?.latitude && baseAddr?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: null,
+            operational_visit_id: undefined,
             sequence_number: seq++,
             snapshot_latitude: baseAddr.latitude,
             snapshot_longitude: baseAddr.longitude,
