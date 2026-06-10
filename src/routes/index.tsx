@@ -31,6 +31,12 @@ function Index() {
           >
             Ir para importação
           </Link>
+          <Link
+            to="/phase5-test"
+            className="inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+          >
+            Teste Fase 5
+          </Link>
         </div>
       </div>
     </div>
