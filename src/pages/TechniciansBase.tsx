@@ -213,16 +213,40 @@ export default function TechniciansBasePage() {
                   {addresses.map((addr) => (
                     <div 
                       key={addr.id} 
-                      className="flex items-center justify-between p-3 border rounded-lg hover:bg-accent cursor-pointer group"
-                      onClick={() => handleLinkAddress(addr.id)}
+                      className="flex flex-col p-3 border rounded-lg hover:bg-accent cursor-default group space-y-2"
                     >
-                      <div className="flex items-center gap-2 overflow-hidden">
-                        <MapPin className="h-4 w-4 text-muted-foreground shrink-0" />
-                        <span className="text-sm truncate">{addr.full_address}</span>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2 overflow-hidden flex-1">
+                          <MapPin className="h-4 w-4 text-muted-foreground shrink-0" />
+                          <span className="text-sm truncate" title={addr.full_address}>{addr.full_address}</span>
+                        </div>
+                        <div className="flex gap-2 shrink-0">
+                          <Button 
+                            variant="secondary" 
+                            size="sm" 
+                            onClick={() => {
+                              setEditingAddress(addr);
+                              setManualCoords({ 
+                                lat: addr.latitude?.toString() || "", 
+                                lng: addr.longitude?.toString() || "", 
+                                reason: "" 
+                              });
+                            }}
+                          >
+                            GEO
+                          </Button>
+                          <Button variant="outline" size="sm" onClick={() => handleLinkAddress(addr.id)}>
+                            Vincular
+                          </Button>
+                        </div>
                       </div>
-                      <Button variant="outline" size="sm" className="opacity-0 group-hover:opacity-100 transition-opacity">
-                        Vincular
-                      </Button>
+                      <div className="flex gap-4 text-[10px] text-muted-foreground">
+                        <span>LAT: {addr.latitude || "---"}</span>
+                        <span>LNG: {addr.longitude || "---"}</span>
+                        <span className={`uppercase ${addr.geocoding_status === 'failed' ? 'text-red-500' : addr.geocoding_status === 'manual' ? 'text-blue-500' : 'text-green-500'}`}>
+                          {addr.geocoding_status}
+                        </span>
+                      </div>
                     </div>
                   ))}
                 </div>
