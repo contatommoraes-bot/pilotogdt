@@ -21,7 +21,6 @@ export default function Phase5TestPage() {
   const [loadingTechs, setLoadingTechs] = useState(true);
   const [editingAddress, setEditingAddress] = useState<any>(null);
   const [manualCoords, setManualCoords] = useState({ lat: "", lng: "", reason: "" });
-  const { toast } = require("sonner");
   const updateGeocodingFn = useServerFn(updateAddressGeocoding);
 
   useEffect(() => {
