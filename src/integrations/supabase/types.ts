@@ -282,12 +282,13 @@ export type Database = {
         Row: {
           adjustment_notes: string | null
           adjustment_reason: string | null
-          calculated_distance_meters: number | null
-          calculated_duration_seconds: number | null
           created_at: string
           exclusion_reason: string | null
           id: string
           is_excluded: boolean
+          leg_approved_distance_meters: number | null
+          leg_calculated_distance_meters: number | null
+          leg_calculated_duration_seconds: number | null
           manually_reordered: boolean
           operational_visit_id: string
           route_id: string
@@ -296,12 +297,13 @@ export type Database = {
         Insert: {
           adjustment_notes?: string | null
           adjustment_reason?: string | null
-          calculated_distance_meters?: number | null
-          calculated_duration_seconds?: number | null
           created_at?: string
           exclusion_reason?: string | null
           id?: string
           is_excluded?: boolean
+          leg_approved_distance_meters?: number | null
+          leg_calculated_distance_meters?: number | null
+          leg_calculated_duration_seconds?: number | null
           manually_reordered?: boolean
           operational_visit_id: string
           route_id: string
@@ -310,12 +312,13 @@ export type Database = {
         Update: {
           adjustment_notes?: string | null
           adjustment_reason?: string | null
-          calculated_distance_meters?: number | null
-          calculated_duration_seconds?: number | null
           created_at?: string
           exclusion_reason?: string | null
           id?: string
           is_excluded?: boolean
+          leg_approved_distance_meters?: number | null
+          leg_calculated_distance_meters?: number | null
+          leg_calculated_duration_seconds?: number | null
           manually_reordered?: boolean
           operational_visit_id?: string
           route_id?: string
@@ -366,6 +369,8 @@ export type Database = {
           status: Database["public"]["Enums"]["route_status_enum"]
           technician_id: string
           total_km: number | null
+          total_manual_stops: number | null
+          total_operational_visits: number | null
           updated_at: string
         }
         Insert: {
@@ -395,6 +400,8 @@ export type Database = {
           status?: Database["public"]["Enums"]["route_status_enum"]
           technician_id: string
           total_km?: number | null
+          total_manual_stops?: number | null
+          total_operational_visits?: number | null
           updated_at?: string
         }
         Update: {
@@ -424,6 +431,8 @@ export type Database = {
           status?: Database["public"]["Enums"]["route_status_enum"]
           technician_id?: string
           total_km?: number | null
+          total_manual_stops?: number | null
+          total_operational_visits?: number | null
           updated_at?: string
         }
         Relationships: [
