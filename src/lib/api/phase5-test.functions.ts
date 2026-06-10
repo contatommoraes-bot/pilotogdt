@@ -91,10 +91,14 @@ export const runPhase5Test = createServerFn({ method: "POST" })
         // @ts-ignore
         const result = await processPendingGeocoding({ data: { addressId: addrId }, context });
         if (result.success) {
-          report.geocoding.completed++;
+          if (result.coords) {
+            report.geocoding.completed++;
+          } else {
+            report.geocoding.failed++;
+          }
           report.geocoding.details.push({ 
             address: addr.normalized_address || "Endereço sem nome", 
-            status: "completed", 
+            status: result.coords ? "completed" : "failed", 
             coords: result.coords 
           });
         } else {
@@ -102,7 +106,10 @@ export const runPhase5Test = createServerFn({ method: "POST" })
           report.geocoding.details.push({ address: addr.normalized_address || "Endereço sem nome", status: "failed" });
         }
       } else {
-        report.geocoding.completed++;
+        if (addr.geocoding_status === 'completed') report.geocoding.completed++;
+        else if (addr.geocoding_status === 'manual') report.geocoding.manual++;
+        else report.geocoding.failed++;
+
         report.geocoding.details.push({ 
           address: addr.normalized_address || "Endereço sem nome", 
           status: addr.geocoding_status || "unknown",
