@@ -115,33 +115,6 @@ export type Database = {
         }
         Relationships: []
       }
-      google_api_cache: {
-        Row: {
-          created_at: string
-          expires_at: string | null
-          id: string
-          provider: string
-          request_hash: string
-          response_data: Json
-        }
-        Insert: {
-          created_at?: string
-          expires_at?: string | null
-          id?: string
-          provider?: string
-          request_hash: string
-          response_data: Json
-        }
-        Update: {
-          created_at?: string
-          expires_at?: string | null
-          id?: string
-          provider?: string
-          request_hash?: string
-          response_data?: Json
-        }
-        Relationships: []
-      }
       operational_visits: {
         Row: {
           address_id: string | null
@@ -313,6 +286,33 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      route_api_cache: {
+        Row: {
+          created_at: string
+          expires_at: string | null
+          id: string
+          provider: string
+          request_hash: string
+          response_data: Json
+        }
+        Insert: {
+          created_at?: string
+          expires_at?: string | null
+          id?: string
+          provider?: string
+          request_hash: string
+          response_data: Json
+        }
+        Update: {
+          created_at?: string
+          expires_at?: string | null
+          id?: string
+          provider?: string
+          request_hash?: string
+          response_data?: Json
+        }
+        Relationships: []
       }
       route_waypoints: {
         Row: {
