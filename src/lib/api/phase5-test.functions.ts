@@ -284,7 +284,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     if (baseAddrUpdated?.latitude && baseAddrUpdated?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: null, // Base não tem ID de visita
+            operational_visit_id: null as unknown as string, // Base não tem ID de visita
             sequence_number: seq++,
             snapshot_latitude: baseAddrUpdated.latitude,
             snapshot_longitude: baseAddrUpdated.longitude,
