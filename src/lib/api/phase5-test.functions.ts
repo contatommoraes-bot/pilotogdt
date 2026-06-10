@@ -238,7 +238,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     // 6. Criação/Busca da Rota
     let { data: route } = await supabase
       .from("routes")
-      .select("id")
+      .select("id, status")
       .eq("technician_id", data.technicianId)
       .eq("route_date", data.date)
       .maybeSingle();
@@ -251,7 +251,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
           route_date: data.date,
           status: "DRAFT",
         })
-        .select("id")
+        .select("id, status")
         .single();
       
       if (createRouteErr) throw createRouteErr;
@@ -260,6 +260,14 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     
     if (!route) throw new Error("Falha ao criar ou encontrar rota.");
     report.routeId = route.id;
+
+    if (route.status === 'LOCKED') {
+      throw new Error("Rota bloqueada. Reabra a rota antes de recalcular.");
+    }
+
+    // 7. Montar Waypoints (Base -> Visitas -> Base)
+    // Limpar waypoints antigos apenas se a rota não estiver bloqueada
+    await supabase.from("route_waypoints").delete().eq("route_id", route.id);
 
     // 7. Montar Waypoints (Base -> Visitas -> Base)
     // Limpar waypoints antigos
@@ -280,7 +288,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     if (baseAddrUpdated?.latitude && baseAddrUpdated?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: visits[0].id,
+            operational_visit_id: null as unknown as string, // Base não tem ID de visita
             sequence_number: seq++,
             snapshot_latitude: baseAddrUpdated.latitude,
             snapshot_longitude: baseAddrUpdated.longitude,
@@ -344,7 +352,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     if (baseAddrUpdated?.latitude && baseAddrUpdated?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: visits[visits.length - 1].id,
+            operational_visit_id: null as unknown as string, // Cast para evitar erro de tipo mas manter null no DB
             sequence_number: seq++,
             snapshot_latitude: baseAddrUpdated.latitude,
             snapshot_longitude: baseAddrUpdated.longitude,
