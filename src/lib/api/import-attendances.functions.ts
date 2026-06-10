@@ -164,33 +164,34 @@ export const importAttendances = createServerFn({ method: "POST" })
         continue;
       }
 
-      const wo = r.wo ? r.wo.toString().trim() || null : null;
+      const wo = sanitizeEmpty(r.wo);
       const os = (r.os ?? "").toString().trim();
-      const contract = r.contrato ? r.contrato.toString().trim() || null : null;
+      const contract = sanitizeEmpty(r.contrato);
       const start = parseTime(r.inicio);
       const end = parseTime(r.fim);
 
+      // Geração robusta do attendance_hash
       const hashSource = [
         regDate,
-        norm(tech),
-        norm(contract),
-        norm(wo),
-        norm(addr),
-        start ?? "",
-        end ?? "",
+        normalizeText(tech),
+        normalizeText(contract),
+        normalizeText(wo),
+        normalizeText(addr),
+        start ?? "00:00:00",
+        end ?? "00:00:00",
       ].join("|");
       const attendance_hash = await sha256Hex(hashSource);
 
       prepared.push({
         registration_date: regDate,
         technician_name_original: tech,
-        normalized_technician: norm(tech),
+        normalized_technician: normalizeText(tech),
         work_order: wo,
         service_order: os,
         contract_number: contract,
         cod: codRaw,
         destination_address: addr,
-        normalized_address: norm(addr),
+        normalized_address: normalizeText(addr),
         start_time: start,
         end_time: end,
         attendance_hash,
