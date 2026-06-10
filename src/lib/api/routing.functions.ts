@@ -147,6 +147,7 @@ export const calculateRouteKM = createServerFn({ method: "POST" })
       .from("routes")
       .update({
         calculated_distance_meters: totalDistance,
+        // @ts-ignore - a coluna foi adicionada via migração mas os tipos podem estar desatualizados
         route_geometry: routeData.routes[0].geometry
       })
       .eq("id", data.routeId);
