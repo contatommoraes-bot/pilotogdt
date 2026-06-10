@@ -87,7 +87,19 @@ export async function geocodeWithNominatim(address: string): Promise<{ lat: numb
  * Função para buscar ou criar um endereço mestre (Master Address).
  * Garante a reutilização de endereços normalizados.
  */
-export async function getOrCreateAddress(supabase: any, normalizedAddress: string, originalAddress: string) {
+export async function getOrCreateAddress(
+  supabase: any, 
+  normalizedAddress: string, 
+  originalAddress: string,
+  components?: {
+    street_name?: string | null;
+    house_number?: string | null;
+    neighborhood?: string | null;
+    city?: string | null;
+    state?: string | null;
+    postal_code?: string | null;
+  }
+) {
   const { data: existing, error: fetchErr } = await supabase
     .from("addresses")
     .select("id, latitude, longitude, geocoding_status, manual_correction")
@@ -97,6 +109,7 @@ export async function getOrCreateAddress(supabase: any, normalizedAddress: strin
   if (fetchErr) throw fetchErr;
 
   if (existing) {
+    // Se existir mas não tiver os componentes, podemos atualizar opcionalmente
     return existing;
   }
 
@@ -106,7 +119,13 @@ export async function getOrCreateAddress(supabase: any, normalizedAddress: strin
       normalized_address: normalizedAddress,
       full_address: originalAddress,
       geocoding_status: 'pending',
-      retry_count: 0
+      retry_count: 0,
+      street_name: components?.street_name,
+      house_number: components?.house_number,
+      neighborhood: components?.neighborhood,
+      city: components?.city,
+      state: components?.state,
+      postal_code: components?.postal_code
     })
     .select("id, latitude, longitude, geocoding_status, manual_correction")
     .single();
