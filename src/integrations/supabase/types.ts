@@ -573,11 +573,27 @@ export type Database = {
         Args: { p_address_id: string; p_lat: number; p_lng: number }
         Returns: undefined
       }
+      extract_door_number: { Args: { raw_numero: string }; Returns: string }
+      extract_neighborhood_from_number: {
+        Args: { raw_numero: string }
+        Returns: string
+      }
       fn_backfill_visit_snapshots: {
         Args: never
         Returns: {
           updated_count: number
         }[]
+      }
+      format_full_address_v2: {
+        Args: {
+          p_bairro: string
+          p_cep: string
+          p_cidade: string
+          p_endereco: string
+          p_numero: string
+          p_uf: string
+        }
+        Returns: string
       }
     }
     Enums: {
