@@ -115,9 +115,13 @@ export type Database = {
           created_at: string
           destination_address: string | null
           end_time: string | null
+          geo_source: string | null
           id: string
           normalized_address: string | null
           registration_date: string
+          snapshot_address: string | null
+          snapshot_latitude: number | null
+          snapshot_longitude: number | null
           source_rule: Database["public"]["Enums"]["visit_source_rule_enum"]
           start_time: string | null
           stop_reason: string | null
@@ -136,9 +140,13 @@ export type Database = {
           created_at?: string
           destination_address?: string | null
           end_time?: string | null
+          geo_source?: string | null
           id?: string
           normalized_address?: string | null
           registration_date: string
+          snapshot_address?: string | null
+          snapshot_latitude?: number | null
+          snapshot_longitude?: number | null
           source_rule: Database["public"]["Enums"]["visit_source_rule_enum"]
           start_time?: string | null
           stop_reason?: string | null
@@ -157,9 +165,13 @@ export type Database = {
           created_at?: string
           destination_address?: string | null
           end_time?: string | null
+          geo_source?: string | null
           id?: string
           normalized_address?: string | null
           registration_date?: string
+          snapshot_address?: string | null
+          snapshot_latitude?: number | null
+          snapshot_longitude?: number | null
           source_rule?: Database["public"]["Enums"]["visit_source_rule_enum"]
           start_time?: string | null
           stop_reason?: string | null
