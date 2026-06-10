@@ -224,12 +224,11 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     if (baseAddrUpdated?.latitude && baseAddrUpdated?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: visits[0].id, // Referência técnica
+            operational_visit_id: visits[0].id,
             sequence_number: seq++,
             snapshot_latitude: baseAddrUpdated.latitude,
             snapshot_longitude: baseAddrUpdated.longitude,
-            is_excluded: false,
-            operational_visit_id: visits[0]?.id // Garantido não ser null pelo type safety
+            is_excluded: false
         });
         routePoints.push({
             label: "BASE (INÍCIO)",
@@ -293,8 +292,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
             sequence_number: seq++,
             snapshot_latitude: baseAddrUpdated.latitude,
             snapshot_longitude: baseAddrUpdated.longitude,
-            is_excluded: false,
-            operational_visit_id: visits[visits.length - 1].id
+            is_excluded: false
         });
         routePoints.push({
             label: "BASE (FIM)",
