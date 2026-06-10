@@ -27,10 +27,6 @@ export interface Phase5TestReport {
 
 /**
  * Executa o fluxo completo de teste da Fase 5 para um técnico e data específicos.
- * 1. Identifica visitas consolidadas.
- * 2. Geocodifica endereços pendentes via Nominatim.
- * 3. Cria a rota e waypoints (Base -> Visitas -> Base).
- * 4. Calcula KM via OSRM.
  */
 export const runPhase5Test = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -58,7 +54,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     if (!visits || visits.length === 0) throw new Error("Nenhuma visita encontrada para este técnico nesta data.");
 
     // 2. Geocodificação de endereços pendentes
-    const uniqueAddressIds = [...new Set(visits.map((v) => v.address_id))];
+    const uniqueAddressIds = [...new Set(visits.map((v) => v.address_id).filter((id): id is string => id !== null))];
     
     // Buscar também o endereço base do técnico
     const { data: tech } = await supabase
@@ -74,8 +70,6 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     report.geocoding.total = uniqueAddressIds.length;
 
     for (const addrId of uniqueAddressIds) {
-      if (!addrId) continue;
-      
       const { data: addr } = await supabase
         .from("addresses")
         .select("normalized_address, geocoding_status, latitude, longitude")
@@ -90,26 +84,26 @@ export const runPhase5Test = createServerFn({ method: "POST" })
         if (result.success) {
           report.geocoding.completed++;
           report.geocoding.details.push({ 
-            address: addr.normalized_address, 
+            address: addr.normalized_address || "Endereço sem nome", 
             status: "completed", 
             coords: result.coords 
           });
         } else {
           report.geocoding.failed++;
-          report.geocoding.details.push({ address: addr.normalized_address, status: "failed" });
+          report.geocoding.details.push({ address: addr.normalized_address || "Endereço sem nome", status: "failed" });
         }
       } else {
         report.geocoding.completed++;
         report.geocoding.details.push({ 
-          address: addr.normalized_address, 
-          status: addr.geocoding_status,
-          coords: { lat: addr.latitude, lng: addr.longitude }
+          address: addr.normalized_address || "Endereço sem nome", 
+          status: addr.geocoding_status || "unknown",
+          coords: (addr.latitude && addr.longitude) ? { lat: addr.latitude, lng: addr.longitude } : undefined
         });
       }
     }
 
     // 3. Criação/Busca da Rota
-    let { data: route, error: routeErr } = await supabase
+    let { data: route } = await supabase
       .from("routes")
       .select("id")
       .eq("technician_id", data.technicianId)
@@ -123,7 +117,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
           technician_id: data.technicianId,
           route_date: data.date,
           status: "DRAFT",
-          base_address_snapshot: "Endereço Base", // Simplificado para teste
+          base_address_snapshot: "Endereço Base",
         })
         .select("id")
         .single();
@@ -132,10 +126,10 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       route = newRoute;
     }
     
+    if (!route) throw new Error("Falha ao criar ou encontrar rota.");
     report.routeId = route.id;
 
     // 4. Montar Waypoints (Base -> Visitas -> Base)
-    // Primeiro, limpar waypoints existentes para o teste ser limpo (se não estiver LOCKED)
     await supabase.from("route_waypoints").delete().eq("route_id", route.id);
 
     const waypointsToInsert = [];
@@ -144,10 +138,10 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     // Início: Base
     if (tech?.base_address_id) {
         const { data: baseAddr } = await supabase.from("addresses").select("latitude, longitude").eq("id", tech.base_address_id).single();
-        if (baseAddr?.latitude) {
+        if (baseAddr?.latitude && baseAddr?.longitude) {
             waypointsToInsert.push({
                 route_id: route.id,
-                operational_visit_id: visits[0].id, // Referência arbitrária para o ponto inicial (mudar se necessário)
+                operational_visit_id: visits[0].id, 
                 sequence_number: seq++,
                 snapshot_latitude: baseAddr.latitude,
                 snapshot_longitude: baseAddr.longitude,
@@ -157,8 +151,9 @@ export const runPhase5Test = createServerFn({ method: "POST" })
 
     // Intermediários: Visitas
     for (const v of visits) {
+        if (!v.address_id) continue;
         const { data: vAddr } = await supabase.from("addresses").select("latitude, longitude").eq("id", v.address_id).single();
-        if (vAddr?.latitude) {
+        if (vAddr?.latitude && vAddr?.longitude) {
             waypointsToInsert.push({
                 route_id: route.id,
                 operational_visit_id: v.id,
@@ -169,10 +164,10 @@ export const runPhase5Test = createServerFn({ method: "POST" })
         }
     }
 
-    // Fim: Retorno à Base (opcional, mas solicitado pelo fluxo Base -> Visitas -> Base)
+    // Fim: Retorno à Base
     if (tech?.base_address_id) {
         const { data: baseAddr } = await supabase.from("addresses").select("latitude, longitude").eq("id", tech.base_address_id).single();
-        if (baseAddr?.latitude) {
+        if (baseAddr?.latitude && baseAddr?.longitude) {
             waypointsToInsert.push({
                 route_id: route.id,
                 operational_visit_id: visits[visits.length - 1].id,
