@@ -156,6 +156,12 @@ export const importAttendances = createServerFn({ method: "POST" })
       start_time: string | null;
       end_time: string | null;
       attendance_hash: string;
+      // Novos campos
+      street_name: string | null;
+      number_raw: string | null;
+      house_number: string | null;
+      neighborhood: string | null;
+      full_geocode_address: string | null;
     };
 
     const prepared: Prepared[] = [];
@@ -184,7 +190,7 @@ export const importAttendances = createServerFn({ method: "POST" })
       
       const rawNum = r.numero?.toString().trim() || "";
       
-      // Regra de parsing para a coluna "Número"
+      // Regra de parsing para a coluna "Número" (ex: "684 - CRUZEIRO")
       let numeroPorta = "";
       let bairroExtraido = "";
       
@@ -201,7 +207,7 @@ export const importAttendances = createServerFn({ method: "POST" })
       // Prioriza o bairro extraído do "Número" se existir
       const bairro = (bairroExtraido || bairroOriginal) || null;
       
-      // Cidade real da linha (não forçar Ananindeua)
+      // Cidade real da linha
       const cidade = r.cidade?.toString().trim() || null;
       const uf = r.uf?.toString().trim() || "PA";
       const cep = r.cep?.toString().trim() || null;
@@ -227,7 +233,7 @@ export const importAttendances = createServerFn({ method: "POST" })
         normalizeText(contract),
         normalizeText(wo),
         normalizeText(os),
-        normalizeText(fullAddr),
+        normalizeText(fullAddrWithCep), // Usa o endereço completo no hash agora
         start ?? "00:00:00",
         end ?? "00:00:00",
       ].join("|");
@@ -252,6 +258,12 @@ export const importAttendances = createServerFn({ method: "POST" })
         start_time: start,
         end_time: end,
         attendance_hash,
+        // Novos campos
+        street_name: addr,
+        number_raw: rawNum,
+        house_number: numeroPorta,
+        neighborhood: bairro,
+        full_geocode_address: fullAddrWithCep
       });
     }
 
@@ -339,6 +351,12 @@ export const importAttendances = createServerFn({ method: "POST" })
         start_time: p.start_time,
         end_time: p.end_time,
         attendance_hash: p.attendance_hash,
+        // Novos campos
+        street_name: p.street_name,
+        number_raw: p.number_raw,
+        house_number: p.house_number,
+        neighborhood: p.neighborhood,
+        full_geocode_address: p.full_geocode_address
       });
     }
 
