@@ -57,13 +57,19 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     // 2. Validar endereço base do técnico
     const { data: tech, error: techErr } = await supabase
       .from("technicians")
-      .select("base_address_id")
+      .select("base_address_id, addresses(latitude, longitude, geocoding_status)")
       .eq("id", data.technicianId)
       .single();
 
     if (techErr) throw new Error(`Erro ao buscar técnico: ${techErr.message}`);
     if (!tech?.base_address_id) {
       throw new Error("Técnico sem endereço base cadastrado.");
+    }
+
+    // @ts-ignore - Supabase join notation
+    const baseGeo = tech.addresses;
+    if (baseGeo && !baseGeo.latitude && baseGeo.geocoding_status !== 'pending') {
+        throw new Error("Técnico possui endereço base cadastrado, mas a base ainda não foi geocodificada. Corrija manualmente ou tente geocodificar novamente.");
     }
 
     // 3. Geocodificação de endereços pendentes
