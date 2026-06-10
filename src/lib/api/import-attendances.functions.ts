@@ -176,6 +176,7 @@ export const importAttendances = createServerFn({ method: "POST" })
         normalizeText(tech),
         normalizeText(contract),
         normalizeText(wo),
+        normalizeText(os),
         normalizeText(addr),
         start ?? "00:00:00",
         end ?? "00:00:00",
