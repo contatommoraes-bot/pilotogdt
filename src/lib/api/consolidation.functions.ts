@@ -135,7 +135,15 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
       const masterAddress = await getOrCreateAddress(
         supabase,
         group.normalized_address,
-        group.destination_address
+        group.destination_address,
+        {
+          street_name: group.street_name,
+          house_number: group.house_number,
+          neighborhood: group.neighborhood,
+          city: group.city,
+          state: group.state,
+          postal_code: group.postal_code
+        }
       );
 
       // Inserir visita
