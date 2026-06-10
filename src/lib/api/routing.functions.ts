@@ -143,13 +143,15 @@ export const calculateRouteKM = createServerFn({ method: "POST" })
     await Promise.all(updatePromises);
 
     // 6. Atualizar total na rota
-    await supabase
+    const { error: finalUpdateErr } = await supabase
       .from("routes")
       .update({
         calculated_distance_meters: totalDistance,
-        route_geometry: routeData.routes[0].geometry as any
+        route_geometry: routeData.routes[0].geometry
       })
       .eq("id", data.routeId);
+
+    if (finalUpdateErr) throw finalUpdateErr;
 
     return { success: true, totalDistanceMeters: totalDistance };
   });
