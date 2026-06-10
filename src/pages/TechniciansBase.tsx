@@ -50,7 +50,7 @@ export default function TechniciansBasePage() {
     setLoadingAddresses(true);
     const { data, error } = await supabase
       .from("addresses")
-      .select("id, full_address, normalized_address")
+      .select("id, full_address, normalized_address, latitude, longitude, geocoding_status")
       .ilike("full_address", `%${query}%`)
       .limit(5);
 
@@ -58,6 +58,28 @@ export default function TechniciansBasePage() {
       setAddresses(data || []);
     }
     setLoadingAddresses(false);
+  }
+
+  async function handleManualCorrection() {
+    if (!editingAddress || !manualCoords.lat || !manualCoords.lng) return;
+    try {
+      await updateGeocodingFn({ 
+        data: { 
+          addressId: editingAddress.id, 
+          latitude: parseFloat(manualCoords.lat), 
+          longitude: parseFloat(manualCoords.lng), 
+          status: 'manual',
+          isManual: true,
+          reason: manualCoords.reason
+        } 
+      });
+      toast.success("GEO atualizada manualmente com sucesso.");
+      setEditingAddress(null);
+      setManualCoords({ lat: "", lng: "", reason: "" });
+      if (addressSearch) searchAddresses(addressSearch);
+    } catch (err: any) {
+      toast.error("Erro ao atualizar: " + err.message);
+    }
   }
 
   async function handleLinkAddress(addressId: string) {
