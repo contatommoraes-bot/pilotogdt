@@ -1,0 +1,138 @@
+import React, { useState } from 'react';
+import { runPhase5Test, Phase5TestReport } from '@/lib/api/phase5-test.functions';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Loader2, CheckCircle2, XCircle, MapPin, Navigation } from 'lucide-react';
+
+export default function Phase5TestPage() {
+  const [techId, setTechId] = useState('');
+  const [date, setDate] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [report, setReport] = useState<Phase5TestReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleTest = async () => {
+    if (!techId || !date) {
+      setError('Informe o ID do técnico e a data.');
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+    setReport(null);
+
+    try {
+      const result = await runPhase5Test({ data: { technicianId: techId, date } });
+      setReport(result);
+    } catch (err: any) {
+      setError(err.message || 'Erro inesperado ao executar o teste.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="container mx-auto py-10 px-4 space-y-8">
+      <header className="space-y-2">
+        <h1 className="text-3xl font-bold tracking-tight">Teste Operacional: Fase 5</h1>
+        <p className="text-muted-foreground">
+          Validação de Geocodificação (Nominatim) e Roteamento (OSRM).
+        </p>
+      </header>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Configuração do Teste</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col md:flex-row gap-4">
+          <div className="flex-1 space-y-2">
+            <label className="text-sm font-medium">ID do Técnico (UUID)</label>
+            <Input 
+              placeholder="Ex: 550e8400-e29b-41d4-a716-446655440000" 
+              value={techId}
+              onChange={(e) => setTechId(e.target.value)}
+            />
+          </div>
+          <div className="flex-1 space-y-2">
+            <label className="text-sm font-medium">Data da Rota</label>
+            <Input 
+              type="date" 
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+            />
+          </div>
+          <div className="flex items-end">
+            <Button onClick={handleTest} disabled={loading} className="w-full md:w-auto">
+              {loading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Processando</> : 'Executar Fluxo'}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {error && (
+        <Alert variant="destructive">
+          <XCircle className="h-4 w-4" />
+          <AlertTitle>Erro</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+
+      {report && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardTitle className="text-sm font-medium">Geocodificação</CardTitle>
+              <MapPin className="h-4 w-4 text-muted-foreground" />
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex justify-between items-center">
+                <span className="text-2xl font-bold">{report.geocoding.completed}/{report.geocoding.total}</span>
+                <span className="text-xs text-muted-foreground">Endereços Processados</span>
+              </div>
+              <div className="space-y-2 max-h-60 overflow-y-auto">
+                {report.geocoding.details.map((item, idx) => (
+                  <div key={idx} className="flex items-center justify-between text-sm p-2 bg-muted rounded">
+                    <span className="truncate mr-2 flex-1" title={item.address}>{item.address}</span>
+                    {item.status === 'completed' || item.status === 'manual' ? (
+                      <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
+                    ) : (
+                      <XCircle className="h-4 w-4 text-red-500 shrink-0" />
+                    )}
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardTitle className="text-sm font-medium">Cálculo de Rota (OSRM)</CardTitle>
+              <Navigation className="h-4 w-4 text-muted-foreground" />
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex justify-between items-center">
+                <span className="text-2xl font-bold">
+                  {report.routing.status === 'success' 
+                    ? `${(report.routing.totalDistanceMeters / 1000).toFixed(2)} km` 
+                    : 'Falha'}
+                </span>
+                <span className={`text-xs px-2 py-1 rounded ${report.routing.status === 'success' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                  {report.routing.status.toUpperCase()}
+                </span>
+              </div>
+              <div className="text-sm space-y-1">
+                <p><strong>Waypoints:</strong> {report.routing.waypointsCount}</p>
+                <p><strong>Route ID:</strong> <span className="text-xs font-mono">{report.routeId}</span></p>
+                {report.routing.error && (
+                  <p className="text-red-500 mt-2 italic">{report.routing.error}</p>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+    </div>
+  );
+}

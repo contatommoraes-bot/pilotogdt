@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AuthenticatedPhase5TestRouteImport } from './routes/_authenticated/phase5-test'
 import { Route as AuthenticatedImportRouteImport } from './routes/_authenticated/import'
 
 const AuthRoute = AuthRouteImport.update({
@@ -28,6 +29,11 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthenticatedPhase5TestRoute = AuthenticatedPhase5TestRouteImport.update({
+  id: '/phase5-test',
+  path: '/phase5-test',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedImportRoute = AuthenticatedImportRouteImport.update({
   id: '/import',
   path: '/import',
@@ -38,11 +44,13 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/import': typeof AuthenticatedImportRoute
+  '/phase5-test': typeof AuthenticatedPhase5TestRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/import': typeof AuthenticatedImportRoute
+  '/phase5-test': typeof AuthenticatedPhase5TestRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -50,13 +58,20 @@ export interface FileRoutesById {
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRoute
   '/_authenticated/import': typeof AuthenticatedImportRoute
+  '/_authenticated/phase5-test': typeof AuthenticatedPhase5TestRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/auth' | '/import'
+  fullPaths: '/' | '/auth' | '/import' | '/phase5-test'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/auth' | '/import'
-  id: '__root__' | '/' | '/_authenticated' | '/auth' | '/_authenticated/import'
+  to: '/' | '/auth' | '/import' | '/phase5-test'
+  id:
+    | '__root__'
+    | '/'
+    | '/_authenticated'
+    | '/auth'
+    | '/_authenticated/import'
+    | '/_authenticated/phase5-test'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -88,6 +103,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_authenticated/phase5-test': {
+      id: '/_authenticated/phase5-test'
+      path: '/phase5-test'
+      fullPath: '/phase5-test'
+      preLoaderRoute: typeof AuthenticatedPhase5TestRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/import': {
       id: '/_authenticated/import'
       path: '/import'
@@ -100,10 +122,12 @@ declare module '@tanstack/react-router' {
 
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedImportRoute: typeof AuthenticatedImportRoute
+  AuthenticatedPhase5TestRoute: typeof AuthenticatedPhase5TestRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedImportRoute: AuthenticatedImportRoute,
+  AuthenticatedPhase5TestRoute: AuthenticatedPhase5TestRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =
