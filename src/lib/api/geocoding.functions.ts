@@ -34,10 +34,19 @@ export async function geocodeWithNominatim(address: string): Promise<{ lat: numb
   try {
     let query = address;
     
-    // Complementar endereço se parecer incompleto (sem cidade ou estado conhecido na região)
+    // Complementar endereço se parecer incompleto
     const upperAddr = address.toUpperCase();
-    if (!upperAddr.includes("ANANINDEUA") && !upperAddr.includes("BELÉM") && !upperAddr.includes("PA")) {
-      query = `${address}, Ananindeua, PA, Brasil`;
+    const hasPA = upperAddr.includes("PA") || upperAddr.includes("PARA");
+    const hasBrasil = upperAddr.includes("BRASIL") || upperAddr.includes("BRAZIL");
+    
+    if (!hasPA || !hasBrasil) {
+      if (!upperAddr.includes("ANANINDEUA") && !upperAddr.includes("BELEM")) {
+        query = `${address}, Ananindeua, PA, Brasil`;
+      } else if (!hasPA) {
+        query = `${address}, PA, Brasil`;
+      } else if (!hasBrasil) {
+        query = `${address}, Brasil`;
+      }
     }
 
     const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1`;
