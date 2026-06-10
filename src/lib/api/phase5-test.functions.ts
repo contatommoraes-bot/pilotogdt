@@ -136,7 +136,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       const isBase = addrId === tech.base_address_id;
       const { data: addr } = await supabase
         .from("addresses")
-        .select("id, normalized_address, geocoding_status, latitude, longitude, full_address, retry_count")
+        .select("id, normalized_address, geocoding_status, latitude, longitude, full_address, retry_count, street_name, house_number, neighborhood, city")
         .eq("id", addrId)
         .single();
 
@@ -183,7 +183,12 @@ export const runPhase5Test = createServerFn({ method: "POST" })
           status: currentStatus || "unknown",
           addressId: addr.id,
           coords: (currentLat && currentLng) ? { lat: currentLat, lng: currentLng } : undefined,
-          type: isBase ? 'base' : 'visit'
+          type: isBase ? 'base' : 'visit',
+          // Auditoria
+          street_name: (addr as any).street_name,
+          house_number: (addr as any).house_number,
+          neighborhood: (addr as any).neighborhood,
+          city: (addr as any).city
         });
       }
     }
