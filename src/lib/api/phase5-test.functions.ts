@@ -167,7 +167,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     if (baseAddr?.latitude && baseAddr?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: null, // Base não tem visita vinculada
+            operational_visit_id: visits[0].id, // Usando a ID da primeira visita mas marcando como ponto de base
             sequence_number: seq++,
             snapshot_latitude: baseAddr.latitude,
             snapshot_longitude: baseAddr.longitude,
@@ -207,7 +207,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     if (baseAddr?.latitude && baseAddr?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: null,
+            operational_visit_id: visits[visits.length - 1].id, // Usando a ID da última visita
             sequence_number: seq++,
             snapshot_latitude: baseAddr.latitude,
             snapshot_longitude: baseAddr.longitude,
