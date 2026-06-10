@@ -212,55 +212,76 @@ export type Database = {
         Row: {
           address_id: string | null
           attendance_hash: string
+          bairro: string | null
+          cep: string | null
+          cidade: string | null
           cod: string
+          complemento: string | null
           contract_number: string | null
           destination_address: string
           end_time: string | null
           id: string
           imported_at: string
           normalized_address: string
+          numero: string | null
           operational_visit_id: string | null
+          pais: string | null
           registration_date: string
           service_order: string
           start_time: string | null
           technician_id: string
           technician_name_original: string
+          uf: string | null
           work_order: string | null
         }
         Insert: {
           address_id?: string | null
           attendance_hash: string
+          bairro?: string | null
+          cep?: string | null
+          cidade?: string | null
           cod: string
+          complemento?: string | null
           contract_number?: string | null
           destination_address: string
           end_time?: string | null
           id?: string
           imported_at?: string
           normalized_address: string
+          numero?: string | null
           operational_visit_id?: string | null
+          pais?: string | null
           registration_date: string
           service_order: string
           start_time?: string | null
           technician_id: string
           technician_name_original: string
+          uf?: string | null
           work_order?: string | null
         }
         Update: {
           address_id?: string | null
           attendance_hash?: string
+          bairro?: string | null
+          cep?: string | null
+          cidade?: string | null
           cod?: string
+          complemento?: string | null
           contract_number?: string | null
           destination_address?: string
           end_time?: string | null
           id?: string
           imported_at?: string
           normalized_address?: string
+          numero?: string | null
           operational_visit_id?: string | null
+          pais?: string | null
           registration_date?: string
           service_order?: string
           start_time?: string | null
           technician_id?: string
           technician_name_original?: string
+          uf?: string | null
           work_order?: string | null
         }
         Relationships: [

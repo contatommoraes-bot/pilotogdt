@@ -17,6 +17,7 @@ export interface Phase5TestReport {
     manual: number;
     details: Array<{ 
       address: string; 
+      query_used?: string;
       status: string; 
       addressId?: string;
       coords?: { lat: number; lng: number };
@@ -119,6 +120,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
         
         report.geocoding.details.push({ 
           address: addr.full_address || addr.normalized_address || "Endereço sem nome", 
+          query_used: addr.full_address,
           status: currentStatus, 
           addressId: addr.id,
           coords: (currentLat && currentLng) ? { lat: currentLat, lng: currentLng } : undefined,

@@ -6,14 +6,20 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
  * cabeçalhos esperados do Connect/TOA.
  */
 export type RawExcelRow = {
-  data_cadastro: string | null; // pode vir como texto "dd/mm/yyyy" ou yyyy-mm-dd
+  data_cadastro: string | null;
   tecnico: string | null;
   wo: string | null;
   os: string | null;
   contrato: string | null;
   cod: string | null;
   endereco: string | null;
-  inicio: string | null; // "HH:MM" ou "HH:MM:SS"
+  numero: string | null;
+  complemento: string | null;
+  bairro: string | null;
+  cidade: string | null;
+  uf: string | null;
+  cep: string | null;
+  inicio: string | null;
   fim: string | null;
 };
 
@@ -141,6 +147,12 @@ export const importAttendances = createServerFn({ method: "POST" })
       cod: string;
       destination_address: string;
       normalized_address: string;
+      numero: string | null;
+      complemento: string | null;
+      bairro: string | null;
+      cidade: string | null;
+      uf: string;
+      cep: string | null;
       start_time: string | null;
       end_time: string | null;
       attendance_hash: string;
@@ -169,15 +181,35 @@ export const importAttendances = createServerFn({ method: "POST" })
       const contract = sanitizeEmpty(r.contrato);
       const start = parseTime(r.inicio);
       const end = parseTime(r.fim);
+      
+      const rawNum = r.numero?.toString().trim() || "";
+      const numero = rawNum.split("-")[0].trim();
+      const complemento = r.complemento?.toString().trim() || null;
+      const bairro = r.bairro?.toString().trim() || null;
+      const cidade = r.cidade?.toString().trim() || "ANANINDEUA";
+      const uf = r.uf?.toString().trim() || "PA";
+      const cep = r.cep?.toString().trim() || null;
 
-      // Geração robusta do attendance_hash
+      const fullAddrParts = [
+        addr,
+        numero,
+        complemento,
+        bairro,
+        cidade,
+        uf,
+        cep,
+        "BRASIL"
+      ].filter(Boolean);
+      
+      const fullAddr = fullAddrParts.join(", ");
+
       const hashSource = [
         regDate,
         normalizeText(tech),
         normalizeText(contract),
         normalizeText(wo),
         normalizeText(os),
-        normalizeText(addr),
+        normalizeText(fullAddr),
         start ?? "00:00:00",
         end ?? "00:00:00",
       ].join("|");
@@ -191,8 +223,14 @@ export const importAttendances = createServerFn({ method: "POST" })
         service_order: os,
         contract_number: contract,
         cod: codRaw,
-        destination_address: addr,
-        normalized_address: normalizeText(addr),
+        destination_address: fullAddr,
+        normalized_address: normalizeText(fullAddr),
+        numero,
+        complemento,
+        bairro,
+        cidade,
+        uf,
+        cep,
         start_time: start,
         end_time: end,
         attendance_hash,
@@ -273,6 +311,12 @@ export const importAttendances = createServerFn({ method: "POST" })
         cod: p.cod,
         destination_address: p.destination_address,
         normalized_address: p.normalized_address,
+        numero: p.numero,
+        complemento: p.complemento,
+        bairro: p.bairro,
+        cidade: p.cidade,
+        uf: p.uf,
+        cep: p.cep,
         registration_date: p.registration_date,
         start_time: p.start_time,
         end_time: p.end_time,
