@@ -60,6 +60,14 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
       start_time: string | null;
       end_time: string | null;
       rawIds: string[];
+      // Novos campos
+      street_name?: string | null;
+      house_number?: string | null;
+      neighborhood?: string | null;
+      city?: string | null;
+      state?: string | null;
+      postal_code?: string | null;
+      full_geocode_address?: string | null;
     };
 
     const groups = new Map<GroupKey, AttendanceGroup>();
@@ -104,6 +112,13 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
           start_time: r.start_time,
           end_time: r.end_time,
           rawIds: [r.id],
+          street_name: r.street_name,
+          house_number: r.house_number,
+          neighborhood: r.neighborhood,
+          city: r.cidade,
+          state: r.uf,
+          postal_code: r.cep,
+          full_geocode_address: r.full_geocode_address
         });
       }
     }
@@ -140,6 +155,14 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
           source_rule: group.type === "WO" ? "wo_grouping" : "composite_grouping",
           visit_anomaly: isAnomaly,
           anomaly_reason: anomalyReason,
+          // Novos campos salvos na visita
+          street_name: group.street_name,
+          house_number: group.house_number,
+          neighborhood: group.neighborhood,
+          city: group.city,
+          state: group.state,
+          postal_code: group.postal_code,
+          full_geocode_address: group.full_geocode_address
         })
         .select("id")
         .single();
