@@ -548,6 +548,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      backfill_address_coords_to_visits: {
+        Args: { p_address_id: string; p_lat: number; p_lng: number }
+        Returns: undefined
+      }
       fn_backfill_visit_snapshots: {
         Args: never
         Returns: {
