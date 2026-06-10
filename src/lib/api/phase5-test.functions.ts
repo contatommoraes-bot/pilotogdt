@@ -14,6 +14,7 @@ export interface Phase5TestReport {
     total: number;
     completed: number;
     failed: number;
+    manual: number;
     details: Array<{ address: string; status: string; coords?: { lat: number; lng: number } }>;
   };
   routing: {
@@ -37,7 +38,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       technicianId: data.technicianId,
       date: data.date,
       routeId: null,
-      geocoding: { total: 0, completed: 0, failed: 0, details: [] },
+      geocoding: { total: 0, completed: 0, failed: 0, manual: 0, details: [] },
       routing: { status: "pending", totalDistanceMeters: 0, waypointsCount: 0 },
       timestamp: new Date().toISOString(),
     };
@@ -56,13 +57,19 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     // 2. Validar endereço base do técnico
     const { data: tech, error: techErr } = await supabase
       .from("technicians")
-      .select("base_address_id")
+      .select("base_address_id, addresses(latitude, longitude, geocoding_status)")
       .eq("id", data.technicianId)
       .single();
 
     if (techErr) throw new Error(`Erro ao buscar técnico: ${techErr.message}`);
     if (!tech?.base_address_id) {
       throw new Error("Técnico sem endereço base cadastrado.");
+    }
+
+    // @ts-ignore - Supabase join notation
+    const baseGeo = tech.addresses;
+    if (baseGeo && !baseGeo.latitude && baseGeo.geocoding_status !== 'pending') {
+        throw new Error("Técnico possui endereço base cadastrado, mas a base ainda não foi geocodificada. Corrija manualmente ou tente geocodificar novamente.");
     }
 
     // 3. Geocodificação de endereços pendentes
@@ -84,10 +91,14 @@ export const runPhase5Test = createServerFn({ method: "POST" })
         // @ts-ignore
         const result = await processPendingGeocoding({ data: { addressId: addrId }, context });
         if (result.success) {
-          report.geocoding.completed++;
+          if (result.coords) {
+            report.geocoding.completed++;
+          } else {
+            report.geocoding.failed++;
+          }
           report.geocoding.details.push({ 
             address: addr.normalized_address || "Endereço sem nome", 
-            status: "completed", 
+            status: result.coords ? "completed" : "failed", 
             coords: result.coords 
           });
         } else {
@@ -95,7 +106,10 @@ export const runPhase5Test = createServerFn({ method: "POST" })
           report.geocoding.details.push({ address: addr.normalized_address || "Endereço sem nome", status: "failed" });
         }
       } else {
-        report.geocoding.completed++;
+        if (addr.geocoding_status === 'completed') report.geocoding.completed++;
+        else if (addr.geocoding_status === 'manual') report.geocoding.manual++;
+        else report.geocoding.failed++;
+
         report.geocoding.details.push({ 
           address: addr.normalized_address || "Endereço sem nome", 
           status: addr.geocoding_status || "unknown",

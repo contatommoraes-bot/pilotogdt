@@ -117,11 +117,25 @@ export default function Phase5TestPage() {
               <MapPin className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="flex justify-between items-center">
-                <span className="text-2xl font-bold">{report.geocoding.completed}/{report.geocoding.total}</span>
-                <span className="text-xs text-muted-foreground">Endereços Processados</span>
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <span className="text-2xl font-bold">{report.geocoding.total}</span>
+                  <p className="text-xs text-muted-foreground uppercase">Total</p>
+                </div>
+                <div className="space-y-1">
+                  <span className="text-2xl font-bold text-green-600">{report.geocoding.completed + report.geocoding.manual}</span>
+                  <p className="text-xs text-muted-foreground uppercase">Sucesso</p>
+                </div>
+                <div className="space-y-1">
+                  <span className="text-2xl font-bold text-red-600">{report.geocoding.failed}</span>
+                  <p className="text-xs text-muted-foreground uppercase">Falhas</p>
+                </div>
+                <div className="space-y-1">
+                  <span className="text-2xl font-bold text-blue-600">{report.geocoding.manual}</span>
+                  <p className="text-xs text-muted-foreground uppercase">Manual</p>
+                </div>
               </div>
-              <div className="space-y-2 max-h-60 overflow-y-auto">
+              <div className="space-y-2 max-h-60 overflow-y-auto pt-2 border-t">
                 {report.geocoding.details.map((item, idx) => (
                   <div key={idx} className="flex items-center justify-between text-sm p-2 bg-muted rounded">
                     <span className="truncate mr-2 flex-1" title={item.address}>{item.address}</span>

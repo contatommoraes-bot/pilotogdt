@@ -32,7 +32,15 @@ interface NominatimResult {
  */
 export async function geocodeWithNominatim(address: string): Promise<{ lat: number; lng: number } | null> {
   try {
-    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(address)}&limit=1`;
+    let query = address;
+    
+    // Complementar endereço se parecer incompleto (sem cidade ou estado conhecido na região)
+    const upperAddr = address.toUpperCase();
+    if (!upperAddr.includes("ANANINDEUA") && !upperAddr.includes("BELÉM") && !upperAddr.includes("PA")) {
+      query = `${address}, Ananindeua, PA, Brasil`;
+    }
+
+    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1`;
     
     const response = await fetch(url, {
       headers: {
@@ -52,6 +60,11 @@ export async function geocodeWithNominatim(address: string): Promise<{ lat: numb
         lat: parseFloat(data[0].lat),
         lng: parseFloat(data[0].lon)
       };
+    }
+
+    // Se falhou com complemento, tenta sem complemento se já não foi o caso
+    if (query !== address) {
+        return geocodeWithNominatim(address);
     }
 
     return null;
@@ -171,13 +184,22 @@ export const updateAddressGeocoding = createServerFn({ method: "POST" })
     }
 
     if (data.isManual) {
+      const { data: userData } = await supabase.auth.getUser();
       await supabase.from("address_corrections").insert({
         address_id: data.addressId,
         old_latitude: current?.latitude,
         old_longitude: current?.longitude,
         new_latitude: data.latitude,
         new_longitude: data.longitude,
-        correction_reason: data.reason || "Correção manual de supervisor"
+        correction_reason: data.reason || "Correção manual de supervisor",
+        corrected_by: userData.user?.id
+      });
+
+      // Executa backfill para operational_visits
+      await supabase.rpc('backfill_address_coords_to_visits', {
+        p_address_id: data.addressId,
+        p_lat: data.latitude,
+        p_lng: data.longitude
       });
     }
 
