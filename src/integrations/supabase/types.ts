@@ -49,7 +49,7 @@ export type Database = {
       }
       operational_visits: {
         Row: {
-          address_id: string
+          address_id: string | null
           anomaly_reason: string | null
           cod_summary: string | null
           contract_number: string | null
@@ -68,7 +68,7 @@ export type Database = {
           work_order: string | null
         }
         Insert: {
-          address_id: string
+          address_id?: string | null
           anomaly_reason?: string | null
           cod_summary?: string | null
           contract_number?: string | null
@@ -87,7 +87,7 @@ export type Database = {
           work_order?: string | null
         }
         Update: {
-          address_id?: string
+          address_id?: string | null
           anomaly_reason?: string | null
           cod_summary?: string | null
           contract_number?: string | null
