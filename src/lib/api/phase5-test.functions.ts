@@ -153,12 +153,13 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     const addressIds = [...uniqueAddressIds];
     const { data: addressesData } = await supabase
       .from("addresses")
-      .select("id, latitude, longitude")
+      .select("id, full_address, latitude, longitude")
       .in("id", addressIds);
 
     const addrMap = new Map(addressesData?.map(a => [a.id, a]) || []);
 
     const waypointsToInsert = [];
+    const routePoints: Array<{ label: string; address: string; lat: number; lng: number }> = [];
     let seq = 1;
 
     // Início: Base
@@ -166,11 +167,17 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     if (baseAddr?.latitude && baseAddr?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: visits[0].id, // Temporariamente usando a primeira visita como ID para a base (para evitar erro de tipo)
+            operational_visit_id: null, // Base não tem visita vinculada
             sequence_number: seq++,
             snapshot_latitude: baseAddr.latitude,
             snapshot_longitude: baseAddr.longitude,
             is_excluded: false
+        });
+        routePoints.push({
+            label: "BASE (INÍCIO)",
+            address: baseAddr.full_address || "Endereço Base",
+            lat: baseAddr.latitude,
+            lng: baseAddr.longitude
         });
     }
 
@@ -187,20 +194,34 @@ export const runPhase5Test = createServerFn({ method: "POST" })
                 snapshot_longitude: vAddr.longitude,
                 is_excluded: false
             });
+            routePoints.push({
+                label: `VISITA (${v.id.substring(0,8)})`,
+                address: vAddr.full_address || "Endereço da Visita",
+                lat: vAddr.latitude,
+                lng: vAddr.longitude
+            });
         }
     }
 
-    // Fim: Retorno à Base (Opcional, mas comum em roteamento)
+    // Fim: Retorno à Base
     if (baseAddr?.latitude && baseAddr?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: visits[visits.length - 1].id,
+            operational_visit_id: null,
             sequence_number: seq++,
             snapshot_latitude: baseAddr.latitude,
             snapshot_longitude: baseAddr.longitude,
             is_excluded: false
         });
+        routePoints.push({
+            label: "BASE (FIM)",
+            address: baseAddr.full_address || "Endereço Base",
+            lat: baseAddr.latitude,
+            lng: baseAddr.longitude
+        });
     }
+
+    report.routing.points = routePoints;
 
     if (waypointsToInsert.length > 0) {
         const { error: wpInsertErr } = await supabase.from("route_waypoints").insert(waypointsToInsert);
