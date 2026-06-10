@@ -35,8 +35,29 @@ const INVALID_COD_VALUES = new Set([
   "0 - CONTRATO DESATRIBUIDO",
 ]);
 
-const norm = (s: string | null | undefined) =>
-  (s ?? "").toString().trim().toUpperCase();
+/**
+ * Normaliza texto: remove acentos, espaços duplicados, espaços nas pontas e caixa alta.
+ */
+function normalizeText(value: string | null | undefined): string {
+  if (!value) return "";
+  return value
+    .toString()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "") // Remove acentos
+    .replace(/\s+/g, " ") // Colapsa espaços internos
+    .trim()
+    .toUpperCase();
+}
+
+/**
+ * Trata valores "vazios" (NULL, "", "-", "N/A", "NA") convertendo para null.
+ */
+function sanitizeEmpty(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  const s = value.toString().trim().toUpperCase();
+  if (s === "" || s === "-" || s === "N/A" || s === "NA") return null;
+  return value.toString().trim();
+}
 
 /** Converte "02/05/2026" ou "2026-05-02" ou Date string em YYYY-MM-DD. */
 function parseDate(v: string | null): string | null {
