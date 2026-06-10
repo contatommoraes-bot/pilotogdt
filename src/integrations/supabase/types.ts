@@ -392,7 +392,7 @@ export type Database = {
           approved_by_name: string | null
           approved_distance_meters: number | null
           approved_duration_seconds: number | null
-          base_address_snapshot: string
+          base_address_snapshot: string | null
           base_lat_snapshot: number | null
           base_lng_snapshot: number | null
           calculated_distance_meters: number | null
@@ -426,7 +426,7 @@ export type Database = {
           approved_by_name?: string | null
           approved_distance_meters?: number | null
           approved_duration_seconds?: number | null
-          base_address_snapshot: string
+          base_address_snapshot?: string | null
           base_lat_snapshot?: number | null
           base_lng_snapshot?: number | null
           calculated_distance_meters?: number | null
@@ -460,7 +460,7 @@ export type Database = {
           approved_by_name?: string | null
           approved_distance_meters?: number | null
           approved_duration_seconds?: number | null
-          base_address_snapshot?: string
+          base_address_snapshot?: string | null
           base_lat_snapshot?: number | null
           base_lng_snapshot?: number | null
           calculated_distance_meters?: number | null
