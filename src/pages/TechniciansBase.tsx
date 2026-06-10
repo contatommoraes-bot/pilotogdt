@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Loader2, Search, MapPin, Plus } from "lucide-react";
+import { Loader2, Search, MapPin, Plus, XCircle } from "lucide-react";
 import { setTechnicianBaseAddress, updateAddressGeocoding } from "@/lib/api/geocoding.functions";
 import { toast } from "sonner";
 
