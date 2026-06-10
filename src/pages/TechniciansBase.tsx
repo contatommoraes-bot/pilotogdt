@@ -33,8 +33,7 @@ export default function TechniciansBasePage() {
     setLoading(true);
     const { data, error } = await supabase
       .from("technicians")
-      .select("id, technician_name, base_address_id")
-      .is("base_address_id", null)
+      .select("id, technician_name, base_address_id, addresses(full_address, latitude, longitude, geocoding_status)")
       .order("technician_name");
 
     if (error) {
