@@ -211,22 +211,21 @@ export const runPhase5Test = createServerFn({ method: "POST" })
 
     // Intermediários: Visitas
     for (const v of visits) {
-        if (!v.address_id) continue;
-        const vAddr = addrMap.get(v.address_id);
-        if (vAddr?.latitude && vAddr?.longitude) {
+        // Agora usamos as coordenadas do objeto v (que podem ter sido atualizadas pelo backfill)
+        if (v.snapshot_latitude && v.snapshot_longitude) {
             waypointsToInsert.push({
                 route_id: route.id,
                 operational_visit_id: v.id,
                 sequence_number: seq++,
-                snapshot_latitude: vAddr.latitude,
-                snapshot_longitude: vAddr.longitude,
+                snapshot_latitude: v.snapshot_latitude,
+                snapshot_longitude: v.snapshot_longitude,
                 is_excluded: false
             });
             routePoints.push({
                 label: `VISITA (${v.id.substring(0,8)})`,
-                address: vAddr.full_address || "Endereço da Visita",
-                lat: vAddr.latitude,
-                lng: vAddr.longitude
+                address: v.normalized_address || "Endereço da Visita",
+                lat: v.snapshot_latitude,
+                lng: v.snapshot_longitude
             });
         }
     }
