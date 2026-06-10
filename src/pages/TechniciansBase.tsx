@@ -76,6 +76,7 @@ export default function TechniciansBasePage() {
       setEditingAddress(null);
       setManualCoords({ lat: "", lng: "", reason: "" });
       if (addressSearch) searchAddresses(addressSearch);
+      fetchTechnicians();
     } catch (err: any) {
       toast.error("Erro ao atualizar: " + err.message);
     }
