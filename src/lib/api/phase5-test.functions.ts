@@ -240,7 +240,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     if (baseAddr?.latitude && baseAddr?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: visits[visits.length - 1].id, // Usando a ID da última visita
+            operational_visit_id: visits[visits.length - 1].id, // Referência técnica para o ponto final
             sequence_number: seq++,
             snapshot_latitude: baseAddr.latitude,
             snapshot_longitude: baseAddr.longitude,
