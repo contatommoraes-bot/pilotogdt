@@ -244,6 +244,13 @@ export const updateAddressGeocoding = createServerFn({ method: "POST" })
       })
       .eq("id", data.addressId);
 
+    // Update operational_visits directly as well to ensure it's immediate
+    await supabase.from("operational_visits").update({
+      snapshot_latitude: data.latitude,
+      snapshot_longitude: data.longitude,
+      geo_source: 'manual_correction_v5'
+    }).eq("address_id", data.addressId);
+
     if (error) throw error;
     return { success: true };
   });
