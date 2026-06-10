@@ -21,6 +21,8 @@ export interface Phase5TestReport {
     status: "success" | "failed" | "pending";
     totalDistanceMeters: number;
     waypointsCount: number;
+    visitsFound: number;
+    visitsIncluded: number;
     points: Array<{ label: string; address: string; lat: number; lng: number }>;
     error?: string;
   };
@@ -40,7 +42,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       date: data.date,
       routeId: null,
       geocoding: { total: 0, completed: 0, failed: 0, manual: 0, details: [] },
-      routing: { status: "pending", totalDistanceMeters: 0, waypointsCount: 0, points: [] },
+      routing: { status: "pending", totalDistanceMeters: 0, waypointsCount: 0, visitsFound: 0, visitsIncluded: 0, points: [] },
       timestamp: new Date().toISOString(),
     };
 
@@ -53,6 +55,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       .order("start_time", { ascending: true, nullsFirst: true });
 
     if (visitsErr) throw new Error(`Erro ao buscar visitas: ${visitsErr.message}`);
+    report.routing.visitsFound = visits?.length || 0;
     if (!visits || visits.length === 0) throw new Error("Nenhuma visita encontrada para este técnico nesta data.");
 
     // Verificar se as visitas precisam de backfill (se o endereço mestre agora tem coordenadas)
@@ -195,7 +198,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     if (baseAddr?.latitude && baseAddr?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: visits[0].id, // Usando a ID da primeira visita mas marcando como ponto de base
+            operational_visit_id: visits[0].id, // Referência técnica obrigatória, mas os dados GEO são da BASE
             sequence_number: seq++,
             snapshot_latitude: baseAddr.latitude,
             snapshot_longitude: baseAddr.longitude,
@@ -210,6 +213,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     }
 
     // Intermediários: Visitas
+    let visitsIncluded = 0;
     for (const v of visits) {
         // Agora usamos as coordenadas do objeto v (que podem ter sido atualizadas pelo backfill)
         if (v.snapshot_latitude && v.snapshot_longitude) {
@@ -227,14 +231,16 @@ export const runPhase5Test = createServerFn({ method: "POST" })
                 lat: v.snapshot_latitude,
                 lng: v.snapshot_longitude
             });
+            visitsIncluded++;
         }
     }
+    report.routing.visitsIncluded = visitsIncluded;
 
     // Fim: Retorno à Base
     if (baseAddr?.latitude && baseAddr?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: visits[visits.length - 1].id, // Usando a ID da última visita
+            operational_visit_id: visits[visits.length - 1].id, // Referência técnica para o ponto final
             sequence_number: seq++,
             snapshot_latitude: baseAddr.latitude,
             snapshot_longitude: baseAddr.longitude,

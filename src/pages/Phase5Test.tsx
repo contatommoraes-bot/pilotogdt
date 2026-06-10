@@ -167,7 +167,13 @@ export default function Phase5TestPage() {
                 </span>
               </div>
               <div className="text-sm space-y-1">
-                <p><strong>Waypoints:</strong> {report.routing.waypointsCount}</p>
+                <p><strong>Visitas Encontradas:</strong> {report.routing.visitsFound}</p>
+                <p><strong>Visitas Incluídas:</strong> {report.routing.visitsIncluded}</p>
+                <p><strong>Visitas Ignoradas:</strong> <span className={report.routing.visitsFound - report.routing.visitsIncluded > 0 ? "text-red-500 font-bold" : ""}>{report.routing.visitsFound - report.routing.visitsIncluded}</span></p>
+                {report.routing.visitsFound - report.routing.visitsIncluded > 0 && (
+                  <p className="text-[10px] text-red-400 italic">Motivo: Falta de coordenadas (GEO) nas visitas.</p>
+                )}
+                <p><strong>Total de Waypoints:</strong> {report.routing.waypointsCount}</p>
                 <p><strong>Route ID:</strong> <span className="text-xs font-mono">{report.routeId}</span></p>
                 {report.routing.error && (
                   <p className="text-red-500 mt-2 italic">{report.routing.error}</p>
