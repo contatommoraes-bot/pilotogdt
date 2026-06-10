@@ -184,6 +184,9 @@ function ImportPage() {
         <div className="mx-auto flex max-w-4xl items-center justify-between px-6 py-4">
           <h1 className="text-lg font-semibold">GDT v2 — Importação</h1>
           <div className="flex items-center gap-2">
+            <Link to="/technicians-base">
+              <Button variant="outline" size="sm">Cadastro de Base</Button>
+            </Link>
             <Link to="/phase5-test">
               <Button variant="outline" size="sm">Teste Fase 5</Button>
             </Link>
