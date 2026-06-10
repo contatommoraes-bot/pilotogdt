@@ -192,7 +192,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
         const routeResult = await internalCalculateRouteKM(supabase, route.id);
         if (routeResult.success) {
             report.routing.status = "success";
-            report.routing.totalDistanceMeters = routeResult.totalDistanceMeters;
+            report.routing.totalDistanceMeters = routeResult.totalDistanceMeters || 0;
         } else {
             report.routing.status = "failed";
             report.routing.error = routeResult.message;

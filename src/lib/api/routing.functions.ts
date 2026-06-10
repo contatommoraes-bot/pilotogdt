@@ -83,7 +83,7 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
 
     // 3. Montar string de coordenadas para o OSRM
     const coordString = waypoints
-      .map(wp => `${wp.snapshot_longitude},${wp.snapshot_latitude}`)
+      .map((wp: any) => `${wp.snapshot_longitude},${wp.snapshot_latitude}`)
       .join(";");
 
     const requestHash = generateRouteHash(coordString, "osrm");
