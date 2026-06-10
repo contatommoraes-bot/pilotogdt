@@ -159,6 +159,11 @@ export default function Phase5TestPage() {
                           </span>
                         </div>
                         <p className="text-xs font-medium truncate mb-1" title={item.address}>{item.address}</p>
+                        {item.query_used && item.query_used !== item.address && (
+                          <p className="text-[10px] text-muted-foreground italic truncate" title={`Query: ${item.query_used}`}>
+                            Query: {item.query_used}
+                          </p>
+                        )}
                         {item.coords && (
                           <p className="text-[10px] font-mono text-muted-foreground">
                             {item.coords.lat.toFixed(6)}, {item.coords.lng.toFixed(6)}
