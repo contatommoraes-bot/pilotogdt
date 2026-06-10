@@ -184,13 +184,22 @@ export const updateAddressGeocoding = createServerFn({ method: "POST" })
     }
 
     if (data.isManual) {
+      const { data: userData } = await supabase.auth.getUser();
       await supabase.from("address_corrections").insert({
         address_id: data.addressId,
         old_latitude: current?.latitude,
         old_longitude: current?.longitude,
         new_latitude: data.latitude,
         new_longitude: data.longitude,
-        correction_reason: data.reason || "Correção manual de supervisor"
+        correction_reason: data.reason || "Correção manual de supervisor",
+        corrected_by: userData.user?.id
+      });
+
+      // Executa backfill para operational_visits
+      await supabase.rpc('backfill_address_coords_to_visits', {
+        p_address_id: data.addressId,
+        p_lat: data.latitude,
+        p_lng: data.longitude
       });
     }
 
