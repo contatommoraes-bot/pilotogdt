@@ -15,7 +15,14 @@ export interface Phase5TestReport {
     completed: number;
     failed: number;
     manual: number;
-    details: Array<{ address: string; status: string; coords?: { lat: number; lng: number } }>;
+    details: Array<{ 
+      address: string; 
+      status: string; 
+      addressId?: string;
+      coords?: { lat: number; lng: number };
+      type: 'base' | 'visit';
+      error?: string;
+    }>;
   };
   routing: {
     status: "success" | "failed" | "pending";
@@ -89,7 +96,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     // 2. Validar endereço base do técnico
     const { data: tech, error: techErr } = await supabase
       .from("technicians")
-      .select("base_address_id, addresses(latitude, longitude, geocoding_status)")
+      .select("base_address_id, addresses(latitude, longitude, geocoding_status, full_address, normalized_address)")
       .eq("id", data.technicianId)
       .single();
 
@@ -98,55 +105,87 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       throw new Error("Técnico sem endereço base cadastrado.");
     }
 
-    // @ts-ignore - Supabase join notation
-    const baseGeo = tech.addresses;
-    if (baseGeo && (!baseGeo.latitude || !baseGeo.longitude)) {
-        throw new Error("Técnico possui endereço base cadastrado, mas a base ainda não possui coordenadas válidas. Corrija a GEO da base antes de calcular a rota.");
-    }
+    // @ts-ignore
+    const baseAddrInfo = tech.addresses;
 
-    // 3. Geocodificação de endereços pendentes
-    const uniqueAddressIds = [...new Set(visits.map((v) => v.address_id).filter((id): id is string => id !== null))];
-    uniqueAddressIds.push(tech.base_address_id);
+    // 3. Geocodificação de endereços envolvidos (Base + Visitas)
+    const visitAddressIds = [...new Set(visits.map((v) => v.address_id).filter((id): id is string => id !== null))];
+    const allAddressIds = [...new Set([tech.base_address_id, ...visitAddressIds])];
 
-    report.geocoding.total = uniqueAddressIds.length;
+    report.geocoding.total = allAddressIds.length;
 
-    for (const addrId of uniqueAddressIds) {
+    for (const addrId of allAddressIds) {
+      const isBase = addrId === tech.base_address_id;
       const { data: addr } = await supabase
         .from("addresses")
-        .select("normalized_address, geocoding_status, latitude, longitude")
+        .select("id, normalized_address, geocoding_status, latitude, longitude, full_address")
         .eq("id", addrId)
         .single();
 
       if (!addr) continue;
 
-      if (addr.geocoding_status === "pending") {
+      let currentStatus = addr.geocoding_status;
+      let currentLat = addr.latitude;
+      let currentLng = addr.longitude;
+
+      if (currentStatus === "pending" || currentStatus === "failed") {
+        // Tentar geocodificar via Nominatim
         // @ts-ignore
         const result = await processPendingGeocoding({ data: { addressId: addrId }, context });
-        if (result.success) {
-          if (result.coords) {
-            report.geocoding.completed++;
-          } else {
-            report.geocoding.failed++;
-          }
-          report.geocoding.details.push({ 
-            address: addr.normalized_address || "Endereço sem nome", 
-            status: result.coords ? "completed" : "failed", 
-            coords: result.coords 
-          });
+        if (result.success && result.coords) {
+          currentStatus = "completed";
+          currentLat = result.coords.lat;
+          currentLng = result.coords.lng;
+          report.geocoding.completed++;
         } else {
+          currentStatus = "failed";
           report.geocoding.failed++;
-          report.geocoding.details.push({ address: addr.normalized_address || "Endereço sem nome", status: "failed" });
         }
+        
+        report.geocoding.details.push({ 
+          address: addr.full_address || addr.normalized_address || "Endereço sem nome", 
+          status: currentStatus, 
+          addressId: addr.id,
+          coords: (currentLat && currentLng) ? { lat: currentLat, lng: currentLng } : undefined,
+          type: isBase ? 'base' : 'visit',
+          error: result.success ? undefined : "Falha na geocodificação Nominatim"
+        });
       } else {
-        if (addr.geocoding_status === 'completed') report.geocoding.completed++;
-        else if (addr.geocoding_status === 'manual') report.geocoding.manual++;
+        if (currentStatus === 'completed') report.geocoding.completed++;
+        else if (currentStatus === 'manual') report.geocoding.manual++;
         else report.geocoding.failed++;
 
         report.geocoding.details.push({ 
-          address: addr.normalized_address || "Endereço sem nome", 
-          status: addr.geocoding_status || "unknown",
-          coords: (addr.latitude && addr.longitude) ? { lat: addr.latitude, lng: addr.longitude } : undefined
+          address: addr.full_address || addr.normalized_address || "Endereço sem nome", 
+          status: currentStatus || "unknown",
+          addressId: addr.id,
+          coords: (currentLat && currentLng) ? { lat: currentLat, lng: currentLng } : undefined,
+          type: isBase ? 'base' : 'visit'
         });
+      }
+    }
+
+    // 3.1 Backfill em operational_visits após geocodificação
+    const { data: updatedAddrs } = await supabase
+      .from("addresses")
+      .select("id, latitude, longitude")
+      .in("id", visitAddressIds);
+    
+    const addrMapForFinalBackfill = new Map(updatedAddrs?.map(a => [a.id, a]) || []);
+    
+    for (const v of visits) {
+      if (v.address_id) {
+        const m = addrMapForFinalBackfill.get(v.address_id);
+        if (m?.latitude && m?.longitude) {
+          v.snapshot_latitude = m.latitude;
+          v.snapshot_longitude = m.longitude;
+          
+          await supabase.from("operational_visits").update({
+            snapshot_latitude: m.latitude,
+            snapshot_longitude: m.longitude,
+            geo_source: 'test_phase5_backfill'
+          }).eq("id", v.id);
+        }
       }
     }
 
@@ -181,11 +220,10 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     await supabase.from("route_waypoints").delete().eq("route_id", route.id);
 
     // Buscamos as coordenadas de todos os endereços envolvidos em paralelo
-    const addressIds = [...uniqueAddressIds];
     const { data: addressesData } = await supabase
       .from("addresses")
-      .select("id, full_address, latitude, longitude")
-      .in("id", addressIds);
+      .select("id, full_address, normalized_address, latitude, longitude")
+      .in("id", allAddressIds);
 
     const addrMap = new Map(addressesData?.map(a => [a.id, a]) || []);
 

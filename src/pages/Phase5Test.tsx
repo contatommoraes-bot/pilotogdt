@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { runPhase5Test, Phase5TestReport } from '@/lib/api/phase5-test.functions';
+import { updateAddressGeocoding } from '@/lib/api/geocoding.functions';
+import { useServerFn } from "@tanstack/react-start";
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -7,6 +9,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Loader2, CheckCircle2, XCircle, MapPin, Navigation } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { toast } from 'sonner';
 
 export default function Phase5TestPage() {
   const [techId, setTechId] = useState('');
@@ -16,6 +19,9 @@ export default function Phase5TestPage() {
   const [error, setError] = useState<string | null>(null);
   const [technicians, setTechnicians] = useState<{ id: string; technician_name: string }[]>([]);
   const [loadingTechs, setLoadingTechs] = useState(true);
+  const [editingAddress, setEditingAddress] = useState<any>(null);
+  const [manualCoords, setManualCoords] = useState({ lat: "", lng: "", reason: "" });
+  const updateGeocodingFn = useServerFn(updateAddressGeocoding);
 
   useEffect(() => {
     async function fetchTechnicians() {
@@ -113,7 +119,7 @@ export default function Phase5TestPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Geocodificação</CardTitle>
+              <CardTitle className="text-sm font-medium">Processamento de Endereços</CardTitle>
               <MapPin className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
             <CardContent className="space-y-4">
@@ -137,16 +143,113 @@ export default function Phase5TestPage() {
               </div>
               <div className="space-y-2 max-h-60 overflow-y-auto pt-2 border-t">
                 {report.geocoding.details.map((item, idx) => (
-                  <div key={idx} className="flex items-center justify-between text-sm p-2 bg-muted rounded">
-                    <span className="truncate mr-2 flex-1" title={item.address}>{item.address}</span>
-                    {item.status === 'completed' || item.status === 'manual' ? (
-                      <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
-                    ) : (
-                      <XCircle className="h-4 w-4 text-red-500 shrink-0" />
-                    )}
+                  <div key={idx} className="flex flex-col gap-2 p-3 bg-muted rounded border border-border">
+                    <div className="flex items-start justify-between">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 mb-1">
+                          <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold uppercase ${item.type === 'base' ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-700'}`}>
+                            {item.type === 'base' ? 'BASE' : 'VISITA'}
+                          </span>
+                          <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold uppercase ${
+                            item.status === 'completed' ? 'bg-green-100 text-green-700' : 
+                            item.status === 'manual' ? 'bg-blue-100 text-blue-700' : 
+                            'bg-red-100 text-red-700'
+                          }`}>
+                            {item.status}
+                          </span>
+                        </div>
+                        <p className="text-xs font-medium truncate mb-1" title={item.address}>{item.address}</p>
+                        {item.coords && (
+                          <p className="text-[10px] font-mono text-muted-foreground">
+                            {item.coords.lat.toFixed(6)}, {item.coords.lng.toFixed(6)}
+                          </p>
+                        )}
+                        {item.error && (
+                          <p className="text-[10px] text-red-500 italic mt-1">{item.error}</p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {item.status === 'failed' && item.addressId && (
+                          <Button 
+                            variant="outline" 
+                            size="sm" 
+                            className="h-7 text-[10px] px-2"
+                            onClick={() => {
+                              setEditingAddress({ id: item.addressId, full_address: item.address });
+                              setManualCoords({ lat: "", lng: "", reason: "Correção manual via teste Fase 5" });
+                            }}
+                          >
+                            Corrigir GEO
+                          </Button>
+                        )}
+                        {item.status === 'completed' || item.status === 'manual' ? (
+                          <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
+                        ) : (
+                          <XCircle className="h-4 w-4 text-red-500 shrink-0" />
+                        )}
+                      </div>
+                    </div>
                   </div>
                 ))}
               </div>
+
+              {editingAddress && (
+                <Card className="mt-4 bg-amber-50 border-amber-200 border-dashed">
+                  <CardHeader className="py-2 px-3">
+                    <CardTitle className="text-xs">Correção Manual de GEO</CardTitle>
+                    <p className="text-[10px] text-muted-foreground truncate">{editingAddress.full_address}</p>
+                  </CardHeader>
+                  <CardContent className="space-y-3 py-2 px-3">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <label className="text-[9px] font-bold uppercase">Latitude</label>
+                        <Input 
+                          className="h-7 text-xs"
+                          value={manualCoords.lat}
+                          onChange={(e) => setManualCoords(prev => ({ ...prev, lat: e.target.value }))}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[9px] font-bold uppercase">Longitude</label>
+                        <Input 
+                          className="h-7 text-xs"
+                          value={manualCoords.lng}
+                          onChange={(e) => setManualCoords(prev => ({ ...prev, lng: e.target.value }))}
+                        />
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <Button 
+                        size="sm" 
+                        className="flex-1 h-7 text-[10px]" 
+                        onClick={async () => {
+                          if (!manualCoords.lat || !manualCoords.lng) return;
+                          try {
+                            await updateGeocodingFn({ 
+                              data: { 
+                                addressId: editingAddress.id, 
+                                latitude: parseFloat(manualCoords.lat), 
+                                longitude: parseFloat(manualCoords.lng), 
+                                status: 'manual',
+                                isManual: true,
+                                reason: manualCoords.reason
+                              } 
+                            });
+                            toast.success("Endereço atualizado! Execute o teste novamente.");
+                            setEditingAddress(null);
+                            handleTest(); // Re-executa o teste
+                          } catch (err: any) {
+                            toast.error("Erro: " + err.message);
+                          }
+                        }}
+                      >
+                        Salvar e Reprocessar
+                      </Button>
+                      <Button size="sm" variant="ghost" className="h-7 text-[10px]" onClick={() => setEditingAddress(null)}>Cancelar</Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
             </CardContent>
           </Card>
 
