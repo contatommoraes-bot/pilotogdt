@@ -32,7 +32,15 @@ interface NominatimResult {
  */
 export async function geocodeWithNominatim(address: string): Promise<{ lat: number; lng: number } | null> {
   try {
-    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(address)}&limit=1`;
+    let query = address;
+    
+    // Complementar endereço se parecer incompleto (sem cidade ou estado conhecido na região)
+    const upperAddr = address.toUpperCase();
+    if (!upperAddr.includes("ANANINDEUA") && !upperAddr.includes("BELÉM") && !upperAddr.includes("PA")) {
+      query = `${address}, Ananindeua, PA, Brasil`;
+    }
+
+    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1`;
     
     const response = await fetch(url, {
       headers: {
@@ -52,6 +60,11 @@ export async function geocodeWithNominatim(address: string): Promise<{ lat: numb
         lat: parseFloat(data[0].lat),
         lng: parseFloat(data[0].lon)
       };
+    }
+
+    // Se falhou com complemento, tenta sem complemento se já não foi o caso
+    if (query !== address) {
+        return geocodeWithNominatim(address);
     }
 
     return null;
