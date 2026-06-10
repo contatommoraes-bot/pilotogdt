@@ -58,7 +58,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     // Verificar se as visitas precisam de backfill (se o endereço mestre agora tem coordenadas)
     const visitsNeedingCoords = visits.filter(v => !v.snapshot_latitude && v.address_id);
     if (visitsNeedingCoords.length > 0) {
-      const addrIds = [...new Set(visitsNeedingCoords.map(v => v.address_id))];
+      const addrIds = [...new Set(visitsNeedingCoords.map(v => v.address_id).filter((id): id is string => id !== null))];
       const { data: masterAddrs } = await supabase
         .from("addresses")
         .select("id, latitude, longitude")
