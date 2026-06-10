@@ -213,6 +213,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     }
 
     // Intermediários: Visitas
+    let visitsIncluded = 0;
     for (const v of visits) {
         // Agora usamos as coordenadas do objeto v (que podem ter sido atualizadas pelo backfill)
         if (v.snapshot_latitude && v.snapshot_longitude) {
@@ -230,8 +231,10 @@ export const runPhase5Test = createServerFn({ method: "POST" })
                 lat: v.snapshot_latitude,
                 lng: v.snapshot_longitude
             });
+            visitsIncluded++;
         }
     }
+    report.routing.visitsIncluded = visitsIncluded;
 
     // Fim: Retorno à Base
     if (baseAddr?.latitude && baseAddr?.longitude) {
