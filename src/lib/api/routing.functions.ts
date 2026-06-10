@@ -100,7 +100,7 @@ export const calculateRouteKM = createServerFn({ method: "POST" })
       .eq("request_hash", requestHash)
       .maybeSingle();
 
-    let routeData: OSRMRouteResponse | null = cached?.response_data;
+    let routeData = cached?.response_data as unknown as OSRMRouteResponse | null;
 
     if (!routeData) {
       routeData = await calculateRouteWithOSRM(coordString);
@@ -109,7 +109,7 @@ export const calculateRouteKM = createServerFn({ method: "POST" })
         await supabase.from("route_api_cache").insert({
           request_hash: requestHash,
           provider: "osrm",
-          response_data: routeData
+          response_data: routeData as any
         });
       }
     }
@@ -147,7 +147,7 @@ export const calculateRouteKM = createServerFn({ method: "POST" })
       .from("routes")
       .update({
         calculated_distance_meters: totalDistance,
-        route_geometry: routeData.routes[0].geometry // Polyline do OSRM
+        route_geometry: routeData.routes[0].geometry as any
       })
       .eq("id", data.routeId);
 
