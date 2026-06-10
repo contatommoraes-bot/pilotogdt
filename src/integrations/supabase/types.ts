@@ -115,6 +115,33 @@ export type Database = {
         }
         Relationships: []
       }
+      google_api_cache: {
+        Row: {
+          created_at: string
+          expires_at: string | null
+          id: string
+          provider: string
+          request_hash: string
+          response_data: Json
+        }
+        Insert: {
+          created_at?: string
+          expires_at?: string | null
+          id?: string
+          provider?: string
+          request_hash: string
+          response_data: Json
+        }
+        Update: {
+          created_at?: string
+          expires_at?: string | null
+          id?: string
+          provider?: string
+          request_hash?: string
+          response_data?: Json
+        }
+        Relationships: []
+      }
       operational_visits: {
         Row: {
           address_id: string | null
@@ -302,6 +329,8 @@ export type Database = {
           operational_visit_id: string
           route_id: string
           sequence_number: number
+          snapshot_latitude: number | null
+          snapshot_longitude: number | null
         }
         Insert: {
           adjustment_notes?: string | null
@@ -317,6 +346,8 @@ export type Database = {
           operational_visit_id: string
           route_id: string
           sequence_number: number
+          snapshot_latitude?: number | null
+          snapshot_longitude?: number | null
         }
         Update: {
           adjustment_notes?: string | null
@@ -332,6 +363,8 @@ export type Database = {
           operational_visit_id?: string
           route_id?: string
           sequence_number?: number
+          snapshot_latitude?: number | null
+          snapshot_longitude?: number | null
         }
         Relationships: [
           {
@@ -370,6 +403,8 @@ export type Database = {
           locked_at: string | null
           locked_by_id: string | null
           locked_by_name: string | null
+          recalculation_reason: string | null
+          recalculation_requested_at: string | null
           reopen_reason: string | null
           reopened_at: string | null
           reopened_by_id: string | null
@@ -401,6 +436,8 @@ export type Database = {
           locked_at?: string | null
           locked_by_id?: string | null
           locked_by_name?: string | null
+          recalculation_reason?: string | null
+          recalculation_requested_at?: string | null
           reopen_reason?: string | null
           reopened_at?: string | null
           reopened_by_id?: string | null
@@ -432,6 +469,8 @@ export type Database = {
           locked_at?: string | null
           locked_by_id?: string | null
           locked_by_name?: string | null
+          recalculation_reason?: string | null
+          recalculation_requested_at?: string | null
           reopen_reason?: string | null
           reopened_at?: string | null
           reopened_by_id?: string | null
