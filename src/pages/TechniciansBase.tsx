@@ -137,14 +137,14 @@ export default function TechniciansBasePage() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         <Card>
           <CardHeader>
-            <CardTitle>Técnicos Pendentes</CardTitle>
+            <CardTitle>Técnicos e Bases</CardTitle>
             <CardDescription>
-              Lista de técnicos que ainda não possuem endereço base vinculado.
+              Gerencie os endereços base e a geocodificação dos técnicos.
             </CardDescription>
             <div className="relative mt-2">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Filtrar por nome..."
+                placeholder="Pesquisar técnico por nome..."
                 className="pl-8"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
@@ -155,33 +155,70 @@ export default function TechniciansBasePage() {
             {loading ? (
               <div className="flex justify-center p-8"><Loader2 className="animate-spin" /></div>
             ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Nome do Técnico</TableHead>
-                    <TableHead className="text-right">Ação</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredTechs.map((tech) => (
-                    <TableRow key={tech.id} className={selectedTech?.id === tech.id ? "bg-accent" : ""}>
-                      <TableCell className="font-medium">{tech.technician_name}</TableCell>
-                      <TableCell className="text-right">
-                        <Button variant="ghost" size="sm" onClick={() => setSelectedTech(tech)}>
-                          Selecionar
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {filteredTechs.length === 0 && (
-                    <TableRow>
-                      <TableCell colSpan={2} className="text-center py-8 text-muted-foreground">
-                        Nenhum técnico pendente encontrado.
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
+              <div className="space-y-4 max-h-[600px] overflow-y-auto pr-2">
+                {filteredTechs.map((tech) => (
+                  <div 
+                    key={tech.id} 
+                    className={`p-4 border rounded-lg space-y-3 transition-colors ${selectedTech?.id === tech.id ? "bg-accent border-primary" : "hover:bg-muted/50"}`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-bold">{tech.technician_name}</h3>
+                      <Button variant="ghost" size="sm" onClick={() => setSelectedTech(tech)}>
+                        {tech.base_address_id ? 'Gerenciar Base' : 'Vincular Base'}
+                      </Button>
+                    </div>
+                    
+                    {tech.base_address_id ? (
+                      <div className="space-y-2">
+                        <div className="flex items-start gap-2">
+                          <MapPin className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" />
+                          <span className="text-sm text-muted-foreground line-clamp-2" title={tech.addresses?.full_address}>
+                            {tech.addresses?.full_address}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-3 text-[10px] items-center">
+                          <span className={`px-1.5 py-0.5 rounded uppercase font-bold ${
+                            tech.addresses?.geocoding_status === 'failed' ? 'bg-red-100 text-red-700' : 
+                            tech.addresses?.geocoding_status === 'manual' ? 'bg-blue-100 text-blue-700' : 
+                            'bg-green-100 text-green-700'
+                          }`}>
+                            {tech.addresses?.geocoding_status || 'Pendente'}
+                          </span>
+                          <span className="text-muted-foreground">LAT: {tech.addresses?.latitude?.toFixed(6) || '---'}</span>
+                          <span className="text-muted-foreground">LNG: {tech.addresses?.longitude?.toFixed(6) || '---'}</span>
+                          
+                          <div className="flex gap-2 ml-auto">
+                            <Button 
+                              variant="outline" 
+                              size="xs" 
+                              className="h-6 text-[10px]"
+                              onClick={() => {
+                                setEditingAddress({ id: tech.base_address_id, full_address: tech.addresses?.full_address });
+                                setManualCoords({ 
+                                  lat: tech.addresses?.latitude?.toString() || "", 
+                                  lng: tech.addresses?.longitude?.toString() || "", 
+                                  reason: "" 
+                                });
+                              }}
+                            >
+                              Corrigir GEO
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-amber-600 bg-amber-50 p-2 rounded flex items-center gap-2">
+                        <XCircle className="h-3 w-3" /> Sem endereço base vinculado
+                      </p>
+                    )}
+                  </div>
+                ))}
+                {filteredTechs.length === 0 && (
+                  <div className="text-center py-8 text-muted-foreground">
+                    Nenhum técnico encontrado.
+                  </div>
+                )}
+              </div>
             )}
           </CardContent>
         </Card>
