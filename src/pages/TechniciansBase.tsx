@@ -190,7 +190,7 @@ export default function TechniciansBasePage() {
                           <div className="flex gap-2 ml-auto">
                             <Button 
                               variant="outline" 
-                              size="xs" 
+                              size="sm" 
                               className="h-6 text-[10px]"
                               onClick={() => {
                                 setEditingAddress({ id: tech.base_address_id, full_address: tech.addresses?.full_address });
