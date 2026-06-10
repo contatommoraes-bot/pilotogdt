@@ -280,6 +280,10 @@ export type Database = {
       }
       route_waypoints: {
         Row: {
+          adjustment_notes: string | null
+          adjustment_reason: string | null
+          calculated_distance_meters: number | null
+          calculated_duration_seconds: number | null
           created_at: string
           exclusion_reason: string | null
           id: string
@@ -290,6 +294,10 @@ export type Database = {
           sequence_number: number
         }
         Insert: {
+          adjustment_notes?: string | null
+          adjustment_reason?: string | null
+          calculated_distance_meters?: number | null
+          calculated_duration_seconds?: number | null
           created_at?: string
           exclusion_reason?: string | null
           id?: string
@@ -300,6 +308,10 @@ export type Database = {
           sequence_number: number
         }
         Update: {
+          adjustment_notes?: string | null
+          adjustment_reason?: string | null
+          calculated_distance_meters?: number | null
+          calculated_duration_seconds?: number | null
           created_at?: string
           exclusion_reason?: string | null
           id?: string
@@ -328,37 +340,88 @@ export type Database = {
       }
       routes: {
         Row: {
+          adjustment_notes: string | null
+          adjustment_reason: string | null
+          approved_at: string | null
+          approved_by_id: string | null
+          approved_by_name: string | null
+          approved_distance_meters: number | null
+          approved_duration_seconds: number | null
+          calculated_distance_meters: number | null
+          calculated_duration_seconds: number | null
           created_at: string
           home_address_snapshot: string
           home_lat_snapshot: number | null
           home_lng_snapshot: number | null
           id: string
           is_manual: boolean
+          locked_at: string | null
+          locked_by_id: string | null
+          locked_by_name: string | null
+          reopen_reason: string | null
+          reopened_at: string | null
+          reopened_by_id: string | null
+          reopened_by_name: string | null
           route_date: string
+          status: Database["public"]["Enums"]["route_status_enum"]
           technician_id: string
           total_km: number | null
           updated_at: string
         }
         Insert: {
+          adjustment_notes?: string | null
+          adjustment_reason?: string | null
+          approved_at?: string | null
+          approved_by_id?: string | null
+          approved_by_name?: string | null
+          approved_distance_meters?: number | null
+          approved_duration_seconds?: number | null
+          calculated_distance_meters?: number | null
+          calculated_duration_seconds?: number | null
           created_at?: string
           home_address_snapshot: string
           home_lat_snapshot?: number | null
           home_lng_snapshot?: number | null
           id?: string
           is_manual?: boolean
+          locked_at?: string | null
+          locked_by_id?: string | null
+          locked_by_name?: string | null
+          reopen_reason?: string | null
+          reopened_at?: string | null
+          reopened_by_id?: string | null
+          reopened_by_name?: string | null
           route_date: string
+          status?: Database["public"]["Enums"]["route_status_enum"]
           technician_id: string
           total_km?: number | null
           updated_at?: string
         }
         Update: {
+          adjustment_notes?: string | null
+          adjustment_reason?: string | null
+          approved_at?: string | null
+          approved_by_id?: string | null
+          approved_by_name?: string | null
+          approved_distance_meters?: number | null
+          approved_duration_seconds?: number | null
+          calculated_distance_meters?: number | null
+          calculated_duration_seconds?: number | null
           created_at?: string
           home_address_snapshot?: string
           home_lat_snapshot?: number | null
           home_lng_snapshot?: number | null
           id?: string
           is_manual?: boolean
+          locked_at?: string | null
+          locked_by_id?: string | null
+          locked_by_name?: string | null
+          reopen_reason?: string | null
+          reopened_at?: string | null
+          reopened_by_id?: string | null
+          reopened_by_name?: string | null
           route_date?: string
+          status?: Database["public"]["Enums"]["route_status_enum"]
           technician_id?: string
           total_km?: number | null
           updated_at?: string
@@ -429,6 +492,11 @@ export type Database = {
     }
     Enums: {
       geocode_status_enum: "pending" | "success" | "failed" | "manual"
+      route_status_enum:
+        | "DRAFT"
+        | "READY_FOR_CALCULATION"
+        | "CALCULATED"
+        | "LOCKED"
       visit_source_rule_enum: "wo_grouping" | "composite_grouping"
     }
     CompositeTypes: {
@@ -558,6 +626,12 @@ export const Constants = {
   public: {
     Enums: {
       geocode_status_enum: ["pending", "success", "failed", "manual"],
+      route_status_enum: [
+        "DRAFT",
+        "READY_FOR_CALCULATION",
+        "CALCULATED",
+        "LOCKED",
+      ],
       visit_source_rule_enum: ["wo_grouping", "composite_grouping"],
     },
   },
