@@ -23,6 +23,11 @@ export interface Phase5TestReport {
       coords?: { lat: number; lng: number };
       type: 'base' | 'visit';
       error?: string;
+      // Adicionando componentes para auditoria
+      street_name?: string;
+      house_number?: string;
+      neighborhood?: string;
+      city?: string;
     }>;
   };
   routing: {
@@ -57,7 +62,11 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     // 1. Buscar Visitas do técnico na data
     const { data: initialVisits, error: visitsErr } = await supabase
       .from("operational_visits")
-      .select("id, address_id, normalized_address, start_time, snapshot_latitude, snapshot_longitude")
+      .select(`
+        id, address_id, normalized_address, destination_address, start_time, 
+        snapshot_latitude, snapshot_longitude,
+        street_name, house_number, neighborhood, city, state, postal_code, full_geocode_address
+      `)
       .eq("technician_id", data.technicianId)
       .eq("registration_date", data.date)
       .order("start_time", { ascending: true, nullsFirst: true });
@@ -81,7 +90,41 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       throw new Error("Técnico sem endereço base cadastrado.");
     }
 
-    // 3. Geocodificação de endereços envolvidos (Base + Visitas)
+    // 3. Garantir address_id e Geocodificação de endereços envolvidos (Base + Visitas)
+    for (const v of (initialVisits || [])) {
+      if (!v.address_id && v.full_geocode_address) {
+        // Tentar criar o address_id se estiver faltando mas tivermos o endereço reconstruído
+        const { data: existingAddr } = await supabase
+          .from("addresses")
+          .select("id")
+          .eq("full_address", v.full_geocode_address)
+          .maybeSingle();
+        
+        if (existingAddr) {
+          v.address_id = existingAddr.id;
+        } else {
+          const { data: newAddr, error: createAddrErr } = await supabase
+            .from("addresses")
+            .insert({
+              full_address: v.full_geocode_address,
+              normalized_address: v.normalized_address || v.full_geocode_address,
+              geocoding_status: 'pending'
+            })
+            .select("id")
+            .single();
+          
+          if (!createAddrErr && newAddr) {
+            v.address_id = newAddr.id;
+          }
+        }
+
+        // Atualizar a visita com o novo address_id
+        if (v.address_id) {
+          await supabase.from("operational_visits").update({ address_id: v.address_id }).eq("id", v.id);
+        }
+      }
+    }
+
     const visitAddressIds = [...new Set(initialVisits.map((v) => v.address_id).filter((id): id is string => id !== null))];
     const allAddressIds = [...new Set([tech.base_address_id, ...visitAddressIds])];
     
@@ -125,7 +168,9 @@ export const runPhase5Test = createServerFn({ method: "POST" })
           addressId: addr.id,
           coords: (currentLat && currentLng) ? { lat: currentLat, lng: currentLng } : undefined,
           type: isBase ? 'base' : 'visit',
-          error: result.success ? undefined : "Falha na geocodificação Nominatim"
+          error: result.success ? undefined : "Falha na geocodificação Nominatim",
+          // Auditoria
+          city: (addr as any).city
         });
       } else {
         if (currentStatus === 'completed') report.geocoding.completed++;
