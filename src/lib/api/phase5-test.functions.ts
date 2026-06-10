@@ -30,7 +30,7 @@ export interface Phase5TestReport {
     waypointsCount: number;
     visitsFound: number;
     visitsIncluded: number;
-    points: Array<{ label: string; address: string; lat: number; lng: number }>;
+    points: Array<{ label: string; address: string; lat: number; lng: number; visitId?: string; details?: any }>;
     error?: string;
   };
   timestamp: string;
@@ -54,7 +54,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     };
 
     // 1. Buscar Visitas do técnico na data
-    const { data: visits, error: visitsErr } = await supabase
+    const { data: initialVisits, error: visitsErr } = await supabase
       .from("operational_visits")
       .select("id, address_id, normalized_address, start_time, snapshot_latitude, snapshot_longitude")
       .eq("technician_id", data.technicianId)
@@ -62,41 +62,16 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       .order("start_time", { ascending: true, nullsFirst: true });
 
     if (visitsErr) throw new Error(`Erro ao buscar visitas: ${visitsErr.message}`);
-    report.routing.visitsFound = visits?.length || 0;
-    if (!visits || visits.length === 0) throw new Error("Nenhuma visita encontrada para este técnico nesta data.");
-
-    // Verificar se as visitas precisam de backfill (se o endereço mestre agora tem coordenadas)
-    const visitsNeedingCoords = visits.filter(v => !v.snapshot_latitude && v.address_id);
-    if (visitsNeedingCoords.length > 0) {
-      const addrIds = [...new Set(visitsNeedingCoords.map(v => v.address_id).filter((id): id is string => id !== null))];
-      const { data: masterAddrs } = await supabase
-        .from("addresses")
-        .select("id, latitude, longitude")
-        .in("id", addrIds);
-      
-      const addrMapForBackfill = new Map(masterAddrs?.map(a => [a.id, a]) || []);
-      
-      for (const v of visits) {
-        if (!v.snapshot_latitude && v.address_id) {
-          const m = addrMapForBackfill.get(v.address_id);
-          if (m?.latitude && m?.longitude) {
-            v.snapshot_latitude = m.latitude;
-            v.snapshot_longitude = m.longitude;
-            // Opcional: Persistir no banco se necessário, mas para o teste o objeto em memória já ajuda
-            await supabase.from("operational_visits").update({
-              snapshot_latitude: m.latitude,
-              snapshot_longitude: m.longitude,
-              geo_source: 'test_auto_backfill'
-            }).eq("id", v.id);
-          }
-        }
-      }
+    report.routing.visitsFound = initialVisits?.length || 0;
+    
+    if (!initialVisits || initialVisits.length === 0) {
+      throw new Error("Nenhuma visita encontrada para este técnico nesta data.");
     }
 
     // 2. Validar endereço base do técnico
     const { data: tech, error: techErr } = await supabase
       .from("technicians")
-      .select("base_address_id, addresses(latitude, longitude, geocoding_status, full_address, normalized_address)")
+      .select("base_address_id, addresses(id, latitude, longitude, geocoding_status, full_address, normalized_address)")
       .eq("id", data.technicianId)
       .single();
 
@@ -105,11 +80,8 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       throw new Error("Técnico sem endereço base cadastrado.");
     }
 
-    // @ts-ignore
-    const baseAddrInfo = tech.addresses;
-
     // 3. Geocodificação de endereços envolvidos (Base + Visitas)
-    const visitAddressIds = [...new Set(visits.map((v) => v.address_id).filter((id): id is string => id !== null))];
+    const visitAddressIds = [...new Set(initialVisits.map((v) => v.address_id).filter((id): id is string => id !== null))];
     const allAddressIds = [...new Set([tech.base_address_id, ...visitAddressIds])];
 
     report.geocoding.total = allAddressIds.length;
@@ -118,7 +90,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       const isBase = addrId === tech.base_address_id;
       const { data: addr } = await supabase
         .from("addresses")
-        .select("id, normalized_address, geocoding_status, latitude, longitude, full_address")
+        .select("id, normalized_address, geocoding_status, latitude, longitude, full_address, retry_count")
         .eq("id", addrId)
         .single();
 
@@ -132,6 +104,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
         // Tentar geocodificar via Nominatim
         // @ts-ignore
         const result = await processPendingGeocoding({ data: { addressId: addrId }, context });
+        
         if (result.success && result.coords) {
           currentStatus = "completed";
           currentLat = result.coords.lat;
@@ -165,31 +138,46 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       }
     }
 
-    // 3.1 Backfill em operational_visits após geocodificação
-    const { data: updatedAddrs } = await supabase
+    // 4. Executar Backfill (Persistir coordenadas nas visitas)
+    const { data: finalAddrs } = await supabase
       .from("addresses")
       .select("id, latitude, longitude")
       .in("id", visitAddressIds);
     
-    const addrMapForFinalBackfill = new Map(updatedAddrs?.map(a => [a.id, a]) || []);
+    const finalAddrMap = new Map(finalAddrs?.map(a => [a.id, a]) || []);
     
-    for (const v of visits) {
+    for (const v of initialVisits) {
       if (v.address_id) {
-        const m = addrMapForFinalBackfill.get(v.address_id);
-        if (m?.latitude && m?.longitude) {
-          v.snapshot_latitude = m.latitude;
-          v.snapshot_longitude = m.longitude;
-          
+        const m = finalAddrMap.get(v.address_id);
+        if (m?.latitude && m?.longitude && (!v.snapshot_latitude || !v.snapshot_longitude)) {
           await supabase.from("operational_visits").update({
             snapshot_latitude: m.latitude,
             snapshot_longitude: m.longitude,
-            geo_source: 'test_phase5_backfill'
+            geo_source: 'test_phase5_backfill_v2'
           }).eq("id", v.id);
         }
       }
     }
 
-    // 3. Criação/Busca da Rota
+    // 5. Re-consultar visitas após o backfill para ter dados atualizados
+    const { data: visits, error: reVisitsErr } = await supabase
+      .from("operational_visits")
+      .select(`
+        id, 
+        address_id, 
+        normalized_address, 
+        start_time, 
+        snapshot_latitude, 
+        snapshot_longitude,
+        addresses(full_address, geocoding_status, latitude, longitude)
+      `)
+      .eq("technician_id", data.technicianId)
+      .eq("registration_date", data.date)
+      .order("start_time", { ascending: true, nullsFirst: true });
+
+    if (reVisitsErr) throw new Error(`Erro ao re-buscar visitas: ${reVisitsErr.message}`);
+
+    // 6. Criação/Busca da Rota
     let { data: route } = await supabase
       .from("routes")
       .select("id")
@@ -215,45 +203,42 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     if (!route) throw new Error("Falha ao criar ou encontrar rota.");
     report.routeId = route.id;
 
-    // 4. Montar Waypoints (Base -> Visitas -> Base)
-    // Primeiro, limpamos waypoints antigos
+    // 7. Montar Waypoints (Base -> Visitas -> Base)
+    // Limpar waypoints antigos
     await supabase.from("route_waypoints").delete().eq("route_id", route.id);
 
-    // Buscamos as coordenadas de todos os endereços envolvidos em paralelo
-    const { data: addressesData } = await supabase
+    // Re-buscar endereço base atualizado
+    const { data: baseAddrUpdated } = await supabase
       .from("addresses")
-      .select("id, full_address, normalized_address, latitude, longitude")
-      .in("id", allAddressIds);
-
-    const addrMap = new Map(addressesData?.map(a => [a.id, a]) || []);
+      .select("id, full_address, latitude, longitude")
+      .eq("id", tech.base_address_id)
+      .single();
 
     const waypointsToInsert = [];
-    const routePoints: Array<{ label: string; address: string; lat: number; lng: number }> = [];
+    const routePoints: Array<{ label: string; address: string; lat: number; lng: number; visitId?: string; details?: any }> = [];
     let seq = 1;
 
     // Início: Base
-    const baseAddr = addrMap.get(tech.base_address_id);
-    if (baseAddr?.latitude && baseAddr?.longitude) {
+    if (baseAddrUpdated?.latitude && baseAddrUpdated?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: visits[0].id, // Referência técnica obrigatória, mas os dados GEO são da BASE
+            operational_visit_id: visits[0]?.id || null, // Referência técnica
             sequence_number: seq++,
-            snapshot_latitude: baseAddr.latitude,
-            snapshot_longitude: baseAddr.longitude,
+            snapshot_latitude: baseAddrUpdated.latitude,
+            snapshot_longitude: baseAddrUpdated.longitude,
             is_excluded: false
         });
         routePoints.push({
             label: "BASE (INÍCIO)",
-            address: baseAddr.full_address || "Endereço Base",
-            lat: baseAddr.latitude,
-            lng: baseAddr.longitude
+            address: baseAddrUpdated.full_address || "Endereço Base",
+            lat: baseAddrUpdated.latitude,
+            lng: baseAddrUpdated.longitude
         });
     }
 
     // Intermediários: Visitas
     let visitsIncluded = 0;
-    for (const v of visits) {
-        // Agora usamos as coordenadas do objeto v (que podem ter sido atualizadas pelo backfill)
+    for (const v of (visits || [])) {
         if (v.snapshot_latitude && v.snapshot_longitude) {
             waypointsToInsert.push({
                 route_id: route.id,
@@ -267,28 +252,51 @@ export const runPhase5Test = createServerFn({ method: "POST" })
                 label: `VISITA (${v.id.substring(0,8)})`,
                 address: v.normalized_address || "Endereço da Visita",
                 lat: v.snapshot_latitude,
-                lng: v.snapshot_longitude
+                lng: v.snapshot_longitude,
+                visitId: v.id
             });
             visitsIncluded++;
+        } else {
+            // Detalhes da visita ignorada
+            routePoints.push({
+              label: `VISITA IGNORADA (${v.id.substring(0,8)})`,
+              address: v.normalized_address || "Endereço da Visita",
+              lat: 0,
+              lng: 0,
+              visitId: v.id,
+              details: {
+                operational_visit_id: v.id,
+                address_id: v.address_id,
+                // @ts-ignore
+                geocoding_status: v.addresses?.geocoding_status,
+                // @ts-ignore
+                address_lat: v.addresses?.latitude,
+                // @ts-ignore
+                address_lng: v.addresses?.longitude,
+                snapshot_latitude: v.snapshot_latitude,
+                snapshot_longitude: v.snapshot_longitude,
+                reason: "Falta de coordenadas válidas tanto no snapshot quanto no endereço mestre."
+              }
+            });
         }
     }
     report.routing.visitsIncluded = visitsIncluded;
 
     // Fim: Retorno à Base
-    if (baseAddr?.latitude && baseAddr?.longitude) {
+    if (baseAddrUpdated?.latitude && baseAddrUpdated?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: visits[visits.length - 1].id, // Referência técnica para o ponto final
+            operational_visit_id: visits[visits.length - 1]?.id || null,
             sequence_number: seq++,
-            snapshot_latitude: baseAddr.latitude,
-            snapshot_longitude: baseAddr.longitude,
+            snapshot_latitude: baseAddrUpdated.latitude,
+            snapshot_longitude: baseAddrUpdated.longitude,
             is_excluded: false
         });
         routePoints.push({
             label: "BASE (FIM)",
-            address: baseAddr.full_address || "Endereço Base",
-            lat: baseAddr.latitude,
-            lng: baseAddr.longitude
+            address: baseAddrUpdated.full_address || "Endereço Base",
+            lat: baseAddrUpdated.latitude,
+            lng: baseAddrUpdated.longitude
         });
     }
 
@@ -301,7 +309,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
 
     report.routing.waypointsCount = waypointsToInsert.length;
 
-    // 5. Cálculo de KM via OSRM
+    // 8. Cálculo de KM via OSRM
     try {
         // @ts-ignore
         const routeResult = await internalCalculateRouteKM(supabase, route.id);
