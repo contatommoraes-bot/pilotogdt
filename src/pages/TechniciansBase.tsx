@@ -22,6 +22,8 @@ export default function TechniciansBasePage() {
   const [loadingAddresses, setLoadingAddresses] = useState(false);
   const [newAddress, setNewAddress] = useState("");
   const [creatingAddress, setCreatingAddress] = useState(false);
+  const [editingAddress, setEditingAddress] = useState<any>(null);
+  const [manualCoords, setManualCoords] = useState({ lat: "", lng: "", reason: "" });
 
   useEffect(() => {
     fetchTechnicians();
