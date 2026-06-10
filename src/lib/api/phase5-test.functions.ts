@@ -42,7 +42,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       date: data.date,
       routeId: null,
       geocoding: { total: 0, completed: 0, failed: 0, manual: 0, details: [] },
-      routing: { status: "pending", totalDistanceMeters: 0, waypointsCount: 0, points: [] },
+      routing: { status: "pending", totalDistanceMeters: 0, waypointsCount: 0, visitsFound: 0, visitsIncluded: 0, points: [] },
       timestamp: new Date().toISOString(),
     };
 
