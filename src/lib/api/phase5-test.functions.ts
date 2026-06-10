@@ -47,13 +47,41 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     // 1. Buscar Visitas do técnico na data
     const { data: visits, error: visitsErr } = await supabase
       .from("operational_visits")
-      .select("id, address_id, normalized_address, start_time")
+      .select("id, address_id, normalized_address, start_time, snapshot_latitude, snapshot_longitude")
       .eq("technician_id", data.technicianId)
       .eq("registration_date", data.date)
       .order("start_time", { ascending: true, nullsFirst: true });
 
     if (visitsErr) throw new Error(`Erro ao buscar visitas: ${visitsErr.message}`);
     if (!visits || visits.length === 0) throw new Error("Nenhuma visita encontrada para este técnico nesta data.");
+
+    // Verificar se as visitas precisam de backfill (se o endereço mestre agora tem coordenadas)
+    const visitsNeedingCoords = visits.filter(v => !v.snapshot_latitude && v.address_id);
+    if (visitsNeedingCoords.length > 0) {
+      const addrIds = [...new Set(visitsNeedingCoords.map(v => v.address_id))];
+      const { data: masterAddrs } = await supabase
+        .from("addresses")
+        .select("id, latitude, longitude")
+        .in("id", addrIds);
+      
+      const addrMapForBackfill = new Map(masterAddrs?.map(a => [a.id, a]) || []);
+      
+      for (const v of visits) {
+        if (!v.snapshot_latitude && v.address_id) {
+          const m = addrMapForBackfill.get(v.address_id);
+          if (m?.latitude && m?.longitude) {
+            v.snapshot_latitude = m.latitude;
+            v.snapshot_longitude = m.longitude;
+            // Opcional: Persistir no banco se necessário, mas para o teste o objeto em memória já ajuda
+            await supabase.from("operational_visits").update({
+              snapshot_latitude: m.latitude,
+              snapshot_longitude: m.longitude,
+              geo_source: 'test_auto_backfill'
+            }).eq("id", v.id);
+          }
+        }
+      }
+    }
 
     // 2. Validar endereço base do técnico
     const { data: tech, error: techErr } = await supabase
