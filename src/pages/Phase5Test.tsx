@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { runPhase5Test, Phase5TestReport } from '@/lib/api/phase5-test.functions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Loader2, CheckCircle2, XCircle, MapPin, Navigation } from 'lucide-react';
+import { supabase } from '@/integrations/supabase/client';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 export default function Phase5TestPage() {
   const [techId, setTechId] = useState('');
@@ -12,10 +14,31 @@ export default function Phase5TestPage() {
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState<Phase5TestReport | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [technicians, setTechnicians] = useState<{ id: string; technician_name: string }[]>([]);
+  const [loadingTechs, setLoadingTechs] = useState(true);
+
+  useEffect(() => {
+    async function fetchTechnicians() {
+      try {
+        const { data, error } = await supabase
+          .from('technicians')
+          .select('id, technician_name')
+          .order('technician_name');
+        
+        if (error) throw error;
+        setTechnicians(data || []);
+      } catch (err: any) {
+        console.error('Error fetching technicians:', err);
+      } finally {
+        setLoadingTechs(false);
+      }
+    }
+    fetchTechnicians();
+  }, []);
 
   const handleTest = async () => {
     if (!techId || !date) {
-      setError('Informe o ID do técnico e a data.');
+      setError('Selecione um técnico e uma data.');
       return;
     }
 
@@ -48,12 +71,19 @@ export default function Phase5TestPage() {
         </CardHeader>
         <CardContent className="flex flex-col md:flex-row gap-4">
           <div className="flex-1 space-y-2">
-            <label className="text-sm font-medium">ID do Técnico (UUID)</label>
-            <Input 
-              placeholder="Ex: 550e8400-e29b-41d4-a716-446655440000" 
-              value={techId}
-              onChange={(e) => setTechId(e.target.value)}
-            />
+            <label className="text-sm font-medium">Técnico</label>
+            <Select onValueChange={setTechId} value={techId} disabled={loadingTechs}>
+              <SelectTrigger>
+                <SelectValue placeholder={loadingTechs ? "Carregando técnicos..." : "Selecione o técnico"} />
+              </SelectTrigger>
+              <SelectContent>
+                {technicians.map((tech) => (
+                  <SelectItem key={tech.id} value={tech.id}>
+                    {tech.technician_name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           <div className="flex-1 space-y-2">
             <label className="text-sm font-medium">Data da Rota</label>
