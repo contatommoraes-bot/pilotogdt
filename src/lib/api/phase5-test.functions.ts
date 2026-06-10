@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { processPendingGeocoding } from "./geocoding.functions";
-import { calculateRouteKM } from "./routing.functions";
+import { internalCalculateRouteKM } from "./routing.functions";
 
 /**
  * Interface do relatório de teste da Fase 5
@@ -189,10 +189,10 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     // 5. Cálculo de KM via OSRM
     try {
         // @ts-ignore
-        const routeResult = await calculateRouteKM({ data: { routeId: route.id }, context });
+        const routeResult = await internalCalculateRouteKM(supabase, route.id);
         if (routeResult.success) {
             report.routing.status = "success";
-            report.routing.totalDistanceMeters = routeResult.totalDistanceMeters;
+            report.routing.totalDistanceMeters = routeResult.totalDistanceMeters || 0;
         } else {
             report.routing.status = "failed";
             report.routing.error = routeResult.message;

@@ -51,19 +51,14 @@ function generateRouteHash(coordinates: string, provider: string): string {
 }
 
 /**
- * Função principal para processar o cálculo de KM de uma rota
+ * Lógica interna de cálculo de KM (pode ser chamada de dentro de outras Server Functions ou como endpoint)
  */
-export const calculateRouteKM = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((data: { routeId: string }) => data)
-  .handler(async ({ data, context }) => {
-    const { supabase } = context;
-
+export async function internalCalculateRouteKM(supabase: any, routeId: string) {
     // 1. Verificar se a rota está LOCKED
     const { data: route, error: routeErr } = await supabase
       .from("routes")
       .select("id, status")
-      .eq("id", data.routeId)
+      .eq("id", routeId)
       .single();
 
     if (routeErr || !route) throw new Error("Rota não encontrada");
@@ -78,7 +73,7 @@ export const calculateRouteKM = createServerFn({ method: "POST" })
         snapshot_latitude,
         snapshot_longitude
       `)
-      .eq("route_id", data.routeId)
+      .eq("route_id", routeId)
       .eq("is_excluded", false)
       .order("sequence_number", { ascending: true });
 
@@ -88,7 +83,7 @@ export const calculateRouteKM = createServerFn({ method: "POST" })
 
     // 3. Montar string de coordenadas para o OSRM
     const coordString = waypoints
-      .map(wp => `${wp.snapshot_longitude},${wp.snapshot_latitude}`)
+      .map((wp: any) => `${wp.snapshot_longitude},${wp.snapshot_latitude}`)
       .join(";");
 
     const requestHash = generateRouteHash(coordString, "osrm");
@@ -119,7 +114,6 @@ export const calculateRouteKM = createServerFn({ method: "POST" })
     }
 
     // 5. Atualizar cada trecho (leg) nos waypoints
-    // OSRM retorna legs entre os waypoints. O leg i corresponde ao deslocamento para chegar no waypoint i+1.
     const updatePromises = [];
     let totalDistance = 0;
 
@@ -147,12 +141,22 @@ export const calculateRouteKM = createServerFn({ method: "POST" })
       .from("routes")
       .update({
         calculated_distance_meters: totalDistance,
-        // @ts-ignore - a coluna foi adicionada via migração mas os tipos podem estar desatualizados
+        total_km: totalDistance / 1000,
         route_geometry: routeData.routes[0].geometry
       })
-      .eq("id", data.routeId);
+      .eq("id", routeId);
 
     if (finalUpdateErr) throw finalUpdateErr;
 
     return { success: true, totalDistanceMeters: totalDistance };
+}
+
+/**
+ * Função principal para processar o cálculo de KM de uma rota (Endpoint)
+ */
+export const calculateRouteKM = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data: { routeId: string }) => data)
+  .handler(async ({ data, context }) => {
+    return internalCalculateRouteKM(context.supabase, data.routeId);
   });
