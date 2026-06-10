@@ -183,25 +183,43 @@ export const importAttendances = createServerFn({ method: "POST" })
       const end = parseTime(r.fim);
       
       const rawNum = r.numero?.toString().trim() || "";
-      const numero = rawNum.split("-")[0].trim();
+      
+      // Regra de parsing para a coluna "Número"
+      let numeroPorta = "";
+      let bairroExtraido = "";
+      
+      if (rawNum.includes("-")) {
+        const parts = rawNum.split("-");
+        numeroPorta = parts[0].trim();
+        bairroExtraido = parts.slice(1).join("-").trim();
+      } else {
+        numeroPorta = rawNum;
+      }
+
       const complemento = r.complemento?.toString().trim() || null;
-      const bairro = r.bairro?.toString().trim() || null;
-      const cidade = r.cidade?.toString().trim() || "ANANINDEUA";
+      const bairroOriginal = r.bairro?.toString().trim() || null;
+      // Prioriza o bairro extraído do "Número" se existir
+      const bairro = (bairroExtraido || bairroOriginal) || null;
+      
+      // Cidade real da linha (não forçar Ananindeua)
+      const cidade = r.cidade?.toString().trim() || null;
       const uf = r.uf?.toString().trim() || "PA";
       const cep = r.cep?.toString().trim() || null;
 
       const fullAddrParts = [
         addr,
-        numero,
+        numeroPorta,
         complemento,
         bairro,
         cidade,
         uf,
-        cep,
         "BRASIL"
       ].filter(Boolean);
       
       const fullAddr = fullAddrParts.join(", ");
+      
+      // Incluir CEP no final se existir para melhorar geocodificação
+      const fullAddrWithCep = cep ? `${fullAddr}, ${cep}` : fullAddr;
 
       const hashSource = [
         regDate,
@@ -223,9 +241,9 @@ export const importAttendances = createServerFn({ method: "POST" })
         service_order: os,
         contract_number: contract,
         cod: codRaw,
-        destination_address: fullAddr,
-        normalized_address: normalizeText(fullAddr),
-        numero,
+        destination_address: fullAddrWithCep,
+        normalized_address: normalizeText(fullAddrWithCep),
+        numero: numeroPorta,
         complemento,
         bairro,
         cidade,
