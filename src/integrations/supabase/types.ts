@@ -410,6 +410,7 @@ export type Database = {
           reopened_by_id: string | null
           reopened_by_name: string | null
           route_date: string
+          route_geometry: string | null
           status: Database["public"]["Enums"]["route_status_enum"]
           technician_id: string
           total_km: number | null
@@ -443,6 +444,7 @@ export type Database = {
           reopened_by_id?: string | null
           reopened_by_name?: string | null
           route_date: string
+          route_geometry?: string | null
           status?: Database["public"]["Enums"]["route_status_enum"]
           technician_id: string
           total_km?: number | null
@@ -476,6 +478,7 @@ export type Database = {
           reopened_by_id?: string | null
           reopened_by_name?: string | null
           route_date?: string
+          route_geometry?: string | null
           status?: Database["public"]["Enums"]["route_status_enum"]
           technician_id?: string
           total_km?: number | null

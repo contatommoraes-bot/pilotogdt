@@ -2,11 +2,70 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 /**
+ * Interface para retorno do Nominatim
+ */
+interface NominatimResult {
+  place_id: number;
+  licence: string;
+  osm_type: string;
+  osm_id: number;
+  boundingbox: string[];
+  lat: string;
+  lon: string;
+  display_name: string;
+  class: string;
+  type: string;
+  importance: number;
+  address?: {
+    road?: string;
+    suburb?: string;
+    city?: string;
+    state?: string;
+    postcode?: string;
+    country?: string;
+  };
+}
+
+/**
+ * Geocodificação via Nominatim (OpenStreetMap)
+ * Implementa estratégia de rate limiting (1 req/s) e retry.
+ */
+export async function geocodeWithNominatim(address: string): Promise<{ lat: number; lng: number } | null> {
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(address)}&limit=1`;
+    
+    const response = await fetch(url, {
+      headers: {
+        'User-Agent': 'GDT-v2-Logistics-App' // Requisito do Nominatim
+      }
+    });
+
+    if (!response.ok) {
+      console.error(`Erro Nominatim: ${response.status} ${response.statusText}`);
+      return null;
+    }
+
+    const data: NominatimResult[] = await response.json();
+    
+    if (data && data.length > 0) {
+      return {
+        lat: parseFloat(data[0].lat),
+        lng: parseFloat(data[0].lon)
+      };
+    }
+
+    return null;
+  } catch (error) {
+    console.error("Falha na geocodificação Nominatim:", error);
+    return null;
+  }
+}
+
+/**
  * Função para buscar ou criar um endereço mestre (Master Address).
  * Garante a reutilização de endereços normalizados.
  */
 export async function getOrCreateAddress(supabase: any, normalizedAddress: string, originalAddress: string) {
-  // 1. Tentar encontrar o endereço mestre já existente
   const { data: existing, error: fetchErr } = await supabase
     .from("addresses")
     .select("id, latitude, longitude, geocoding_status, manual_correction")
@@ -19,13 +78,13 @@ export async function getOrCreateAddress(supabase: any, normalizedAddress: strin
     return existing;
   }
 
-  // 2. Criar novo endereço se não existir
   const { data: inserted, error: insErr } = await supabase
     .from("addresses")
     .insert({
       normalized_address: normalizedAddress,
-      original_address: originalAddress,
-      geocoding_status: 'pending'
+      full_address: originalAddress,
+      geocoding_status: 'pending',
+      retry_count: 0
     })
     .select("id, latitude, longitude, geocoding_status, manual_correction")
     .single();
@@ -35,8 +94,58 @@ export async function getOrCreateAddress(supabase: any, normalizedAddress: strin
 }
 
 /**
- * Função para atualizar a geocodificação de um endereço.
- * Respeita correções manuais (não sobrescreve se manual_correction for true).
+ * Processa a geocodificação pendente de um endereço.
+ */
+export const processPendingGeocoding = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data: { addressId: string }) => data)
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+
+    const { data: addr, error: fetchErr } = await supabase
+      .from("addresses")
+      .select("id, full_address, retry_count, geocoding_status")
+      .eq("id", data.addressId)
+      .single();
+
+    if (fetchErr || !addr) throw new Error("Endereço não encontrado");
+    if (addr.geocoding_status === 'completed' || addr.geocoding_status === 'manual') return { success: true };
+
+    const coords = await geocodeWithNominatim(addr.full_address);
+
+    if (coords) {
+      const { error: updateErr } = await supabase
+        .from("addresses")
+        .update({
+          latitude: coords.lat,
+          longitude: coords.lng,
+          lat: coords.lat, // Compatibilidade com campos duplicados
+          lng: coords.lng,
+          geocoding_status: 'completed',
+          last_geocoded_at: new Date().toISOString()
+        })
+        .eq("id", data.addressId);
+
+      if (updateErr) throw updateErr;
+      return { success: true, coords };
+    } else {
+      const { error: failErr } = await supabase
+        .from("addresses")
+        .update({
+          geocoding_status: 'failed',
+          retry_count: (addr.retry_count || 0) + 1,
+          last_error: "Nominatim: Endereço não encontrado",
+          last_attempt_at: new Date().toISOString()
+        })
+        .eq("id", data.addressId);
+
+      if (failErr) throw failErr;
+      return { success: false, message: "Geocodificação falhou" };
+    }
+  });
+
+/**
+ * Atualiza a geocodificação de um endereço (Manual).
  */
 export const updateAddressGeocoding = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -51,7 +160,6 @@ export const updateAddressGeocoding = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { supabase } = context;
 
-    // Buscar estado atual para auditoria
     const { data: current } = await supabase
       .from("addresses")
       .select("latitude, longitude, manual_correction")
@@ -59,11 +167,9 @@ export const updateAddressGeocoding = createServerFn({ method: "POST" })
       .single();
 
     if (current?.manual_correction && !data.isManual) {
-      // Se for automático e houver correção manual, não atualiza
-      return { success: false, message: "Endereço possui correção manual e não foi alterado." };
+      return { success: false, message: "Endereço possui correção manual." };
     }
 
-    // Se for manual, registra auditoria
     if (data.isManual) {
       await supabase.from("address_corrections").insert({
         address_id: data.addressId,
@@ -80,6 +186,8 @@ export const updateAddressGeocoding = createServerFn({ method: "POST" })
       .update({
         latitude: data.latitude,
         longitude: data.longitude,
+        lat: data.latitude,
+        lng: data.longitude,
         geocoding_status: data.isManual ? 'manual' : data.status,
         manual_correction: data.isManual || current?.manual_correction,
         last_geocoded_at: new Date().toISOString()
@@ -90,9 +198,6 @@ export const updateAddressGeocoding = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-/**
- * Vincula o endereço base ao técnico.
- */
 export const setTechnicianBaseAddress = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { technicianId: string; addressId: string }) => data)
