@@ -238,7 +238,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     // 6. Criação/Busca da Rota
     let { data: route } = await supabase
       .from("routes")
-      .select("id")
+      .select("id, status")
       .eq("technician_id", data.technicianId)
       .eq("route_date", data.date)
       .maybeSingle();
@@ -251,7 +251,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
           route_date: data.date,
           status: "DRAFT",
         })
-        .select("id")
+        .select("id, status")
         .single();
       
       if (createRouteErr) throw createRouteErr;
@@ -260,6 +260,10 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     
     if (!route) throw new Error("Falha ao criar ou encontrar rota.");
     report.routeId = route.id;
+
+    if (route.status === 'LOCKED') {
+      throw new Error("Rota bloqueada. Reabra a rota antes de recalcular.");
+    }
 
     // 7. Montar Waypoints (Base -> Visitas -> Base)
     // Limpar waypoints antigos
