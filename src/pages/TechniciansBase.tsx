@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Loader2, Search, MapPin, Plus } from "lucide-react";
-import { setTechnicianBaseAddress } from "@/lib/api/geocoding.functions";
+import { setTechnicianBaseAddress, updateAddressGeocoding } from "@/lib/api/geocoding.functions";
 import { toast } from "sonner";
 
 export default function TechniciansBasePage() {
