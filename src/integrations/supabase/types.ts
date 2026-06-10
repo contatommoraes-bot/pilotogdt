@@ -60,10 +60,12 @@ export type Database = {
       }
       addresses: {
         Row: {
+          city: string | null
           created_at: string
           full_address: string
           geocode_status: Database["public"]["Enums"]["geocode_status_enum"]
           geocoding_status: string | null
+          house_number: string | null
           id: string
           last_attempt_at: string | null
           last_error: string | null
@@ -73,15 +75,21 @@ export type Database = {
           lng: number | null
           longitude: number | null
           manual_correction: boolean | null
+          neighborhood: string | null
           normalized_address: string
+          postal_code: string | null
           retry_count: number | null
+          state: string | null
+          street_name: string | null
           updated_at: string
         }
         Insert: {
+          city?: string | null
           created_at?: string
           full_address: string
           geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
           geocoding_status?: string | null
+          house_number?: string | null
           id?: string
           last_attempt_at?: string | null
           last_error?: string | null
@@ -91,15 +99,21 @@ export type Database = {
           lng?: number | null
           longitude?: number | null
           manual_correction?: boolean | null
+          neighborhood?: string | null
           normalized_address: string
+          postal_code?: string | null
           retry_count?: number | null
+          state?: string | null
+          street_name?: string | null
           updated_at?: string
         }
         Update: {
+          city?: string | null
           created_at?: string
           full_address?: string
           geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
           geocoding_status?: string | null
+          house_number?: string | null
           id?: string
           last_attempt_at?: string | null
           last_error?: string | null
@@ -109,8 +123,12 @@ export type Database = {
           lng?: number | null
           longitude?: number | null
           manual_correction?: boolean | null
+          neighborhood?: string | null
           normalized_address?: string
+          postal_code?: string | null
           retry_count?: number | null
+          state?: string | null
+          street_name?: string | null
           updated_at?: string
         }
         Relationships: []
