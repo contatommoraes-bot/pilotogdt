@@ -68,8 +68,8 @@ export const runPhase5Test = createServerFn({ method: "POST" })
 
     // @ts-ignore - Supabase join notation
     const baseGeo = tech.addresses;
-    if (baseGeo && !baseGeo.latitude && baseGeo.geocoding_status !== 'pending') {
-        throw new Error("Técnico possui endereço base cadastrado, mas a base ainda não foi geocodificada. Corrija manualmente ou tente geocodificar novamente.");
+    if (baseGeo && (!baseGeo.latitude || !baseGeo.longitude)) {
+        throw new Error("Técnico possui endereço base cadastrado, mas a base ainda não possui coordenadas válidas. Corrija a GEO da base antes de calcular a rota.");
     }
 
     // 3. Geocodificação de endereços pendentes
