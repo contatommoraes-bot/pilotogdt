@@ -12,6 +12,10 @@ import {
   type RawExcelRow,
   type ImportReport,
 } from "@/lib/api/import-attendances.functions";
+import {
+  consolidateAttendances,
+  type ConsolidationReport,
+} from "@/lib/api/consolidation.functions";
 
 export const Route = createFileRoute("/_authenticated/import")({
   ssr: false,
@@ -84,9 +88,12 @@ function cellToString(v: unknown, kind: "date" | "time" | "text"): string | null
 function ImportPage() {
   const navigate = useNavigate();
   const importFn = useServerFn(importAttendances);
+  const consolidateFn = useServerFn(consolidateAttendances);
   const [file, setFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
+  const [consolidating, setConsolidating] = useState(false);
   const [report, setReport] = useState<ImportReport | null>(null);
+  const [consolidationReport, setConsolidationReport] = useState<ConsolidationReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
 
@@ -149,6 +156,20 @@ function ImportPage() {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleConsolidate() {
+    setConsolidating(true);
+    setError(null);
+    setConsolidationReport(null);
+    try {
+      const result = await consolidateFn();
+      setConsolidationReport(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setConsolidating(false);
     }
   }
 
@@ -225,6 +246,44 @@ function ImportPage() {
             </CardContent>
           </Card>
         )}
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Consolidação de Visitas</CardTitle>
+            <CardDescription>
+              Transforma os atendimentos brutos importados em visitas operacionais consolidadas
+              seguindo as regras de WO e agrupamento de técnico/endereço/horário.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button 
+              variant="outline" 
+              onClick={handleConsolidate} 
+              disabled={consolidating}
+            >
+              {consolidating ? "Consolidando..." : "Rodar Consolidação (Fase 3)"}
+            </Button>
+
+            {consolidationReport && (
+              <div className="mt-6 space-y-4">
+                <h4 className="text-sm font-medium">Relatório da Consolidação:</h4>
+                <dl className="grid grid-cols-2 gap-4 text-sm">
+                  <Stat label="Registros brutos processados" value={consolidationReport.totalRawProcessed} />
+                  <Stat label="Visitas criadas" value={consolidationReport.totalVisitsCreated} highlight />
+                  <Stat label="Visitas por WO (Regra 1)" value={consolidationReport.visitsWithWO} />
+                  <Stat label="Visitas sem WO (Regras 2-6)" value={consolidationReport.visitsWithoutWO} />
+                  <Stat label="Anomalias detectadas (>10 OS)" value={consolidationReport.totalAnomalies} />
+                  <div className="rounded-lg border p-3">
+                    <dt className="text-xs text-muted-foreground">Tempo de processamento</dt>
+                    <dd className="mt-1 text-2xl font-semibold">
+                      {(consolidationReport.durationMs / 1000).toFixed(2)}s
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+            )}
+          </CardContent>
+        </Card>
       </main>
     </div>
   );
