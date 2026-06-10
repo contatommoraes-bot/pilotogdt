@@ -170,6 +170,9 @@ export const runPhase5Test = createServerFn({ method: "POST" })
           type: isBase ? 'base' : 'visit',
           error: result.success ? undefined : "Falha na geocodificação Nominatim",
           // Auditoria
+          street_name: (addr as any).street_name,
+          house_number: (addr as any).house_number,
+          neighborhood: (addr as any).neighborhood,
           city: (addr as any).city
         });
       } else {
