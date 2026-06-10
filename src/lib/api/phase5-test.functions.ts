@@ -280,7 +280,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       .eq("id", tech.base_address_id)
       .single();
 
-    const waypointsToInsert = [];
+    const waypointsToInsert: any[] = [];
     const routePoints: Array<{ label: string; address: string; lat: number; lng: number; visitId?: string; details?: any }> = [];
     let seq = 1;
 
