@@ -280,7 +280,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       .eq("id", tech.base_address_id)
       .single();
 
-    const waypointsToInsert = [];
+    const waypointsToInsert: any[] = [];
     const routePoints: Array<{ label: string; address: string; lat: number; lng: number; visitId?: string; details?: any }> = [];
     let seq = 1;
 
@@ -288,7 +288,8 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     if (baseAddrUpdated?.latitude && baseAddrUpdated?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: null as unknown as string, // Base não tem ID de visita
+            operational_visit_id: null,
+            waypoint_type: 'BASE_START',
             sequence_number: seq++,
             snapshot_latitude: baseAddrUpdated.latitude,
             snapshot_longitude: baseAddrUpdated.longitude,
@@ -309,6 +310,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
             waypointsToInsert.push({
                 route_id: route.id,
                 operational_visit_id: v.id,
+                waypoint_type: 'VISIT',
                 sequence_number: seq++,
                 snapshot_latitude: v.snapshot_latitude,
                 snapshot_longitude: v.snapshot_longitude,
@@ -352,7 +354,8 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     if (baseAddrUpdated?.latitude && baseAddrUpdated?.longitude) {
         waypointsToInsert.push({
             route_id: route.id,
-            operational_visit_id: null as unknown as string, // Cast para evitar erro de tipo mas manter null no DB
+            operational_visit_id: null,
+            waypoint_type: 'BASE_END',
             sequence_number: seq++,
             snapshot_latitude: baseAddrUpdated.latitude,
             snapshot_longitude: baseAddrUpdated.longitude,

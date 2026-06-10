@@ -401,11 +401,12 @@ export type Database = {
           leg_calculated_distance_meters: number | null
           leg_calculated_duration_seconds: number | null
           manually_reordered: boolean
-          operational_visit_id: string
+          operational_visit_id: string | null
           route_id: string
           sequence_number: number
           snapshot_latitude: number | null
           snapshot_longitude: number | null
+          waypoint_type: Database["public"]["Enums"]["waypoint_type"] | null
         }
         Insert: {
           adjustment_notes?: string | null
@@ -418,11 +419,12 @@ export type Database = {
           leg_calculated_distance_meters?: number | null
           leg_calculated_duration_seconds?: number | null
           manually_reordered?: boolean
-          operational_visit_id: string
+          operational_visit_id?: string | null
           route_id: string
           sequence_number: number
           snapshot_latitude?: number | null
           snapshot_longitude?: number | null
+          waypoint_type?: Database["public"]["Enums"]["waypoint_type"] | null
         }
         Update: {
           adjustment_notes?: string | null
@@ -435,11 +437,12 @@ export type Database = {
           leg_calculated_distance_meters?: number | null
           leg_calculated_duration_seconds?: number | null
           manually_reordered?: boolean
-          operational_visit_id?: string
+          operational_visit_id?: string | null
           route_id?: string
           sequence_number?: number
           snapshot_latitude?: number | null
           snapshot_longitude?: number | null
+          waypoint_type?: Database["public"]["Enums"]["waypoint_type"] | null
         }
         Relationships: [
           {
@@ -658,6 +661,7 @@ export type Database = {
         | "CALCULATED"
         | "LOCKED"
       visit_source_rule_enum: "wo_grouping" | "composite_grouping"
+      waypoint_type: "BASE_START" | "VISIT" | "BASE_END" | "MANUAL_STOP"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -793,6 +797,7 @@ export const Constants = {
         "LOCKED",
       ],
       visit_source_rule_enum: ["wo_grouping", "composite_grouping"],
+      waypoint_type: ["BASE_START", "VISIT", "BASE_END", "MANUAL_STOP"],
     },
   },
 } as const
