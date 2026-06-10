@@ -21,6 +21,7 @@ export interface Phase5TestReport {
     status: "success" | "failed" | "pending";
     totalDistanceMeters: number;
     waypointsCount: number;
+    points: Array<{ label: string; address: string; lat: number; lng: number }>;
     error?: string;
   };
   timestamp: string;
