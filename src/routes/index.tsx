@@ -32,6 +32,12 @@ function Index() {
             Ir para importação
           </Link>
           <Link
+            to="/routes"
+            className="inline-flex items-center justify-center rounded-md bg-green-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-green-700"
+          >
+            Rotas do Dia
+          </Link>
+          <Link
             to="/phase5-test"
             className="inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
           >
