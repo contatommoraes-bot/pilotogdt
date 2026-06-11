@@ -54,15 +54,24 @@ function generateRouteHash(coordinates: string, provider: string): string {
  * Lógica interna de cálculo de KM (pode ser chamada de dentro de outras Server Functions ou como endpoint)
  */
 export async function internalCalculateRouteKM(supabase: any, routeId: string) {
+    console.log(`[internalCalculateRouteKM] Iniciando cálculo para rota: ${routeId}`);
+    
     // 1. Verificar se a rota está LOCKED
     const { data: route, error: routeErr } = await supabase
       .from("routes")
-      .select("id, status")
+      .select("id, status, technician_id")
       .eq("id", routeId)
       .single();
 
-    if (routeErr || !route) throw new Error("Rota não encontrada");
-    if (route.status === 'LOCKED') return { success: false, message: "Rota está bloqueada para alterações." };
+    if (routeErr || !route) {
+      console.error(`[internalCalculateRouteKM] Erro ao buscar rota ${routeId}:`, routeErr);
+      throw new Error("Rota não encontrada");
+    }
+    
+    if (route.status === 'LOCKED') {
+      console.warn(`[internalCalculateRouteKM] Rota ${routeId} está bloqueada (LOCKED).`);
+      return { success: false, message: "Rota está bloqueada para alterações." };
+    }
 
     // 2. Buscar waypoints ordenados que não estão excluídos
     const { data: waypoints, error: wpErr } = await supabase
@@ -71,22 +80,30 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
         id, 
         sequence_number,
         snapshot_latitude,
-        snapshot_longitude
+        snapshot_longitude,
+        waypoint_type,
+        geo_source
       `)
       .eq("route_id", routeId)
       .eq("is_excluded", false)
       .order("sequence_number", { ascending: true });
 
     if (wpErr || !waypoints || waypoints.length < 2) {
+      console.error(`[internalCalculateRouteKM] Waypoints insuficientes para rota ${routeId}:`, wpErr);
       return { success: false, message: "Waypoints insuficientes para cálculo." };
     }
+
+    console.log(`[internalCalculateRouteKM] Rota ${routeId}: ${waypoints.length} waypoints ativos.`);
 
     // 3. Montar string de coordenadas para o OSRM
     const coordString = waypoints
       .map((wp: any) => `${wp.snapshot_longitude},${wp.snapshot_latitude}`)
       .join(";");
 
+    console.log(`[internalCalculateRouteKM] Coordenadas para cálculo: ${coordString}`);
+
     const requestHash = generateRouteHash(coordString, "osrm");
+    console.log(`[internalCalculateRouteKM] Request Hash: ${requestHash}`);
 
     // 4. Verificar Cache
     const { data: cached } = await supabase
@@ -96,8 +113,13 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
       .maybeSingle();
 
     let routeData = cached?.response_data as unknown as OSRMRouteResponse | null;
+    let usedCache = false;
 
-    if (!routeData) {
+    if (routeData) {
+      usedCache = true;
+      console.log(`[internalCalculateRouteKM] Cache encontrado para hash ${requestHash}`);
+    } else {
+      console.log(`[internalCalculateRouteKM] Cache não encontrado. Chamando OSRM...`);
       routeData = await calculateRouteWithOSRM(coordString);
       if (routeData && routeData.code === "Ok") {
         // Salvar no cache
@@ -110,10 +132,25 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
     }
 
     if (!routeData || routeData.code !== "Ok") {
+      console.error(`[internalCalculateRouteKM] Falha no retorno do OSRM para rota ${routeId}`);
       return { success: false, message: "Falha ao obter dados de rota do provedor." };
     }
 
-    // 5. Limpar valores antigos antes de atualizar (Ponto 8 do requisito)
+    console.log(`[internalCalculateRouteKM] Distância retornada pelo OSRM: ${routeData.routes[0].distance} metros (usou cache: ${usedCache})`);
+
+    // 5. Limpar valores antigos antes de atualizar (Ponto 5 do requisito)
+    // Limpar na rota e nos waypoints para não manter resultados obsoletos
+    console.log(`[internalCalculateRouteKM] Limpando dados antigos da rota ${routeId}...`);
+    await supabase
+      .from("routes")
+      .update({
+        calculated_distance_meters: null,
+        total_km: null,
+        calculated_duration_seconds: null,
+        route_geometry: null
+      })
+      .eq("id", routeId);
+
     await supabase
       .from("route_waypoints")
       .update({
@@ -126,6 +163,7 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
     const updatePromises = [];
     let totalDistance = 0;
 
+    // legs[i] é o trecho do waypoint[i] para o waypoint[i+1]
     for (let i = 0; i < routeData.routes[0].legs.length; i++) {
       const leg = routeData.routes[0].legs[i];
       const nextWaypoint = waypoints[i + 1];
@@ -145,23 +183,31 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
 
     await Promise.all(updatePromises);
 
-    // 7. Atualizar total na rota
+    // 7. Atualizar total na rota e MUDAR STATUS para SUCCESS/CALCULATED
     const { error: finalUpdateErr } = await supabase
       .from("routes")
       .update({
         calculated_distance_meters: totalDistance,
         total_km: totalDistance / 1000,
         route_geometry: routeData.routes[0].geometry,
-        calculated_duration_seconds: routeData.routes[0].duration
+        calculated_duration_seconds: routeData.routes[0].duration,
+        status: 'CALCULATED', // Fundamental para refletir o sucesso no frontend
+        updated_at: new Date().toISOString()
       })
       .eq("id", routeId);
 
-    if (finalUpdateErr) throw finalUpdateErr;
+    if (finalUpdateErr) {
+      console.error(`[internalCalculateRouteKM] Erro ao atualizar totais na rota ${routeId}:`, finalUpdateErr);
+      throw finalUpdateErr;
+    }
+
+    console.log(`[internalCalculateRouteKM] Cálculo concluído. Distância salva: ${totalDistance / 1000} KM.`);
 
     return { 
       success: true, 
       totalDistanceMeters: totalDistance,
-      geometry: routeData.routes[0].geometry
+      geometry: routeData.routes[0].geometry,
+      usedCache
     };
 }
 

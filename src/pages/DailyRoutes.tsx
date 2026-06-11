@@ -262,9 +262,11 @@ export default function DailyRoutesPage() {
     const loadingToast = toast.loading("Recalculando KM via OSRM...");
     try {
       // O recálculo agora usa diretamente os route_waypoints sem re-processar tudo
-      const result = await calculateKmFn({ data: { routeId: selectedRoute } });
+      const result = await calculateKmFn({ data: { routeId: selectedRoute } }) as any;
+      console.log("[handleRecalculate] Resultado do recálculo:", result);
+      
       if (result.success) {
-        toast.success("Rota recalculada com sucesso!");
+        toast.success(`Rota recalculada: ${(result.totalDistanceMeters / 1000).toFixed(2)} KM`);
         handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
         fetchRoutes();
       } else {

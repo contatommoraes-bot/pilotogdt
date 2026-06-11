@@ -171,6 +171,15 @@ export const excludeWaypoint = createServerFn({ method: "POST" })
   .inputValidator((data: { waypointId: string; reason: string }) => data)
   .handler(async ({ data, context }) => {
     const { supabase } = context;
+    
+    // 1. Buscar route_id antes de excluir para invalidar status da rota
+    const { data: wp } = await supabase
+      .from('route_waypoints')
+      .select('route_id')
+      .eq('id', data.waypointId)
+      .single();
+
+    // 2. Marcar como excluído
     const { error } = await supabase
       .from('route_waypoints')
       .update({
@@ -180,6 +189,15 @@ export const excludeWaypoint = createServerFn({ method: "POST" })
       .eq('id', data.waypointId);
     
     if (error) throw error;
+
+    // 3. Invalidar status da rota se encontramos o route_id
+    if (wp?.route_id) {
+      await supabase
+        .from('routes')
+        .update({ status: 'READY_FOR_CALCULATION' })
+        .eq('id', wp.route_id);
+    }
+
     return { success: true };
   });
 
