@@ -233,7 +233,7 @@ export default function DailyRoutesPage() {
                         </div>
                       </TableCell>
                       <TableCell>
-                        {getStatusBadge(r.status)}
+                        {getStatusBadge(r.status, r.has_geocoding_failures, r.has_geocoding_warnings)}
                       </TableCell>
                       <TableCell className="text-right">
                         <ChevronRight className="w-4 h-4 text-slate-400" />
