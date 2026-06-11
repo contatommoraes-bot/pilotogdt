@@ -331,6 +331,14 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
         .eq("id", data.addressId);
 
       if (updateErr) throw updateErr;
+
+      // Global sync: update all operational_visits that use this address
+      await supabase.from("operational_visits").update({
+        snapshot_latitude: coords.lat,
+        snapshot_longitude: coords.lng,
+        geo_source: 'nominatim_sync_v5'
+      }).eq("address_id", data.addressId);
+
       return { success: true, coords };
     } else {
       const { error: failErr } = await supabase

@@ -23,23 +23,32 @@ export default function Phase5TestPage() {
   const [manualCoords, setManualCoords] = useState({ lat: "", lng: "", reason: "" });
   const updateGeocodingFn = useServerFn(updateAddressGeocoding);
 
-  useEffect(() => {
-    async function fetchTechnicians() {
-      try {
-        const { data, error } = await supabase
-          .from('technicians')
-          .select('id, technician_name')
-          .order('technician_name');
-        
-        if (error) throw error;
-        setTechnicians(data || []);
-      } catch (err: any) {
-        console.error('Error fetching technicians:', err);
-      } finally {
-        setLoadingTechs(false);
-      }
+  const [auditStats, setAuditStats] = useState<any>(null);
+
+  const fetchTechnicians = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('technicians')
+        .select('id, technician_name')
+        .order('technician_name');
+      
+      if (error) throw error;
+      setTechnicians(data || []);
+    } catch (err: any) {
+      console.error('Error fetching technicians:', err);
+    } finally {
+      setLoadingTechs(false);
     }
+  };
+
+  const fetchAudit = async () => {
+    const { data } = await supabase.rpc('get_global_audit_stats');
+    if (data) setAuditStats(data);
+  };
+
+  useEffect(() => {
     fetchTechnicians();
+    fetchAudit();
   }, []);
 
   const handleTest = async () => {
@@ -106,6 +115,82 @@ export default function Phase5TestPage() {
           </div>
         </CardContent>
       </Card>
+
+      {auditStats && (
+        <Card className="bg-slate-50 border-slate-200">
+          <CardHeader className="py-3">
+            <CardTitle className="text-sm flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 text-slate-500" />
+              Auditoria Global de Dados
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="grid grid-cols-2 md:grid-cols-4 gap-4 pb-4">
+            <div className="bg-white p-3 rounded border shadow-sm">
+              <p className="text-[10px] text-muted-foreground uppercase font-bold">Técnicos s/ Base</p>
+              <p className={`text-xl font-bold ${auditStats.technicians_no_base > 0 ? 'text-red-500' : 'text-green-600'}`}>
+                {auditStats.technicians_no_base}
+              </p>
+            </div>
+            <div className="bg-white p-3 rounded border shadow-sm">
+              <p className="text-[10px] text-muted-foreground uppercase font-bold">Bases s/ Coordenada</p>
+              <p className={`text-xl font-bold ${auditStats.technicians_base_no_geo > 0 ? 'text-amber-500' : 'text-green-600'}`}>
+                {auditStats.technicians_base_no_geo}
+              </p>
+            </div>
+            <div className="bg-white p-3 rounded border shadow-sm">
+              <p className="text-[10px] text-muted-foreground uppercase font-bold">Visitas s/ Endereço</p>
+              <p className={`text-xl font-bold ${auditStats.visits_no_address_id > 0 ? 'text-red-500' : 'text-green-600'}`}>
+                {auditStats.visits_no_address_id}
+              </p>
+            </div>
+            <div className="bg-white p-3 rounded border shadow-sm">
+              <p className="text-[10px] text-muted-foreground uppercase font-bold">Visitas s/ Snapshot</p>
+              <p className={`text-xl font-bold ${auditStats.visits_no_snapshot > 0 ? 'text-amber-500' : 'text-green-600'}`}>
+                {auditStats.visits_no_snapshot}
+              </p>
+            </div>
+            <div className="bg-white p-3 rounded border shadow-sm col-span-2 md:col-span-4 grid grid-cols-4 gap-2">
+              <div className="text-center">
+                <p className="text-[9px] text-muted-foreground uppercase">Pendentes</p>
+                <p className="text-sm font-bold text-blue-500">{auditStats.addresses_pending}</p>
+              </div>
+              <div className="text-center">
+                <p className="text-[9px] text-muted-foreground uppercase">Falhas</p>
+                <p className="text-sm font-bold text-red-500">{auditStats.addresses_failed}</p>
+              </div>
+              <div className="text-center">
+                <p className="text-[9px] text-muted-foreground uppercase">Manual</p>
+                <p className="text-sm font-bold text-purple-500">{auditStats.addresses_manual}</p>
+              </div>
+              <div className="text-center">
+                <p className="text-[9px] text-muted-foreground uppercase">Sucesso</p>
+                <p className="text-sm font-bold text-green-500">{auditStats.addresses_completed}</p>
+              </div>
+            </div>
+            <div className="col-span-2 md:col-span-4 flex justify-end">
+               <Button 
+                variant="outline" 
+                size="sm" 
+                className="h-8 text-xs"
+                onClick={async () => {
+                  const loadingToast = toast.loading("Executando backfill global...");
+                  try {
+                    const { data, error } = await supabase.rpc('execute_global_backfill');
+                    if (error) throw error;
+                    toast.success(`Backfill concluído! Raw: ${data.updated_raw_attendances}, Visits: ${data.updated_operational_visits}`);
+                    fetchAudit();
+                  } catch (err: any) {
+                    toast.error("Erro no backfill: " + err.message);
+                  } finally {
+                    toast.dismiss(loadingToast);
+                  }
+                }}
+               >
+                 Re-executar Backfill Global
+               </Button>
+            </div>
+          </CardContent>
+        </Card>
 
       {error && (
         <Alert variant="destructive">
