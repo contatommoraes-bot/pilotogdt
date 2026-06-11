@@ -5,8 +5,10 @@ import { getOrCreateAddress } from "./geocoding.functions";
 export type ConsolidationReport = {
   totalRawProcessed: number;
   totalVisitsCreated: number;
-  visitsWithWO: number;
-  visitsWithoutWO: number;
+  totalVisitsReused: number;
+  addressesCreated: number;
+  addressesReused: number;
+  linksUpdated: number;
   totalAnomalies: number;
   durationMs: number;
 };
