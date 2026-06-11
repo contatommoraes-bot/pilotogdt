@@ -109,12 +109,16 @@ export async function geocodeWithNominatim(
   lat: number; 
   lng: number; 
   query_used: string;
+  city_used?: string | null;
   normalized_street?: string;
   full_geocode_address?: string;
 } | null> {
+
   try {
     const queries: string[] = [];
     let normalizedStreetName = "";
+    let cityUsed: string | null = null;
+
 
     if (typeof addressOrComponents === "string") {
       // Para string simples, fazemos uma normalização básica se possível
@@ -144,24 +148,26 @@ export async function geocodeWithNominatim(
       const { street_name, house_number, neighborhood, city, state, postal_code, full_address } = addressOrComponents;
       
       normalizedStreetName = normalizeLogradouro(street_name || "");
+      cityUsed = city || null;
       const uf = state || "PA";
       const pais = "BRASIL";
 
       // A) logradouro expandido + número + bairro + cidade + UF + CEP + Brasil
-      const qAParts = [normalizedStreetName, house_number, neighborhood, city, uf, postal_code, pais].filter(Boolean);
+      const qAParts = [normalizedStreetName, house_number, neighborhood, cityUsed, uf, postal_code, pais].filter(Boolean);
       if (qAParts.length > 0) queries.push(qAParts.join(", "));
 
       // B) logradouro expandido + bairro + cidade + UF + CEP + Brasil
-      const qBParts = [normalizedStreetName, neighborhood, city, uf, postal_code, pais].filter(Boolean);
+      const qBParts = [normalizedStreetName, neighborhood, cityUsed, uf, postal_code, pais].filter(Boolean);
       if (qBParts.length > 0) queries.push(qBParts.join(", "));
 
       // C) logradouro expandido + cidade + UF + CEP + Brasil
-      const qCParts = [normalizedStreetName, city, uf, postal_code, pais].filter(Boolean);
+      const qCParts = [normalizedStreetName, cityUsed, uf, postal_code, pais].filter(Boolean);
       if (qCParts.length > 0) queries.push(qCParts.join(", "));
 
       // D) CEP + cidade + UF + Brasil
-      const qDParts = [postal_code, city, uf, pais].filter(Boolean);
+      const qDParts = [postal_code, cityUsed, uf, pais].filter(Boolean);
       if (qDParts.length > 0) queries.push(qDParts.join(", "));
+
 
       // Fallback para o endereço completo original (mas normalizado)
       if (full_address) {
@@ -196,9 +202,11 @@ export async function geocodeWithNominatim(
           lat: parseFloat(data[0].lat),
           lng: parseFloat(data[0].lon),
           query_used: query,
+          city_used: cityUsed,
           normalized_street: normalizedStreetName,
           full_geocode_address: data[0].display_name
         };
+
       }
       
       // Rate limiting sugerido pelo Nominatim (1 segundo entre requisições)
@@ -324,11 +332,13 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
           last_geocoded_at: new Date().toISOString(),
           audit_query: coords.query_used,
           geocoding_query: coords.query_used,
+          geocoding_city: coords.city_used,
           full_geocode_address: coords.full_geocode_address,
-          normalized_address: coords.normalized_street ? `${coords.normalized_street}, ${addr.house_number || ''}, ${addr.neighborhood || ''}, ${addr.city || ''}, ${addr.state || ''}`.replace(/,\s*,/g, ',').trim() : undefined,
+          normalized_address: coords.normalized_street ? `${coords.normalized_street}, ${addr.house_number || ''}, ${addr.neighborhood || ''}, ${coords.city_used || addr.city || ''}, ${addr.state || ''}`.replace(/,\s*,/g, ',').trim() : undefined,
           last_error: null // Limpar erros anteriores se houver sucesso
         })
         .eq("id", data.addressId);
+
 
       if (updateErr) throw updateErr;
 

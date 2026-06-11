@@ -31,6 +31,7 @@ export default function Phase5TestPage() {
         .from('technicians')
         .select('id, technician_name')
         .order('technician_name');
+
       
       if (error) throw error;
       setTechnicians(data || []);
@@ -264,10 +265,18 @@ export default function Phase5TestPage() {
                           )}
                         </div>
                         {item.query_used && item.query_used !== item.address && (
-                          <p className="text-[10px] text-muted-foreground italic truncate bg-slate-50 p-1 rounded border border-slate-100" title={`Query Geocoding: ${item.query_used}`}>
-                            Query GEO: {item.query_used}
-                          </p>
+                          <div className="mt-1 bg-slate-50 p-1.5 rounded border border-slate-100 space-y-1">
+                            <p className="text-[10px] text-muted-foreground italic truncate" title={`Query Geocoding: ${item.query_used}`}>
+                              Query GEO: {item.query_used}
+                            </p>
+                            {item.city && (
+                              <p className="text-[9px] font-bold text-indigo-600">
+                                Cidade solicitada: {item.city}
+                              </p>
+                            )}
+                          </div>
                         )}
+
                         {item.coords && (
                           <p className="text-[10px] font-mono text-muted-foreground mt-1 flex items-center gap-1">
                             <Navigation className="h-2 w-2" />
