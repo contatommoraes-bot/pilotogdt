@@ -67,6 +67,7 @@ export type Database = {
           full_geocode_address: string | null
           geocode_status: Database["public"]["Enums"]["geocode_status_enum"]
           geocoding_city: string | null
+          geocoding_details: Json | null
           geocoding_query: string | null
           geocoding_status: string | null
           house_number: string | null
@@ -80,6 +81,8 @@ export type Database = {
           longitude: number | null
           manual_correction: boolean | null
           neighborhood: string | null
+          nominatim_city: string | null
+          nominatim_suburb: string | null
           normalized_address: string
           original_address: string | null
           postal_code: string | null
@@ -96,6 +99,7 @@ export type Database = {
           full_geocode_address?: string | null
           geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
           geocoding_city?: string | null
+          geocoding_details?: Json | null
           geocoding_query?: string | null
           geocoding_status?: string | null
           house_number?: string | null
@@ -109,6 +113,8 @@ export type Database = {
           longitude?: number | null
           manual_correction?: boolean | null
           neighborhood?: string | null
+          nominatim_city?: string | null
+          nominatim_suburb?: string | null
           normalized_address: string
           original_address?: string | null
           postal_code?: string | null
@@ -125,6 +131,7 @@ export type Database = {
           full_geocode_address?: string | null
           geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
           geocoding_city?: string | null
+          geocoding_details?: Json | null
           geocoding_query?: string | null
           geocoding_status?: string | null
           house_number?: string | null
@@ -138,6 +145,8 @@ export type Database = {
           longitude?: number | null
           manual_correction?: boolean | null
           neighborhood?: string | null
+          nominatim_city?: string | null
+          nominatim_suburb?: string | null
           normalized_address?: string
           original_address?: string | null
           postal_code?: string | null
