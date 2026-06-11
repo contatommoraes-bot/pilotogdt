@@ -500,6 +500,8 @@ export type Database = {
           calculated_distance_meters: number | null
           calculated_duration_seconds: number | null
           created_at: string
+          has_geocoding_failures: boolean | null
+          has_geocoding_warnings: boolean | null
           id: string
           is_manual: boolean
           locked_at: string | null
@@ -518,6 +520,7 @@ export type Database = {
           total_km: number | null
           total_manual_stops: number | null
           total_operational_visits: number | null
+          total_visits_found: number | null
           updated_at: string
         }
         Insert: {
@@ -534,6 +537,8 @@ export type Database = {
           calculated_distance_meters?: number | null
           calculated_duration_seconds?: number | null
           created_at?: string
+          has_geocoding_failures?: boolean | null
+          has_geocoding_warnings?: boolean | null
           id?: string
           is_manual?: boolean
           locked_at?: string | null
@@ -552,6 +557,7 @@ export type Database = {
           total_km?: number | null
           total_manual_stops?: number | null
           total_operational_visits?: number | null
+          total_visits_found?: number | null
           updated_at?: string
         }
         Update: {
@@ -568,6 +574,8 @@ export type Database = {
           calculated_distance_meters?: number | null
           calculated_duration_seconds?: number | null
           created_at?: string
+          has_geocoding_failures?: boolean | null
+          has_geocoding_warnings?: boolean | null
           id?: string
           is_manual?: boolean
           locked_at?: string | null
@@ -586,6 +594,7 @@ export type Database = {
           total_km?: number | null
           total_manual_stops?: number | null
           total_operational_visits?: number | null
+          total_visits_found?: number | null
           updated_at?: string
         }
         Relationships: [
