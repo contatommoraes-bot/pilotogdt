@@ -192,6 +192,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
           addressId: addr.id,
           coords: (currentLat && currentLng) ? { lat: currentLat, lng: currentLng } : undefined,
           type: isBase ? 'base' : 'visit',
+          error: currentStatus === 'failed' ? addr.last_error : undefined,
           // Auditoria
           street_name: (addr as any).street_name,
           house_number: (addr as any).house_number,
