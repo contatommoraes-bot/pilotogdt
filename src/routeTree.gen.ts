@@ -13,6 +13,7 @@ import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedTechniciansBaseRouteImport } from './routes/_authenticated/technicians-base'
+import { Route as AuthenticatedRoutesRouteImport } from './routes/_authenticated/routes'
 import { Route as AuthenticatedPhase5TestRouteImport } from './routes/_authenticated/phase5-test'
 import { Route as AuthenticatedImportRouteImport } from './routes/_authenticated/import'
 
@@ -36,6 +37,11 @@ const AuthenticatedTechniciansBaseRoute =
     path: '/technicians-base',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedRoutesRoute = AuthenticatedRoutesRouteImport.update({
+  id: '/routes',
+  path: '/routes',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedPhase5TestRoute = AuthenticatedPhase5TestRouteImport.update({
   id: '/phase5-test',
   path: '/phase5-test',
@@ -52,6 +58,7 @@ export interface FileRoutesByFullPath {
   '/auth': typeof AuthRoute
   '/import': typeof AuthenticatedImportRoute
   '/phase5-test': typeof AuthenticatedPhase5TestRoute
+  '/routes': typeof AuthenticatedRoutesRoute
   '/technicians-base': typeof AuthenticatedTechniciansBaseRoute
 }
 export interface FileRoutesByTo {
@@ -59,6 +66,7 @@ export interface FileRoutesByTo {
   '/auth': typeof AuthRoute
   '/import': typeof AuthenticatedImportRoute
   '/phase5-test': typeof AuthenticatedPhase5TestRoute
+  '/routes': typeof AuthenticatedRoutesRoute
   '/technicians-base': typeof AuthenticatedTechniciansBaseRoute
 }
 export interface FileRoutesById {
@@ -68,13 +76,26 @@ export interface FileRoutesById {
   '/auth': typeof AuthRoute
   '/_authenticated/import': typeof AuthenticatedImportRoute
   '/_authenticated/phase5-test': typeof AuthenticatedPhase5TestRoute
+  '/_authenticated/routes': typeof AuthenticatedRoutesRoute
   '/_authenticated/technicians-base': typeof AuthenticatedTechniciansBaseRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/auth' | '/import' | '/phase5-test' | '/technicians-base'
+  fullPaths:
+    | '/'
+    | '/auth'
+    | '/import'
+    | '/phase5-test'
+    | '/routes'
+    | '/technicians-base'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/auth' | '/import' | '/phase5-test' | '/technicians-base'
+  to:
+    | '/'
+    | '/auth'
+    | '/import'
+    | '/phase5-test'
+    | '/routes'
+    | '/technicians-base'
   id:
     | '__root__'
     | '/'
@@ -82,6 +103,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/_authenticated/import'
     | '/_authenticated/phase5-test'
+    | '/_authenticated/routes'
     | '/_authenticated/technicians-base'
   fileRoutesById: FileRoutesById
 }
@@ -121,6 +143,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedTechniciansBaseRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/routes': {
+      id: '/_authenticated/routes'
+      path: '/routes'
+      fullPath: '/routes'
+      preLoaderRoute: typeof AuthenticatedRoutesRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/phase5-test': {
       id: '/_authenticated/phase5-test'
       path: '/phase5-test'
@@ -141,12 +170,14 @@ declare module '@tanstack/react-router' {
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedImportRoute: typeof AuthenticatedImportRoute
   AuthenticatedPhase5TestRoute: typeof AuthenticatedPhase5TestRoute
+  AuthenticatedRoutesRoute: typeof AuthenticatedRoutesRoute
   AuthenticatedTechniciansBaseRoute: typeof AuthenticatedTechniciansBaseRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedImportRoute: AuthenticatedImportRoute,
   AuthenticatedPhase5TestRoute: AuthenticatedPhase5TestRoute,
+  AuthenticatedRoutesRoute: AuthenticatedRoutesRoute,
   AuthenticatedTechniciansBaseRoute: AuthenticatedTechniciansBaseRoute,
 }
 
@@ -161,3 +192,13 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+import type { getRouter } from './router.tsx'
+import type { startInstance } from './start.ts'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+    config: Awaited<ReturnType<typeof startInstance.getOptions>>
+  }
+}
