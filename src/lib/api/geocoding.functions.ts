@@ -332,11 +332,13 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
           last_geocoded_at: new Date().toISOString(),
           audit_query: coords.query_used,
           geocoding_query: coords.query_used,
+          geocoding_city: coords.city_used,
           full_geocode_address: coords.full_geocode_address,
-          normalized_address: coords.normalized_street ? `${coords.normalized_street}, ${addr.house_number || ''}, ${addr.neighborhood || ''}, ${addr.city || ''}, ${addr.state || ''}`.replace(/,\s*,/g, ',').trim() : undefined,
+          normalized_address: coords.normalized_street ? `${coords.normalized_street}, ${addr.house_number || ''}, ${addr.neighborhood || ''}, ${coords.city_used || addr.city || ''}, ${addr.state || ''}`.replace(/,\s*,/g, ',').trim() : undefined,
           last_error: null // Limpar erros anteriores se houver sucesso
         })
         .eq("id", data.addressId);
+
 
       if (updateErr) throw updateErr;
 
