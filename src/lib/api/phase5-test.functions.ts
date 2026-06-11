@@ -349,7 +349,33 @@ export const runPhase5Test = createServerFn({ method: "POST" })
         await supabase.from("route_waypoints").delete().eq("route_id", route.id);
     } else {
         console.log(`[Phase5Test] Rota ${route.id} possui ajustes manuais. Pulando limpeza de waypoints.`);
-        return internalCalculateRouteKM(supabase, route.id) as any;
+        // Mesmo com ajustes manuais, precisamos retornar o relatório para as telas que esperam Phase5TestReport
+        const kmResult = await internalCalculateRouteKM(supabase, route.id);
+        
+        // Buscar waypoints atuais para popular o relatório
+        const { data: currentWps } = await supabase
+          .from("route_waypoints")
+          .select("*, operational_visits(*, addresses(*))")
+          .eq("route_id", route.id)
+          .order("sequence_number");
+
+        report.routing.status = "success";
+        report.routing.totalDistanceMeters = kmResult.success ? kmResult.totalDistanceMeters || 0 : 0;
+        report.routing.geometry = kmResult.success ? kmResult.geometry : undefined;
+        report.routing.waypointsCount = currentWps?.length || 0;
+        report.routing.points = (currentWps || []).map(wp => ({
+          label: wp.waypoint_type === 'VISIT' ? `VISITA (${wp.operational_visit_id?.substring(0,8)})` : `BASE (${wp.waypoint_type})`,
+          address: wp.operational_visits?.normalized_address || "Endereço",
+          lat: wp.snapshot_latitude,
+          lng: wp.snapshot_longitude,
+          visitId: wp.operational_visit_id,
+          type: wp.waypoint_type === 'VISIT' ? 'visit' : 'base',
+          status: wp.geo_source === 'manual' ? 'manual' : (wp.operational_visits?.addresses?.geocoding_status || 'completed'),
+          sequence_number: wp.sequence_number,
+          provider: wp.geo_source === 'manual' ? 'manual' : 'nominatim'
+        }));
+
+        return report;
     }
 
     // Re-buscar endereço base atualizado
