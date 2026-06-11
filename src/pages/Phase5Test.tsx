@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { runPhase5Test, Phase5TestReport } from '@/lib/api/phase5-test.functions';
-import { updateAddressGeocoding } from '@/lib/api/geocoding.functions';
+import { updateAddressGeocoding, reGeocodeWithCity } from '@/lib/api/geocoding.functions';
 import { useServerFn } from "@tanstack/react-start";
+import { Phase5RouteMap } from '@/components/routing/Phase5RouteMap';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Loader2, CheckCircle2, XCircle, MapPin, Navigation } from 'lucide-react';
+import { Loader2, CheckCircle2, XCircle, MapPin, Navigation, AlertCircle, RefreshCw } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
@@ -22,6 +23,7 @@ export default function Phase5TestPage() {
   const [editingAddress, setEditingAddress] = useState<any>(null);
   const [manualCoords, setManualCoords] = useState({ lat: "", lng: "", reason: "" });
   const updateGeocodingFn = useServerFn(updateAddressGeocoding);
+  const reGeocodeWithCityFn = useServerFn(reGeocodeWithCity);
 
   const [auditStats, setAuditStats] = useState<any>(null);
 
@@ -204,12 +206,26 @@ export default function Phase5TestPage() {
       )}
 
       {report && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="space-y-6">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Processamento de Endereços</CardTitle>
-              <MapPin className="h-4 w-4 text-muted-foreground" />
+              <CardTitle className="text-sm font-medium">Visualização Geográfica da Rota</CardTitle>
+              <Navigation className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
+            <CardContent>
+              <Phase5RouteMap 
+                points={report.routing.points} 
+                geometry={report.routing.geometry} 
+              />
+            </CardContent>
+          </Card>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">Processamento de Endereços</CardTitle>
+                <MapPin className="h-4 w-4 text-muted-foreground" />
+              </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1">
@@ -260,20 +276,49 @@ export default function Phase5TestPage() {
                           )}
                           {item.city && (
                             <span className="text-[9px] bg-purple-50 text-purple-700 px-1 border border-purple-200 rounded">
-                              {item.city}
+                              Excel: {item.city}
+                            </span>
+                          )}
+                          {item.city_geocoded && (
+                            <span className="text-[9px] bg-green-50 text-green-700 px-1 border border-green-200 rounded">
+                              Geo: {item.city_geocoded}
                             </span>
                           )}
                         </div>
+                        
+                        {item.city && item.city_geocoded && item.city !== item.city_geocoded && (
+                           <div className="mt-1 flex items-center gap-2 bg-amber-50 p-2 rounded border border-amber-200 text-[10px] text-amber-700 font-bold">
+                              <AlertCircle className="h-3 w-3" />
+                              <span>Cidade divergente: Excel = {item.city} | Query = {item.city_geocoded}</span>
+                              <Button 
+                                variant="outline" 
+                                size="sm" 
+                                className="h-6 text-[9px] ml-auto bg-white"
+                                onClick={async () => {
+                                  if (!item.addressId || !item.city) return;
+                                  const loadingToast = toast.loading("Re-geocodificando com cidade do Excel...");
+                                  try {
+                                    await reGeocodeWithCityFn({ data: { addressId: item.addressId, city: item.city } });
+                                    toast.success("Geocodificação atualizada!");
+                                    handleTest();
+                                  } catch (err: any) {
+                                    toast.error("Erro: " + err.message);
+                                  } finally {
+                                    toast.dismiss(loadingToast);
+                                  }
+                                }}
+                              >
+                                <RefreshCw className="h-3 w-3 mr-1" />
+                                Corrigir Cidade
+                              </Button>
+                           </div>
+                        )}
+
                         {item.query_used && item.query_used !== item.address && (
                           <div className="mt-1 bg-slate-50 p-1.5 rounded border border-slate-100 space-y-1">
                             <p className="text-[10px] text-muted-foreground italic truncate" title={`Query Geocoding: ${item.query_used}`}>
                               Query GEO: {item.query_used}
                             </p>
-                            {item.city && (
-                              <p className="text-[9px] font-bold text-indigo-600">
-                                Cidade solicitada: {item.city}
-                              </p>
-                            )}
                           </div>
                         )}
 
