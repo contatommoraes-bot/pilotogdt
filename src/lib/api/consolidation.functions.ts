@@ -20,32 +20,29 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
     const { supabase } = context;
 
     // 1) Buscar todos os atendimentos brutos ainda não consolidados
-    // Importante: buscamos em lotes se necessário, mas para simplificar aqui pegaremos os pendentes.
+    // Importante: buscamos em lotes se necessário.
     const { data: rawData, error: fetchErr } = await supabase
       .from("raw_attendances")
       .select("*")
       .is("operational_visit_id", null);
 
     if (fetchErr) throw new Error(`Erro ao buscar dados brutos: ${fetchErr.message}`);
-    if (!rawData || rawData.length === 0) {
-      return {
-        totalRawProcessed: 0,
-        totalVisitsCreated: 0,
-        visitsWithWO: 0,
-        visitsWithoutWO: 0,
-        totalAnomalies: 0,
-        durationMs: Date.now() - t0,
-      };
-    }
-
+    
     const report: ConsolidationReport = {
-      totalRawProcessed: rawData.length,
+      totalRawProcessed: rawData?.length || 0,
       totalVisitsCreated: 0,
-      visitsWithWO: 0,
-      visitsWithoutWO: 0,
+      totalVisitsReused: 0,
+      addressesCreated: 0,
+      addressesReused: 0,
+      linksUpdated: 0,
       totalAnomalies: 0,
       durationMs: 0,
     };
+
+    if (!rawData || rawData.length === 0) {
+      report.durationMs = Date.now() - t0;
+      return report;
+    }
 
     // 2) Agrupar por WO (Regra 1) e Agrupamento Composto (Regra 2-7)
     
@@ -62,7 +59,6 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
       start_time: string | null;
       end_time: string | null;
       rawIds: string[];
-      // Novos campos
       street_name?: string | null;
       house_number?: string | null;
       neighborhood?: string | null;
@@ -79,20 +75,16 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
       let type: "WO" | "COMPOSITE";
 
       if (r.work_order) {
-        // Regra 1: 1 WO = 1 visita
         type = "WO";
-        key = `WO|${r.work_order}`;
+        key = `WO|${r.technician_id}|${r.registration_date}|${r.work_order}`;
       } else {
-        // Regra 2-6: Agrupamento composto sem WO
         type = "COMPOSITE";
-        // Chave: técnico + data + contrato + endereço + início + fim
         key = `COMP|${r.technician_id}|${r.registration_date}|${r.contract_number ?? ""}|${r.normalized_address}|${r.start_time ?? "00:00:00"}|${r.end_time ?? "00:00:00"}`;
       }
 
       const existing = groups.get(key);
       if (existing) {
         existing.rawIds.push(r.id);
-        // Atualiza horários se for WO (start = MIN, end = MAX)
         if (type === "WO") {
           if (r.start_time && (!existing.start_time || r.start_time < existing.start_time)) {
             existing.start_time = r.start_time;
@@ -125,7 +117,7 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
       }
     }
 
-    // 3) Criar as visitas operacionais
+    // 3) Processar grupos
     for (const group of groups.values()) {
       const totalOS = group.rawIds.length;
       const isAnomaly = totalOS > 10;
@@ -133,7 +125,7 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
 
       if (isAnomaly) report.totalAnomalies++;
 
-      // Garantir endereço mestre persistido
+      // A) Endereço mestre
       const masterAddress = await getOrCreateAddress(
         supabase,
         group.normalized_address,
@@ -148,46 +140,69 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
         }
       );
 
-      // Inserir visita
-      const { data: visit, error: visitErr } = await supabase
-        .from("operational_visits")
-        .insert({
-          technician_id: group.technician_id,
-          registration_date: group.registration_date,
-          work_order: group.work_order,
-          contract_number: group.contract_number,
-          destination_address: group.destination_address,
-          normalized_address: group.normalized_address,
-          address_id: masterAddress.id, // Usa o ID do endereço mestre
-          start_time: group.start_time,
-          end_time: group.end_time,
-          total_service_orders: totalOS,
-          source_rule: group.type === "WO" ? "wo_grouping" : "composite_grouping",
-          visit_anomaly: isAnomaly,
-          anomaly_reason: anomalyReason,
-          // Novos campos salvos na visita
-          street_name: group.street_name,
-          house_number: group.house_number,
-          neighborhood: group.neighborhood,
-          city: group.city,
-          state: group.state,
-          postal_code: group.postal_code,
-          full_geocode_address: group.full_geocode_address
-        })
-        .select("id")
-        .single();
+      if (masterAddress.created) report.addressesCreated++;
+      else report.addressesReused++;
 
-      if (visitErr) {
-        // Se falhar por unicidade (corrida concorrente), tentamos buscar o ID existente
-        // Mas como estamos processando os nulos, o risco é baixo.
-        console.error("Erro ao criar visita:", visitErr);
-        continue;
+      // B) Tentar encontrar visita existente para idempotência
+      let query = supabase
+        .from("operational_visits")
+        .select("id")
+        .eq("technician_id", group.technician_id)
+        .eq("registration_date", group.registration_date)
+        .eq("normalized_address", group.normalized_address);
+      
+      if (group.work_order) {
+        query = query.eq("work_order", group.work_order);
+      } else {
+        query = query.is("work_order", null)
+                     .eq("contract_number", group.contract_number)
+                     .eq("start_time", group.start_time)
+                     .eq("end_time", group.end_time);
       }
 
-      const visitId = visit.id;
-      report.totalVisitsCreated++;
-      if (group.type === "WO") report.visitsWithWO++;
-      else report.visitsWithoutWO++;
+      const { data: existingVisit } = await query.maybeSingle();
+
+      let visitId: string;
+
+      if (existingVisit) {
+        visitId = existingVisit.id;
+        report.totalVisitsReused++;
+      } else {
+        // C) Inserir nova visita
+        const { data: newVisit, error: visitErr } = await supabase
+          .from("operational_visits")
+          .insert({
+            technician_id: group.technician_id,
+            registration_date: group.registration_date,
+            work_order: group.work_order,
+            contract_number: group.contract_number,
+            destination_address: group.destination_address,
+            normalized_address: group.normalized_address,
+            address_id: masterAddress.id,
+            start_time: group.start_time,
+            end_time: group.end_time,
+            total_service_orders: totalOS,
+            source_rule: group.type === "WO" ? "wo_grouping" : "composite_grouping",
+            visit_anomaly: isAnomaly,
+            anomaly_reason: anomalyReason,
+            street_name: group.street_name,
+            house_number: group.house_number,
+            neighborhood: group.neighborhood,
+            city: group.city,
+            state: group.state,
+            postal_code: group.postal_code,
+            full_geocode_address: group.full_geocode_address
+          })
+          .select("id")
+          .single();
+
+        if (visitErr) {
+          console.error("Erro ao criar visita:", visitErr);
+          continue;
+        }
+        visitId = newVisit.id;
+        report.totalVisitsCreated++;
+      }
 
       // 4) Vincular os raw_attendances
       const { error: updateErr } = await supabase
@@ -197,6 +212,8 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
 
       if (updateErr) {
         console.error(`Erro ao vincular raw_attendances à visita ${visitId}:`, updateErr);
+      } else {
+        report.linksUpdated += group.rawIds.length;
       }
     }
 
