@@ -395,7 +395,7 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
         geo_source: 'nominatim_sync_v5'
       }).eq("address_id", data.addressId);
 
-      return { success: true, coords };
+      return { success: true, coords, status };
     } else {
       const { error: failErr } = await supabase
         .from("addresses")
