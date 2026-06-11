@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { runPhase5Test, Phase5TestReport } from '@/lib/api/phase5-test.functions';
-import { updateAddressGeocoding } from '@/lib/api/geocoding.functions';
+import { updateAddressGeocoding, reGeocodeWithCity } from '@/lib/api/geocoding.functions';
 import { useServerFn } from "@tanstack/react-start";
+import { Phase5RouteMap } from '@/components/routing/Phase5RouteMap';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Loader2, CheckCircle2, XCircle, MapPin, Navigation } from 'lucide-react';
+import { Loader2, CheckCircle2, XCircle, MapPin, Navigation, AlertCircle, RefreshCw } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
@@ -21,7 +22,9 @@ export default function Phase5TestPage() {
   const [loadingTechs, setLoadingTechs] = useState(true);
   const [editingAddress, setEditingAddress] = useState<any>(null);
   const [manualCoords, setManualCoords] = useState({ lat: "", lng: "", reason: "" });
+  
   const updateGeocodingFn = useServerFn(updateAddressGeocoding);
+  const reGeocodeWithCityFn = useServerFn(reGeocodeWithCity);
 
   const [auditStats, setAuditStats] = useState<any>(null);
 
@@ -32,7 +35,6 @@ export default function Phase5TestPage() {
         .select('id, technician_name')
         .order('technician_name');
 
-      
       if (error) throw error;
       setTechnicians(data || []);
     } catch (err: any) {
@@ -204,268 +206,318 @@ export default function Phase5TestPage() {
       )}
 
       {report && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="space-y-6">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Processamento de Endereços</CardTitle>
-              <MapPin className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1">
-                  <span className="text-2xl font-bold">{report.geocoding.total}</span>
-                  <p className="text-xs text-muted-foreground uppercase">Total</p>
-                </div>
-                <div className="space-y-1">
-                  <span className="text-2xl font-bold text-green-600">{report.geocoding.completed + report.geocoding.manual}</span>
-                  <p className="text-xs text-muted-foreground uppercase">Sucesso</p>
-                </div>
-                <div className="space-y-1">
-                  <span className="text-2xl font-bold text-red-600">{report.geocoding.failed}</span>
-                  <p className="text-xs text-muted-foreground uppercase">Falhas</p>
-                </div>
-                <div className="space-y-1">
-                  <span className="text-2xl font-bold text-blue-600">{report.geocoding.manual}</span>
-                  <p className="text-xs text-muted-foreground uppercase">Manual</p>
-                </div>
-              </div>
-              <div className="space-y-2 max-h-60 overflow-y-auto pt-2 border-t">
-                {report.geocoding.details.map((item, idx) => (
-                  <div key={idx} className="flex flex-col gap-2 p-3 bg-muted rounded border border-border">
-                    <div className="flex items-start justify-between">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 mb-1">
-                          <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold uppercase ${item.type === 'base' ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-700'}`}>
-                            {item.type === 'base' ? 'BASE' : 'VISITA'}
-                          </span>
-                          <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold uppercase ${
-                            item.status === 'completed' ? 'bg-green-100 text-green-700' : 
-                            item.status === 'manual' ? 'bg-blue-100 text-blue-700' : 
-                            'bg-red-100 text-red-700'
-                          }`}>
-                            {item.status}
-                          </span>
-                        </div>
-                        <p className="text-xs font-medium truncate mb-1" title={item.address}>{item.address}</p>
-                        <div className="flex flex-wrap gap-x-2 gap-y-1 mb-1">
-                          {item.house_number && (
-                            <span className="text-[9px] bg-amber-50 text-amber-700 px-1 border border-amber-200 rounded">
-                              Nº {item.house_number}
-                            </span>
-                          )}
-                          {item.neighborhood && (
-                            <span className="text-[9px] bg-blue-50 text-blue-700 px-1 border border-blue-200 rounded">
-                              Bairro: {item.neighborhood}
-                            </span>
-                          )}
-                          {item.city && (
-                            <span className="text-[9px] bg-purple-50 text-purple-700 px-1 border border-purple-200 rounded">
-                              {item.city}
-                            </span>
-                          )}
-                        </div>
-                        {item.query_used && item.query_used !== item.address && (
-                          <div className="mt-1 bg-slate-50 p-1.5 rounded border border-slate-100 space-y-1">
-                            <p className="text-[10px] text-muted-foreground italic truncate" title={`Query Geocoding: ${item.query_used}`}>
-                              Query GEO: {item.query_used}
-                            </p>
-                            {item.city && (
-                              <p className="text-[9px] font-bold text-indigo-600">
-                                Cidade solicitada: {item.city}
-                              </p>
-                            )}
-                          </div>
-                        )}
-
-                        {item.coords && (
-                          <p className="text-[10px] font-mono text-muted-foreground mt-1 flex items-center gap-1">
-                            <Navigation className="h-2 w-2" />
-                            {item.coords.lat.toFixed(6)}, {item.coords.lng.toFixed(6)}
-                          </p>
-                        )}
-                        {item.error && (
-                          <p className="text-[10px] text-red-500 italic mt-1">{item.error}</p>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {item.status === 'failed' && item.addressId && (
-                          <Button 
-                            variant="outline" 
-                            size="sm" 
-                            className="h-7 text-[10px] px-2"
-                            onClick={() => {
-                              setEditingAddress({ id: item.addressId, full_address: item.address });
-                              setManualCoords({ lat: "", lng: "", reason: "Correção manual via teste Fase 5" });
-                            }}
-                          >
-                            Corrigir GEO
-                          </Button>
-                        )}
-                        {item.status === 'completed' || item.status === 'manual' ? (
-                          <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
-                        ) : (
-                          <XCircle className="h-4 w-4 text-red-500 shrink-0" />
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {editingAddress && (
-                <Card className="mt-4 bg-amber-50 border-amber-200 border-dashed">
-                  <CardHeader className="py-2 px-3">
-                    <CardTitle className="text-xs">Correção Manual de GEO</CardTitle>
-                    <p className="text-[10px] text-muted-foreground truncate">{editingAddress.full_address}</p>
-                  </CardHeader>
-                  <CardContent className="space-y-3 py-2 px-3">
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="space-y-1">
-                        <label className="text-[9px] font-bold uppercase">Latitude</label>
-                        <Input 
-                          className="h-7 text-xs"
-                          value={manualCoords.lat}
-                          onChange={(e) => setManualCoords(prev => ({ ...prev, lat: e.target.value }))}
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <label className="text-[9px] font-bold uppercase">Longitude</label>
-                        <Input 
-                          className="h-7 text-xs"
-                          value={manualCoords.lng}
-                          onChange={(e) => setManualCoords(prev => ({ ...prev, lng: e.target.value }))}
-                        />
-                      </div>
-                    </div>
-                    <div className="flex gap-2">
-                      <Button 
-                        size="sm" 
-                        className="flex-1 h-7 text-[10px]" 
-                        onClick={async () => {
-                          if (!manualCoords.lat || !manualCoords.lng) return;
-                          try {
-                            await updateGeocodingFn({ 
-                              data: { 
-                                addressId: editingAddress.id, 
-                                latitude: parseFloat(manualCoords.lat), 
-                                longitude: parseFloat(manualCoords.lng), 
-                                status: 'manual',
-                                isManual: true,
-                                reason: manualCoords.reason
-                              } 
-                            });
-                            toast.success("Endereço atualizado! Execute o teste novamente.");
-                            setEditingAddress(null);
-                            handleTest(); // Re-executa o teste
-                          } catch (err: any) {
-                            toast.error("Erro: " + err.message);
-                          }
-                        }}
-                      >
-                        Salvar e Reprocessar
-                      </Button>
-                      <Button size="sm" variant="ghost" className="h-7 text-[10px]" onClick={() => setEditingAddress(null)}>Cancelar</Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Cálculo de Rota (OSRM)</CardTitle>
+              <CardTitle className="text-sm font-medium">Visualização Geográfica da Rota</CardTitle>
               <Navigation className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex justify-between items-center">
-                <span className="text-2xl font-bold">
-                  {report.routing.status === 'success' || report.routing.status === 'partial_success'
-                    ? `${(report.routing.totalDistanceMeters / 1000).toFixed(2)} km` 
-                    : 'Falha'}
-                </span>
-                <span className={`text-xs px-2 py-1 rounded ${
-                  report.routing.status === 'success' ? 'bg-green-100 text-green-700' : 
-                  report.routing.status === 'partial_success' ? 'bg-amber-100 text-amber-700' :
-                  'bg-red-100 text-red-700'
-                }`}>
-                  {report.routing.status === 'partial_success' ? 'SUCESSO PARCIAL' : report.routing.status.toUpperCase()}
-                </span>
-              </div>
-              
-              {report.routing.status === 'partial_success' && (
-                <Alert className="bg-amber-50 border-amber-200">
-                  <Navigation className="h-4 w-4 text-amber-600" />
-                  <AlertTitle className="text-amber-800 text-xs font-bold uppercase">KM Parcial</AlertTitle>
-                  <AlertDescription className="text-amber-700 text-[10px]">
-                    O KM foi calculado parcialmente. Existem visitas sem coordenadas e ignoradas na rota.
-                  </AlertDescription>
-                </Alert>
-              )}
-              <div className="text-sm space-y-1">
-                <p><strong>Visitas Encontradas:</strong> {report.routing.visitsFound}</p>
-                <p><strong>Visitas Incluídas:</strong> {report.routing.visitsIncluded}</p>
-                <p><strong>Visitas Ignoradas:</strong> <span className={report.routing.visitsFound - report.routing.visitsIncluded > 0 ? "text-red-500 font-bold" : ""}>{report.routing.visitsFound - report.routing.visitsIncluded}</span></p>
-                {report.routing.visitsFound - report.routing.visitsIncluded > 0 && (
-                  <p className="text-[10px] text-red-400 italic">Motivo: Falta de coordenadas (GEO) nas visitas.</p>
-                )}
-                <p><strong>Total de Waypoints:</strong> {report.routing.waypointsCount}</p>
-                <p><strong>Route ID:</strong> <span className="text-xs font-mono">{report.routeId}</span></p>
-                {report.routing.error && (
-                  <p className="text-red-500 mt-2 italic">{report.routing.error}</p>
-                )}
-              </div>
-              
-              {report.routing.points && report.routing.points.length > 0 && (
-                <div className="mt-4 space-y-2 pt-4 border-t">
-                  <h4 className="text-xs font-bold uppercase text-muted-foreground">Sequência da Rota</h4>
-                  <div className="space-y-2">
-                    {report.routing.points.map((pt, idx) => (
-                      <div key={idx} className="flex gap-3 text-xs bg-muted p-2 rounded relative">
-                        <div className="flex flex-col items-center">
-                          <div className="w-5 h-5 rounded-full bg-primary text-white flex items-center justify-center text-[10px] font-bold">
-                            {idx + 1}
+            <CardContent>
+              <Phase5RouteMap 
+                points={report.routing.points} 
+                geometry={report.routing.geometry} 
+              />
+            </CardContent>
+          </Card>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">Processamento de Endereços</CardTitle>
+                <MapPin className="h-4 w-4 text-muted-foreground" />
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <span className="text-2xl font-bold">{report.geocoding.total}</span>
+                    <p className="text-xs text-muted-foreground uppercase">Total</p>
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-2xl font-bold text-green-600">{report.geocoding.completed + report.geocoding.manual}</span>
+                    <p className="text-xs text-muted-foreground uppercase">Sucesso</p>
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-2xl font-bold text-red-600">{report.geocoding.failed}</span>
+                    <p className="text-xs text-muted-foreground uppercase">Falhas</p>
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-2xl font-bold text-blue-600">{report.geocoding.manual}</span>
+                    <p className="text-xs text-muted-foreground uppercase">Manual</p>
+                  </div>
+                </div>
+                <div className="space-y-2 max-h-[600px] overflow-y-auto pt-2 border-t">
+                  {report.geocoding.details.map((item, idx) => (
+                    <div key={idx} className="flex flex-col gap-2 p-3 bg-muted rounded border border-border">
+                      <div className="flex items-start justify-between">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 mb-1">
+                            <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold uppercase ${item.type === 'base' ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-700'}`}>
+                              {item.type === 'base' ? 'BASE' : 'VISITA'}
+                            </span>
+                            <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold uppercase ${
+                              item.status === 'completed' ? 'bg-green-100 text-green-700' : 
+                              item.status === 'manual' ? 'bg-blue-100 text-blue-700' : 
+                              'bg-red-100 text-red-700'
+                            }`}>
+                              {item.status}
+                            </span>
                           </div>
-                          {idx < report.routing.points.length - 1 && (
-                            <div className="w-0.5 h-full bg-border absolute top-7"></div>
+                          <p className="text-xs font-medium truncate mb-1" title={item.address}>{item.address}</p>
+                          <div className="flex flex-wrap gap-x-2 gap-y-1 mb-1">
+                            {item.house_number && (
+                              <span className="text-[9px] bg-amber-50 text-amber-700 px-1 border border-amber-200 rounded">
+                                Nº {item.house_number}
+                              </span>
+                            )}
+                            {item.neighborhood && (
+                              <span className="text-[9px] bg-blue-50 text-blue-700 px-1 border border-blue-200 rounded">
+                                Bairro: {item.neighborhood}
+                              </span>
+                            )}
+                            {item.city && (
+                              <span className="text-[9px] bg-purple-50 text-purple-700 px-1 border border-purple-200 rounded">
+                                Excel: {item.city}
+                              </span>
+                            )}
+                            {item.city_geocoded && (
+                              <span className="text-[9px] bg-green-50 text-green-700 px-1 border border-green-200 rounded">
+                                Geo: {item.city_geocoded}
+                              </span>
+                            )}
+                          </div>
+                          
+                          {item.city && item.city_geocoded && item.city !== item.city_geocoded && (
+                             <div className="mt-1 flex flex-col gap-2 bg-amber-50 p-2 rounded border border-amber-200 text-[10px] text-amber-700 font-bold">
+                                <div className="flex items-center gap-2">
+                                  <AlertCircle className="h-3 w-3" />
+                                  <span>Cidade divergente!</span>
+                                </div>
+                                <Button 
+                                  variant="outline" 
+                                  size="sm" 
+                                  className="h-7 text-[9px] bg-white w-full"
+                                  onClick={async () => {
+                                    if (!item.addressId || !item.city) return;
+                                    const loadingToast = toast.loading("Re-geocodificando com cidade do Excel...");
+                                    try {
+                                      await reGeocodeWithCityFn({ data: { addressId: item.addressId, city: item.city } });
+                                      toast.success("Geocodificação atualizada!");
+                                      handleTest();
+                                    } catch (err: any) {
+                                      toast.error("Erro: " + err.message);
+                                    } finally {
+                                      toast.dismiss(loadingToast);
+                                    }
+                                  }}
+                                >
+                                  <RefreshCw className="h-3 w-3 mr-1" />
+                                  Regeocodificar com {item.city}
+                                </Button>
+                             </div>
+                          )}
+
+                          {item.query_used && item.query_used !== item.address && (
+                            <div className="mt-1 bg-slate-50 p-1.5 rounded border border-slate-100 space-y-1">
+                              <p className="text-[10px] text-muted-foreground italic truncate" title={`Query Geocoding: ${item.query_used}`}>
+                                Query GEO: {item.query_used}
+                              </p>
+                            </div>
+                          )}
+
+                          {item.coords && (
+                            <p className="text-[10px] font-mono text-muted-foreground mt-1 flex items-center gap-1">
+                              <Navigation className="h-2 w-2" />
+                              {item.coords.lat.toFixed(6)}, {item.coords.lng.toFixed(6)}
+                            </p>
+                          )}
+                          {item.error && (
+                            <p className="text-[10px] text-red-500 italic mt-1">{item.error}</p>
                           )}
                         </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="font-bold truncate" title={pt.label}>{pt.label}</p>
-                          <p className="text-muted-foreground truncate" title={pt.address}>{pt.address}</p>
-                          <p className="text-[10px] font-mono text-muted-foreground mt-1">
-                            {pt.lat.toFixed(6)}, {pt.lng.toFixed(6)}
-                          </p>
-                          {pt.details && (
-                            <div className="mt-2 p-2 bg-red-50 border border-red-100 rounded text-[9px] text-red-700 space-y-1">
-                              <p><strong>Motivo:</strong> {pt.details.reason}</p>
-                              <div className="grid grid-cols-2 gap-x-4">
-                                <p>Address ID: {pt.details.address_id}</p>
-                                <p>GEO Status: {pt.details.geocoding_status}</p>
-                                <p>Addr Lat/Lng: {pt.details.address_lat || 'null'}, {pt.details.address_lng || 'null'}</p>
-                                <p>Snap Lat/Lng: {pt.details.snapshot_latitude || 'null'}, {pt.details.snapshot_longitude || 'null'}</p>
-                              </div>
-                              <Button 
-                                variant="outline" 
-                                size="sm" 
-                                className="h-6 text-[9px] mt-1 bg-white"
-                                onClick={() => {
-                                  setEditingAddress({ id: pt.details.address_id, full_address: pt.address });
-                                  setManualCoords({ lat: "", lng: "", reason: "Correção manual via auditoria de rota" });
-                                }}
-                              >
-                                Corrigir GEO deste Endereço
-                              </Button>
-                            </div>
+                        <div className="flex items-center gap-2">
+                          {item.status === 'failed' && item.addressId && (
+                            <Button 
+                              variant="outline" 
+                              size="sm" 
+                              className="h-7 text-[10px] px-2"
+                              onClick={() => {
+                                setEditingAddress({ id: item.addressId, full_address: item.address });
+                                setManualCoords({ lat: "", lng: "", reason: "Correção manual via teste Fase 5" });
+                              }}
+                            >
+                              Corrigir GEO
+                            </Button>
+                          )}
+                          {item.status === 'completed' || item.status === 'manual' ? (
+                            <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
+                          ) : (
+                            <XCircle className="h-4 w-4 text-red-500 shrink-0" />
                           )}
                         </div>
                       </div>
-                    ))}
+                    </div>
+                  ))}
+                </div>
+
+                {editingAddress && (
+                  <Card className="mt-4 bg-amber-50 border-amber-200 border-dashed">
+                    <CardHeader className="py-2 px-3">
+                      <CardTitle className="text-xs">Correção Manual de GEO</CardTitle>
+                      <p className="text-[10px] text-muted-foreground truncate">{editingAddress.full_address}</p>
+                    </CardHeader>
+                    <CardContent className="space-y-3 py-2 px-3">
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                          <label className="text-[9px] font-bold uppercase">Latitude</label>
+                          <Input 
+                            className="h-7 text-xs"
+                            value={manualCoords.lat}
+                            onChange={(e) => setManualCoords(prev => ({ ...prev, lat: e.target.value }))}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[9px] font-bold uppercase">Longitude</label>
+                          <Input 
+                            className="h-7 text-xs"
+                            value={manualCoords.lng}
+                            onChange={(e) => setManualCoords(prev => ({ ...prev, lng: e.target.value }))}
+                          />
+                        </div>
+                      </div>
+                      <div className="flex gap-2">
+                        <Button 
+                          size="sm" 
+                          className="flex-1 h-7 text-[10px]" 
+                          onClick={async () => {
+                            if (!manualCoords.lat || !manualCoords.lng) return;
+                            try {
+                              await updateGeocodingFn({ 
+                                data: { 
+                                  addressId: editingAddress.id, 
+                                  latitude: parseFloat(manualCoords.lat), 
+                                  longitude: parseFloat(manualCoords.lng), 
+                                  status: 'manual',
+                                  isManual: true,
+                                  reason: manualCoords.reason
+                                } 
+                              });
+                              toast.success("Endereço atualizado! Execute o teste novamente.");
+                              setEditingAddress(null);
+                              handleTest();
+                            } catch (err: any) {
+                              toast.error("Erro: " + err.message);
+                            }
+                          }}
+                        >
+                          Salvar e Reprocessar
+                        </Button>
+                        <Button size="sm" variant="ghost" className="h-7 text-[10px]" onClick={() => setEditingAddress(null)}>Cancelar</Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">Sequência da Rota e KM</CardTitle>
+                <Navigation className="h-4 w-4 text-muted-foreground" />
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="flex items-center justify-between p-3 bg-slate-50 rounded-lg border">
+                  <div className="space-y-1">
+                     <p className="text-xs text-muted-foreground uppercase font-bold">KM Calculado (OSRM)</p>
+                     <p className="text-2xl font-black text-slate-900">
+                       {(report.routing.totalDistanceMeters / 1000).toFixed(2)} km
+                     </p>
+                  </div>
+                  <div className={`px-3 py-1 rounded-full text-xs font-bold uppercase ${
+                    report.routing.status === 'success' ? 'bg-green-100 text-green-700' :
+                    report.routing.status === 'partial_success' ? 'bg-amber-100 text-amber-700' :
+                    'bg-red-100 text-red-700'
+                  }`}>
+                    {report.routing.status === 'success' ? 'Sucesso Total' :
+                     report.routing.status === 'partial_success' ? 'KM Parcial' : 'Falha na Rota'}
                   </div>
                 </div>
-              )}
-            </CardContent>
-          </Card>
+
+                <div className="space-y-2 max-h-[500px] overflow-y-auto">
+                  {report.routing.points.map((p, idx) => (
+                    <div key={idx} className="flex gap-3 p-3 bg-white rounded border border-slate-100 shadow-sm">
+                      <div className="flex flex-col items-center">
+                         <div className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold ${
+                           p.label.includes('BASE') ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700'
+                         }`}>
+                           {idx + 1}
+                         </div>
+                         {idx < report.routing.points.length - 1 && <div className="w-0.5 h-full bg-slate-100 my-1" />}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs font-bold truncate">{p.label}</p>
+                        <p className="text-[10px] text-muted-foreground truncate mb-1">{p.address}</p>
+                        <div className="flex items-center justify-between">
+                          {p.lat && p.lng && p.lat !== 0 ? (
+                             <p className="text-[9px] font-mono text-green-600">
+                               {p.lat.toFixed(6)}, {p.lng.toFixed(6)}
+                             </p>
+                          ) : (
+                            <p className="text-[9px] font-bold text-red-500">SEM COORDENADAS</p>
+                          )}
+                          
+                          <div className="flex gap-1">
+                            {p.city_excel && (
+                              <span className="text-[8px] bg-slate-100 px-1 rounded">Ex: {p.city_excel}</span>
+                            )}
+                            {p.city_geocoded && (
+                              <span className={`text-[8px] px-1 rounded ${p.city_excel !== p.city_geocoded ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
+                                Geo: {p.city_geocoded}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {p.city_excel && p.city_geocoded && p.city_excel !== p.city_geocoded && (
+                          <p className="text-[8px] font-bold text-amber-600 mt-1 flex items-center gap-1">
+                            <AlertCircle className="h-2 w-2" />
+                            Divergência de cidade detectada
+                          </p>
+                        )}
+                        
+                        {p.details && (
+                          <div className="mt-2 p-2 bg-red-50 border border-red-100 rounded text-[9px] text-red-700 space-y-1">
+                            <p><strong>Motivo:</strong> {p.details.reason}</p>
+                            <Button 
+                              variant="outline" 
+                              size="sm" 
+                              className="h-6 text-[9px] mt-1 bg-white"
+                              onClick={() => {
+                                setEditingAddress({ id: p.details.address_id, full_address: p.address });
+                                setManualCoords({ lat: "", lng: "", reason: "Correção manual via auditoria de rota" });
+                              }}
+                            >
+                              Corrigir GEO
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="pt-4 border-t grid grid-cols-2 gap-4 text-center">
+                  <div className="space-y-1">
+                     <p className="text-[10px] text-muted-foreground uppercase">Waypoints</p>
+                     <p className="text-sm font-bold">{report.routing.waypointsCount}</p>
+                  </div>
+                  <div className="space-y-1">
+                     <p className="text-[10px] text-muted-foreground uppercase">Visitas Incluídas</p>
+                     <p className="text-sm font-bold">{report.routing.visitsIncluded} / {report.routing.visitsFound}</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
         </div>
       )}
     </div>
