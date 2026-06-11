@@ -339,14 +339,18 @@ export default function Phase5TestPage() {
                           )}
                         </div>
                         <div className="flex items-center gap-2">
-                          {item.status === 'failed' && item.addressId && (
+                          {item.addressId && (
                             <Button 
                               variant="outline" 
                               size="sm" 
                               className="h-7 text-[10px] px-2"
                               onClick={() => {
                                 setEditingAddress({ id: item.addressId, full_address: item.address });
-                                setManualCoords({ lat: "", lng: "", reason: "Correção manual via teste Fase 5" });
+                                setManualCoords({ 
+                                  lat: item.coords?.lat?.toString() || "", 
+                                  lng: item.coords?.lng?.toString() || "", 
+                                  reason: "Correção manual via teste Fase 5" 
+                                });
                               }}
                             >
                               Corrigir GEO
@@ -358,6 +362,7 @@ export default function Phase5TestPage() {
                             <XCircle className="h-4 w-4 text-red-500 shrink-0" />
                           )}
                         </div>
+
                       </div>
                     </div>
                   ))}

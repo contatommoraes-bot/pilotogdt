@@ -207,3 +207,166 @@ export const reorderWaypoints = createServerFn({ method: "POST" })
     return { success: true };
   });
 
+export const updateWaypointGeo = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data: { addressId: string; latitude: number; longitude: number; reason: string; routeId: string }) => data)
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+    const { data: userData } = await supabase.auth.getUser();
+
+    // 1. Buscar GEO atual para histórico
+    const { data: oldAddr } = await supabase
+      .from('addresses')
+      .select('latitude, longitude')
+      .eq('id', data.addressId)
+      .single();
+
+    // 2. Atualizar addresses
+    const { error: addrErr } = await supabase
+      .from('addresses')
+      .update({
+        latitude: data.latitude,
+        longitude: data.longitude,
+        geocoding_status: 'manual',
+        manual_correction: true,
+        last_geocoded_at: new Date().toISOString()
+      })
+      .eq('id', data.addressId);
+    
+    if (addrErr) throw addrErr;
+
+    // 3. Registrar correção
+    await supabase.from('address_corrections').insert({
+      address_id: data.addressId,
+      old_latitude: oldAddr?.latitude,
+      old_longitude: oldAddr?.longitude,
+      new_latitude: data.latitude,
+      new_longitude: data.longitude,
+      correction_reason: data.reason,
+      corrected_by: userData.user?.id
+    });
+
+    // 4. Marcar rota para recálculo
+    await supabase
+      .from('routes')
+      .update({ status: 'READY_FOR_CALCULATION' })
+      .eq('id', data.routeId);
+
+    return { success: true };
+  });
+
+export const addManualStop = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data: { 
+    routeId: string; 
+    technicianId: string; 
+    date: string; 
+    stopType: string; 
+    address: string; 
+    latitude: number; 
+    longitude: number; 
+    notes: string;
+    sequenceNumber: number;
+  }) => data)
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+
+    // 1. Criar ou vincular address (simplificado: cria um novo para a parada manual)
+    const { data: addr, error: addrErr } = await supabase
+      .from('addresses')
+      .insert({
+        normalized_address: data.address,
+        full_address: data.address,
+        latitude: data.latitude,
+        longitude: data.longitude,
+        geocoding_status: 'manual',
+        manual_correction: true
+      })
+      .select()
+      .single();
+    
+    if (addrErr) throw addrErr;
+
+    // 2. Criar operational_visit tipo manual_stop
+    const { data: visit, error: visitErr } = await supabase
+      .from('operational_visits')
+      .insert({
+        technician_id: data.technicianId,
+        address_id: addr.id,
+        registration_date: data.date,
+        visit_type: 'manual_stop',
+        stop_reason: data.stopType,
+        destination_address: data.address,
+        normalized_address: data.address,
+        cod_summary: data.notes,
+        source_rule: 'MANUAL_ENTRY' as any // Required field
+      })
+      .select()
+      .single();
+
+    
+    if (visitErr) throw visitErr;
+
+    // 3. Reordenar waypoints existentes se necessário (empurrar para frente)
+    const { data: existingWps } = await supabase
+      .from('route_waypoints')
+      .select('id, sequence_number')
+      .eq('route_id', data.routeId)
+      .gte('sequence_number', data.sequenceNumber)
+      .order('sequence_number', { ascending: false });
+
+    if (existingWps) {
+      for (const wp of existingWps) {
+        await supabase
+          .from('route_waypoints')
+          .update({ sequence_number: wp.sequence_number + 1 })
+          .eq('id', wp.id);
+      }
+    }
+
+    // 4. Criar waypoint
+    const { error: wpErr } = await supabase
+      .from('route_waypoints')
+      .insert({
+        route_id: data.routeId,
+        operational_visit_id: visit.id,
+        sequence_number: data.sequenceNumber,
+        waypoint_type: 'VISIT',
+        snapshot_latitude: data.latitude,
+        snapshot_longitude: data.longitude
+      });
+    
+    if (wpErr) throw wpErr;
+
+    // 5. Marcar rota
+    await supabase
+      .from('routes')
+      .update({ status: 'READY_FOR_CALCULATION' })
+      .eq('id', data.routeId);
+
+    return { success: true };
+  });
+
+export const reopenRoute = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data: { routeId: string; reason: string }) => data)
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+    const { data: userData } = await supabase.auth.getUser();
+
+    const { error } = await supabase
+      .from('routes')
+      .update({
+        status: 'READY_FOR_CALCULATION', // Volta para pronto para cálculo ou rascunho
+        reopened_at: new Date().toISOString(),
+        reopened_by_id: userData.user?.id,
+        reopened_by_name: userData.user?.email,
+        reopen_reason: data.reason
+      })
+      .eq('id', data.routeId);
+
+    if (error) throw error;
+    return { success: true };
+  });
+
+
