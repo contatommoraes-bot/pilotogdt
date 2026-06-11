@@ -5,8 +5,12 @@ import {
   getRouteDetails, 
   approveRoute, 
   excludeWaypoint, 
-  reorderWaypoints 
+  reorderWaypoints,
+  updateWaypointGeo,
+  addManualStop,
+  reopenRoute
 } from '@/lib/api/daily-routes.functions';
+
 import { runPhase5Test } from '@/lib/api/phase5-test.functions';
 import { calculateRouteKM } from '@/lib/api/routing.functions';
 import { updateAddressGeocoding, reGeocodeWithCity } from '@/lib/api/geocoding.functions';
@@ -36,8 +40,16 @@ import {
   CheckCircle,
   XCircle,
   MoreVertical,
-  Trash2
+  Trash2,
+  Edit2,
+  ArrowUp,
+  ArrowDown,
+  PlusCircle,
+  Undo2,
+  Save,
+  X
 } from 'lucide-react';
+
 import { Badge } from '@/components/ui/badge';
 import { 
   Dialog, 
@@ -59,15 +71,38 @@ export default function DailyRoutesPage() {
   const [routeDetails, setRouteDetails] = useState<any>(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
   
+  // Edit State
+  const [isEditing, setIsEditing] = useState(false);
+  const [geoModalOpen, setGeoModalOpen] = useState(false);
+  const [selectedWaypoint, setSelectedWaypoint] = useState<any>(null);
+  const [newLat, setNewLat] = useState("");
+  const [newLng, setNewLng] = useState("");
+  const [correctionReason, setCorrectionReason] = useState("");
+  
+  const [stopModalOpen, setStopModalOpen] = useState(false);
+  const [stopType, setStopType] = useState("APOIO_A_OUTRO_TECNICO");
+  const [stopAddress, setStopAddress] = useState("");
+  const [stopLat, setStopLat] = useState("");
+  const [stopLng, setStopLng] = useState("");
+  const [stopNotes, setStopNotes] = useState("");
+  
+  const [reopenModalOpen, setReopenModalOpen] = useState(false);
+  const [reopenReason, setReopenReason] = useState("");
+
   // APIs
   const listRoutesFn = useServerFn(listDailyRoutes);
   const getDetailsFn = useServerFn(getRouteDetails);
   const runProcessFn = useServerFn(runPhase5Test);
   const approveFn = useServerFn(approveRoute);
   const excludeWpFn = useServerFn(excludeWaypoint);
+  const reorderWpFn = useServerFn(reorderWaypoints);
+  const updateWpGeoFn = useServerFn(updateWaypointGeo);
+  const addStopFn = useServerFn(addManualStop);
+  const reopenFn = useServerFn(reopenRoute);
   const calculateKmFn = useServerFn(calculateRouteKM);
   const updateGeoFn = useServerFn(updateAddressGeocoding);
   const reGeocodeFn = useServerFn(reGeocodeWithCity);
+
 
   const fetchRoutes = async () => {
     setLoading(true);
