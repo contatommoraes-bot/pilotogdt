@@ -319,11 +319,20 @@ export default function DailyRoutesPage() {
   };
 
 
-  const getGeoStatusIcon = (status: string) => {
-    if (status === 'completed' || status === 'manual') return <CheckCircle2 className="w-4 h-4 text-green-500" />;
-    if (status === 'GEO_SUSPEITA') return <AlertCircle className="w-4 h-4 text-amber-500" />;
-    if (status === 'manual') return <CheckCircle2 className="w-4 h-4 text-blue-500" />; // Backup se cair aqui
-    return <XCircle className="w-4 h-4 text-red-500" />;
+  const getGeoStatusLabel = (status: string, source?: string) => {
+    if (source === 'manual' || status === 'manual') return { label: 'Manual', color: 'text-blue-600 bg-blue-50 border-blue-100' };
+    if (status === 'completed') return { label: 'Automático', color: 'text-green-600 bg-green-50 border-green-100' };
+    if (status === 'pending') return { label: 'Pendente', color: 'text-amber-600 bg-amber-50 border-amber-100' };
+    if (status === 'failed' || status === 'unknown') return { label: 'Falha', color: 'text-red-600 bg-red-50 border-red-100' };
+    if (status === 'GEO_SUSPEITA') return { label: 'Suspeito', color: 'text-orange-600 bg-orange-50 border-orange-100' };
+    return { label: status, color: 'text-slate-600 bg-slate-50 border-slate-100' };
+  };
+
+  const getGeoStatusIcon = (status: string, source?: string) => {
+    if (source === 'manual' || status === 'manual') return <CheckCircle2 className="w-3.5 h-3.5 text-blue-500" />;
+    if (status === 'completed') return <CheckCircle2 className="w-3.5 h-3.5 text-green-500" />;
+    if (status === 'GEO_SUSPEITA') return <AlertCircle className="w-3.5 h-3.5 text-amber-500" />;
+    return <XCircle className="w-3.5 h-3.5 text-red-500" />;
   };
 
   return (
