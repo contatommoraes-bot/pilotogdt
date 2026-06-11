@@ -189,14 +189,22 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
 
     const { data: addr, error: fetchErr } = await supabase
       .from("addresses")
-      .select("id, full_address, retry_count, geocoding_status")
+      .select("id, full_address, retry_count, geocoding_status, street_name, house_number, neighborhood, city, state, postal_code")
       .eq("id", data.addressId)
       .single();
 
     if (fetchErr || !addr) throw new Error("Endereço não encontrado");
     if (addr.geocoding_status === 'completed' || addr.geocoding_status === 'manual') return { success: true };
 
-    const coords = await geocodeWithNominatim(addr.full_address);
+    const coords = await geocodeWithNominatim({
+      street_name: addr.street_name,
+      house_number: addr.house_number,
+      neighborhood: addr.neighborhood,
+      city: addr.city,
+      state: addr.state,
+      postal_code: addr.postal_code,
+      full_address: addr.full_address
+    });
 
     if (coords) {
       const { error: updateErr } = await supabase
@@ -204,10 +212,11 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
         .update({
           latitude: coords.lat,
           longitude: coords.lng,
-          lat: coords.lat, // Compatibilidade com campos duplicados
+          lat: coords.lat, 
           lng: coords.lng,
           geocoding_status: 'completed',
-          last_geocoded_at: new Date().toISOString()
+          last_geocoded_at: new Date().toISOString(),
+          audit_query: coords.query_used
         })
         .eq("id", data.addressId);
 
@@ -219,7 +228,7 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
         .update({
           geocoding_status: 'failed',
           retry_count: (addr.retry_count || 0) + 1,
-          last_error: "Nominatim: Endereço não encontrado",
+          last_error: "Nominatim: Endereço não encontrado após múltiplas tentativas",
           last_attempt_at: new Date().toISOString()
         })
         .eq("id", data.addressId);
