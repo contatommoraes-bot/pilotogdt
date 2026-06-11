@@ -323,7 +323,7 @@ export const updateWaypointGeo = createServerFn({ method: "POST" })
     await supabase
       .from('routes')
         .update({ 
-          status: 'READY_FOR_CALCULATION',
+          status: 'READY_FOR_CALCULATION' as any,
           calculated_distance_meters: null,
           total_km: null,
           calculated_duration_seconds: null,
