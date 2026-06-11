@@ -642,6 +642,7 @@ export type Database = {
         Args: { p_address_id: string; p_lat: number; p_lng: number }
         Returns: undefined
       }
+      execute_global_backfill: { Args: never; Returns: Json }
       extract_door_number: { Args: { raw_numero: string }; Returns: string }
       extract_neighborhood_from_number: {
         Args: { raw_numero: string }
@@ -663,6 +664,14 @@ export type Database = {
           p_uf: string
         }
         Returns: string
+      }
+      get_global_audit_stats: { Args: never; Returns: Json }
+      parse_excel_number: {
+        Args: { p_numero_raw: string }
+        Returns: {
+          house_number: string
+          neighborhood: string
+        }[]
       }
     }
     Enums: {
