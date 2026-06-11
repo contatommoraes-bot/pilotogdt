@@ -141,7 +141,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       const isBase = addrId === tech.base_address_id;
       const { data: addr } = await supabase
         .from("addresses")
-        .select("id, normalized_address, geocoding_status, latitude, longitude, full_address, retry_count, street_name, house_number, neighborhood, city, audit_query")
+        .select("id, normalized_address, geocoding_status, latitude, longitude, full_address, retry_count, street_name, house_number, neighborhood, city, audit_query, last_error")
         .eq("id", addrId)
         .single();
 
@@ -173,7 +173,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
           addressId: addr.id,
           coords: (currentLat && currentLng) ? { lat: currentLat, lng: currentLng } : undefined,
           type: isBase ? 'base' : 'visit',
-          error: result.success ? undefined : "Falha na geocodificação Nominatim após múltiplas tentativas",
+          error: result.success ? undefined : (result.message || addr.last_error || "Falha na geocodificação Nominatim"),
           // Auditoria
           street_name: (addr as any).street_name,
           house_number: (addr as any).house_number,
@@ -192,6 +192,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
           addressId: addr.id,
           coords: (currentLat && currentLng) ? { lat: currentLat, lng: currentLng } : undefined,
           type: isBase ? 'base' : 'visit',
+          error: currentStatus === 'failed' ? (addr.last_error || undefined) : undefined,
           // Auditoria
           street_name: (addr as any).street_name,
           house_number: (addr as any).house_number,

@@ -2,6 +2,27 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 /**
+ * Área operacional esperada (Belém/Ananindeua/Marituba)
+ */
+export const OPERATIONAL_AREA = {
+  lat: { min: -1.70, max: -1.00 },
+  lng: { min: -48.80, max: -48.20 }
+};
+
+/**
+ * Valida se uma coordenada está dentro da área operacional.
+ */
+export function isValidCoordinate(lat: number, lng: number): boolean {
+  return (
+    lat >= OPERATIONAL_AREA.lat.min &&
+    lat <= OPERATIONAL_AREA.lat.max &&
+    lng >= OPERATIONAL_AREA.lng.min &&
+    lng <= OPERATIONAL_AREA.lng.max
+  );
+}
+
+
+/**
  * Interface para retorno do Nominatim
  */
 interface NominatimResult {
@@ -207,6 +228,24 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
     });
 
     if (coords) {
+      // Validação Geográfica
+      if (!isValidCoordinate(coords.lat, coords.lng)) {
+        console.warn(`[Geocoding] Coordenada rejeitada para ${data.addressId}: (${coords.lat}, ${coords.lng}) fora da área operacional.`);
+        
+        await supabase
+          .from("addresses")
+          .update({
+            geocoding_status: 'failed',
+            last_error: "Coordenada rejeitada: resultado fora da área operacional esperada.",
+            last_attempt_at: new Date().toISOString(),
+            retry_count: (addr.retry_count || 0) + 1,
+            audit_query: coords.query_used
+          })
+          .eq("id", data.addressId);
+          
+        return { success: false, message: "Coordenada fora da área operacional" };
+      }
+
       const { error: updateErr } = await supabase
         .from("addresses")
         .update({
@@ -216,7 +255,8 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
           lng: coords.lng,
           geocoding_status: 'completed',
           last_geocoded_at: new Date().toISOString(),
-          audit_query: coords.query_used
+          audit_query: coords.query_used,
+          last_error: null // Limpar erros anteriores se houver sucesso
         })
         .eq("id", data.addressId);
 
