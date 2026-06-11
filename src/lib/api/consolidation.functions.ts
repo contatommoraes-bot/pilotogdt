@@ -154,10 +154,16 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
       if (group.work_order) {
         query = query.eq("work_order", group.work_order);
       } else {
-        query = query.is("work_order", null)
-                     .eq("contract_number", group.contract_number)
-                     .eq("start_time", group.start_time)
-                     .eq("end_time", group.end_time);
+        query = query.is("work_order", null);
+        
+        if (group.contract_number) query = query.eq("contract_number", group.contract_number);
+        else query = query.is("contract_number", null);
+
+        if (group.start_time) query = query.eq("start_time", group.start_time);
+        else query = query.is("start_time", null);
+
+        if (group.end_time) query = query.eq("end_time", group.end_time);
+        else query = query.is("end_time", null);
       }
 
       const { data: existingVisit } = await query.maybeSingle();
