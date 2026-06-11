@@ -486,7 +486,7 @@ export default function DailyRoutesPage() {
                           
                           const fullAddress = isVisit 
                             ? (addressParts.length > 1 ? addressParts.join(', ') : (visit?.normalized_address || visit?.destination_address))
-                            : 'Endereço Base';
+                            : (routeDetails.route.technicians?.addresses?.full_address || 'Endereço da Base');
 
                           const startTime = visit?.start_time ? visit.start_time.substring(0, 5) : null;
                           const endTime = visit?.end_time ? visit.end_time.substring(0, 5) : null;
