@@ -366,9 +366,9 @@ export const runPhase5Test = createServerFn({ method: "POST" })
         report.routing.points = (currentWps || []).map(wp => ({
           label: wp.waypoint_type === 'VISIT' ? `VISITA (${wp.operational_visit_id?.substring(0,8)})` : `BASE (${wp.waypoint_type})`,
           address: wp.operational_visits?.normalized_address || "Endereço",
-          lat: wp.snapshot_latitude,
-          lng: wp.snapshot_longitude,
-          visitId: wp.operational_visit_id,
+          lat: wp.snapshot_latitude || 0,
+          lng: wp.snapshot_longitude || 0,
+          visitId: wp.operational_visit_id || undefined,
           type: wp.waypoint_type === 'VISIT' ? 'visit' : 'base',
           status: wp.geo_source === 'manual' ? 'manual' : (wp.operational_visits?.addresses?.geocoding_status || 'completed'),
           sequence_number: wp.sequence_number,
