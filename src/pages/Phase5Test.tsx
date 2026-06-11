@@ -191,6 +191,7 @@ export default function Phase5TestPage() {
             </div>
           </CardContent>
         </Card>
+      )}
 
       {error && (
         <Alert variant="destructive">
