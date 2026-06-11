@@ -352,18 +352,32 @@ export default function DailyRoutesPage() {
                   <CardContent className="space-y-4">
                     <div className="space-y-2">
                       <div className="flex justify-between text-xs">
+                        <span className="text-muted-foreground">Status:</span>
+                        <div className="flex justify-end">
+                          {getStatusBadge(
+                            routeDetails.route.status, 
+                            routeDetails.route.has_geocoding_failures, 
+                            routeDetails.route.has_geocoding_warnings
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex justify-between text-xs">
                         <span className="text-muted-foreground">KM Total:</span>
                         <span className="font-bold">{routeDetails.route.total_km?.toFixed(2) || 0} km</span>
                       </div>
                       <div className="flex justify-between text-xs">
                         <span className="text-muted-foreground">Visitas:</span>
-                        <span className="font-bold">{routeDetails.route.total_operational_visits || 0}</span>
+                        <span className="font-bold">
+                          {routeDetails.waypoints.filter((wp: any) => wp.waypoint_type === 'VISIT' && !wp.is_excluded).length}/
+                          {routeDetails.waypoints.filter((wp: any) => wp.waypoint_type === 'VISIT').length}
+                        </span>
                       </div>
                       <div className="flex justify-between text-xs">
                         <span className="text-muted-foreground">Waypoints:</span>
                         <span className="font-bold">{routeDetails.waypoints.length}</span>
                       </div>
                     </div>
+
 
                     <div className="pt-4 border-t space-y-2">
                       {routeDetails.route.status === 'LOCKED' ? (
