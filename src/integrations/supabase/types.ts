@@ -419,6 +419,7 @@ export type Database = {
           adjustment_reason: string | null
           created_at: string
           exclusion_reason: string | null
+          geo_source: string | null
           id: string
           is_excluded: boolean
           leg_approved_distance_meters: number | null
@@ -437,6 +438,7 @@ export type Database = {
           adjustment_reason?: string | null
           created_at?: string
           exclusion_reason?: string | null
+          geo_source?: string | null
           id?: string
           is_excluded?: boolean
           leg_approved_distance_meters?: number | null
@@ -455,6 +457,7 @@ export type Database = {
           adjustment_reason?: string | null
           created_at?: string
           exclusion_reason?: string | null
+          geo_source?: string | null
           id?: string
           is_excluded?: boolean
           leg_approved_distance_meters?: number | null
