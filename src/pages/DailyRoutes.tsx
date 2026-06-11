@@ -460,81 +460,118 @@ export default function DailyRoutesPage() {
                     <CardTitle className="text-sm font-medium">Sequência da Rota</CardTitle>
                   </CardHeader>
                   <CardContent className="p-0">
-                    <div className="max-h-[400px] overflow-y-auto">
-                      <Table>
-                        <TableHeader>
-                          <TableRow className="text-[10px] uppercase">
-                            <TableHead className="w-10">Seq</TableHead>
-                            <TableHead>Ponto / Endereço</TableHead>
-                            <TableHead>Status GEO</TableHead>
-                            <TableHead className="text-right">Ações</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {routeDetails.waypoints.map((wp: any) => (
-                            <TableRow key={wp.id} className={wp.is_excluded ? 'opacity-50 bg-slate-50' : ''}>
-                              <TableCell className="font-bold">{wp.sequence_number}</TableCell>
-                              <TableCell>
-                                <div className="text-xs font-medium">
-                                  {wp.waypoint_type === 'VISIT' ? `OS: ${wp.operational_visits?.work_order || 'Sem WO'}` : (wp.waypoint_type === 'BASE_START' ? 'BASE INÍCIO' : 'BASE FIM')}
+                      <div className="divide-y">
+                        {routeDetails.waypoints.map((wp: any) => {
+                          const isVisit = wp.waypoint_type === 'VISIT';
+                          const visit = wp.operational_visits;
+                          
+                          // Reconstrução do endereço
+                          const addressParts = [
+                            visit?.street_name || visit?.destination_address,
+                            visit?.house_number,
+                            visit?.neighborhood,
+                            visit?.city,
+                            visit?.state,
+                            visit?.postal_code
+                          ].filter(Boolean);
+                          
+                          const fullAddress = isVisit 
+                            ? (addressParts.length > 1 ? addressParts.join(', ') : (visit?.normalized_address || visit?.destination_address))
+                            : 'Endereço Base';
+
+                          const startTime = visit?.start_time ? visit.start_time.substring(0, 5) : null;
+                          const endTime = visit?.end_time ? visit.end_time.substring(0, 5) : null;
+                          const timeRange = startTime && endTime ? `${startTime} - ${endTime}` : (startTime || '---');
+
+                          return (
+                            <div key={wp.id} className={`p-3 space-y-1 ${wp.is_excluded ? 'opacity-50 bg-slate-50' : ''}`}>
+                              {/* Linha Principal */}
+                              <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-3">
+                                  <span className="font-bold text-sm min-w-[20px]">{wp.sequence_number}</span>
+                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                                    <span className="text-xs font-semibold uppercase">
+                                      {isVisit 
+                                        ? `Contrato: ${visit?.contract_number || 'S/N'}` 
+                                        : (wp.waypoint_type === 'BASE_START' ? 'BASE INÍCIO' : 'BASE FIM')}
+                                    </span>
+                                    {isVisit && (
+                                      <span className="text-xs text-muted-foreground flex items-center gap-1">
+                                        <Clock className="w-3 h-3" /> {timeRange}
+                                      </span>
+                                    )}
+                                    <div className="flex items-center gap-1">
+                                      {isVisit 
+                                        ? getGeoStatusIcon(visit?.addresses?.geocoding_status || 'unknown')
+                                        : getGeoStatusIcon('completed')}
+                                      
+                                      {wp.geo_source === 'manual' && (
+                                        <Badge variant="outline" className="text-[10px] h-5 px-1.5 bg-blue-50 text-blue-600 border-blue-200">
+                                          Manual
+                                        </Badge>
+                                      )}
+                                    </div>
+                                  </div>
                                 </div>
-                                <div className="text-[9px] text-muted-foreground truncate max-w-[200px]" title={wp.operational_visits?.destination_address || 'Endereço Base'}>
-                                  {wp.waypoint_type === 'VISIT' ? wp.operational_visits?.normalized_address || wp.operational_visits?.destination_address : 'Ponto de Apoio Operacional'}
-                                </div>
-                              </TableCell>
-                              <TableCell>
-                                <div className="flex items-center gap-2">
-                                  {wp.waypoint_type === 'VISIT' 
-                                    ? getGeoStatusIcon(wp.operational_visits?.addresses?.geocoding_status || 'unknown')
-                                    : getGeoStatusIcon('completed')}
-                                  
-                                  {wp.geo_source === 'manual' && (
-                                    <Badge variant="outline" className="text-[8px] h-4 px-1 bg-blue-50 text-blue-600 border-blue-200">
-                                      Manual
-                                    </Badge>
+
+                                {/* Ações */}
+                                <div className="flex items-center gap-1">
+                                  {isEditing && routeDetails.route.status !== 'LOCKED' && (
+                                    <>
+                                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleMove(wp.id, 'up')} disabled={wp.sequence_number === 1}>
+                                        <ArrowUp className="w-4 h-4" />
+                                      </Button>
+                                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleMove(wp.id, 'down')} disabled={wp.sequence_number === routeDetails.waypoints.length}>
+                                        <ArrowDown className="w-4 h-4" />
+                                      </Button>
+                                      {isVisit && (
+                                        <>
+                                          <Button variant="ghost" size="icon" className="h-8 w-8 text-blue-500" onClick={() => {
+                                            setSelectedWaypoint(wp);
+                                            setNewLat(wp.snapshot_latitude?.toString() || "");
+                                            setNewLng(wp.snapshot_longitude?.toString() || "");
+                                            setGeoModalOpen(true);
+                                          }}>
+                                            <Edit2 className="w-4 h-4" />
+                                          </Button>
+                                          {!wp.is_excluded && (
+                                            <Button variant="ghost" size="icon" className="h-8 w-8 text-red-500" onClick={async () => {
+                                                if(confirm("Deseja excluir este ponto da rota?")) {
+                                                    await excludeWpFn({ data: { waypointId: wp.id, reason: "Exclusão manual supervisor" } });
+                                                    handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
+                                                }
+                                            }}>
+                                              <Trash2 className="w-4 h-4" />
+                                            </Button>
+                                          )}
+                                        </>
+                                      )}
+                                    </>
                                   )}
                                 </div>
-                              </TableCell>
-                              <TableCell className="text-right">
-                                {isEditing && routeDetails.route.status !== 'LOCKED' && (
-                                  <div className="flex justify-end gap-1">
-                                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => handleMove(wp.id, 'up')} disabled={wp.sequence_number === 1}>
-                                      <ArrowUp className="w-3 h-3" />
-                                    </Button>
-                                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => handleMove(wp.id, 'down')} disabled={wp.sequence_number === routeDetails.waypoints.length}>
-                                      <ArrowDown className="w-3 h-3" />
-                                    </Button>
-                                    {wp.waypoint_type === 'VISIT' && (
-                                      <>
-                                        <Button variant="ghost" size="icon" className="h-7 w-7 text-blue-500" onClick={() => {
-                                          setSelectedWaypoint(wp);
-                                          setNewLat(wp.snapshot_latitude?.toString() || "");
-                                          setNewLng(wp.snapshot_longitude?.toString() || "");
-                                          setGeoModalOpen(true);
-                                        }}>
-                                          <Edit2 className="w-3 h-3" />
-                                        </Button>
-                                        {!wp.is_excluded && (
-                                          <Button variant="ghost" size="icon" className="h-7 w-7 text-red-500" onClick={async () => {
-                                              if(confirm("Deseja excluir este ponto da rota?")) {
-                                                  await excludeWpFn({ data: { waypointId: wp.id, reason: "Exclusão manual supervisor" } });
-                                                  handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
-                                              }
-                                          }}>
-                                            <Trash2 className="w-3 h-3" />
-                                          </Button>
-                                        )}
-                                      </>
-                                    )}
-                                  </div>
-                                )}
-                              </TableCell>
+                              </div>
 
-                            </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
-                    </div>
+                              {/* Linha Secundária: Endereço */}
+                              <div className="text-[11px] text-slate-600 leading-tight">
+                                <span className="font-medium">Endereço:</span> {fullAddress}
+                              </div>
+
+                              {/* Linha Adicional: Código de Baixa */}
+                              {isVisit && visit?.cod_summary && (
+                                <div className="text-[11px] text-slate-500">
+                                  <span className="font-medium">Código de baixa:</span> {visit.cod_summary}
+                                </div>
+                              )}
+                              
+                              {!isVisit && (
+                                <div className="text-[10px] text-muted-foreground italic">
+                                  Lat: {wp.snapshot_latitude?.toFixed(5)}, Lng: {wp.snapshot_longitude?.toFixed(5)}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
                   </CardContent>
                 </Card>
 
