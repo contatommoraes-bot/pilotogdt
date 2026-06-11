@@ -266,7 +266,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     // 4. Executar Backfill (Persistir coordenadas nas visitas)
     const { data: finalAddrs } = await supabase
       .from("addresses")
-      .select("id, latitude, longitude")
+      .select("id, latitude, longitude, geocoding_status")
       .in("id", visitAddressIds);
     
     const finalAddrMap = new Map(finalAddrs?.map(a => [a.id, a]) || []);
@@ -337,27 +337,19 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     }
 
     // 7. Montar Waypoints (Base -> Visitas -> Base)
-    // Se a rota for nova ou rascunho sem alterações manuais, podemos limpar.
-    // Mas se houver waypoints com geo_source = 'manual', devemos preservar ou mergear.
-    // Para simplificar e garantir a regra 5 do requisito: o recálculo operacional não usa runPhase5Test.
-    // O runPhase5Test é usado para sincronização inicial. 
-    // Vamos garantir que ele não delete waypoints manuais se eles existirem.
-    
     const { data: manualWps } = await supabase
       .from("route_waypoints")
-      .select("*")
+      .select("id")
       .eq("route_id", route.id)
       .eq("geo_source", "manual");
 
-    const hasManualAdjustments = (manualWps && manualWps.length > 0) || route.status === 'MANUALLY_ADJUSTED';
+    const hasManualAdjustments = (manualWps && manualWps.length > 0);
 
     if (!hasManualAdjustments) {
         await supabase.from("route_waypoints").delete().eq("route_id", route.id);
     } else {
         console.log(`[Phase5Test] Rota ${route.id} possui ajustes manuais. Pulando limpeza de waypoints.`);
-        // Se já tem ajustes manuais, não queremos sobrescrever a estrutura montada pelo supervisor.
-        // Apenas atualizamos o KM.
-        return internalCalculateRouteKM(supabase, route.id);
+        return internalCalculateRouteKM(supabase, route.id) as any;
     }
 
     // Re-buscar endereço base atualizado

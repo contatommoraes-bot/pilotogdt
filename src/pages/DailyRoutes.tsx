@@ -125,8 +125,8 @@ export default function DailyRoutesPage() {
       // Processar rota se não existir
       const loadingToast = toast.loading("Processando rota pela primeira vez...");
       try {
-        const result = await runProcessFn({ data: { technicianId, date } });
-        if (result.routeId) {
+        const result = await runProcessFn({ data: { technicianId, date } }) as any;
+        if (result && 'routeId' in result && result.routeId) {
           await handleOpenRoute(result.routeId, technicianId);
           fetchRoutes();
         }
