@@ -33,7 +33,7 @@ const HEADER_MAP: Record<keyof RawExcelRow, string[]> = {
   numero: ["numero", "número", "nro"],
   complemento: ["complemento"],
   bairro: ["bairro"],
-  cidade: ["cidade"],
+  cidade: ["cidade", "municipio", "localidade", "cidade destino", "município"],
   uf: ["uf", "estado"],
   cep: ["cep"],
   inicio: ["início", "inicio", "hora inicio", "start"],
