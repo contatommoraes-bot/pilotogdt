@@ -298,10 +298,12 @@ export const addManualStop = createServerFn({ method: "POST" })
         stop_reason: data.stopType,
         destination_address: data.address,
         normalized_address: data.address,
-        cod_summary: data.notes
+        cod_summary: data.notes,
+        source_rule: 'MANUAL_ENTRY' as any // Required field
       })
       .select()
       .single();
+
     
     if (visitErr) throw visitErr;
 
