@@ -28,6 +28,9 @@ export interface Phase5TestReport {
       house_number?: string;
       neighborhood?: string;
       city?: string;
+      city_geocoded?: string;
+      audit_query?: string;
+      provider?: string;
     }>;
   };
   routing: {
@@ -36,7 +39,24 @@ export interface Phase5TestReport {
     waypointsCount: number;
     visitsFound: number;
     visitsIncluded: number;
-    points: Array<{ label: string; address: string; lat: number; lng: number; visitId?: string; details?: any }>;
+    points: Array<{ 
+      label: string; 
+      address: string; 
+      lat: number; 
+      lng: number; 
+      visitId?: string; 
+      details?: any;
+      city_excel?: string;
+      city_geocoded?: string;
+      audit_query?: string;
+      type: string;
+      status: string;
+      technician?: string;
+      original_address?: string;
+      geocoding_address?: string;
+      provider?: string;
+    }>;
+    geometry?: string;
     error?: string;
   };
   timestamp: string;
@@ -81,7 +101,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     // 2. Validar endereço base do técnico
     const { data: tech, error: techErr } = await supabase
       .from("technicians")
-      .select("base_address_id, addresses(id, latitude, longitude, geocoding_status, full_address, normalized_address)")
+      .select("id, technician_name, base_address_id, addresses(id, latitude, longitude, geocoding_status, full_address, normalized_address)")
       .eq("id", data.technicianId)
       .single();
 
@@ -152,7 +172,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       const isBase = addrId === tech.base_address_id;
       const { data: addr } = await supabase
         .from("addresses")
-        .select("id, normalized_address, geocoding_status, latitude, longitude, full_address, retry_count, street_name, house_number, neighborhood, city, audit_query, last_error")
+        .select("id, normalized_address, geocoding_status, latitude, longitude, full_address, retry_count, street_name, house_number, neighborhood, city, geocoding_city, audit_query, last_error, full_geocode_address")
         .eq("id", addrId)
         .single();
 
@@ -200,7 +220,10 @@ export const runPhase5Test = createServerFn({ method: "POST" })
           street_name: (addr as any).street_name,
           house_number: (addr as any).house_number,
           neighborhood: (addr as any).neighborhood,
-          city: (addr as any).city
+          city: (addr as any).city,
+          city_geocoded: (addr as any).geocoding_city,
+          audit_query: (addr as any).audit_query,
+          provider: currentStatus === 'manual' ? 'manual' : 'nominatim'
         });
       } else {
         if (currentStatus === 'completed') report.geocoding.completed++;
@@ -219,7 +242,10 @@ export const runPhase5Test = createServerFn({ method: "POST" })
           street_name: (addr as any).street_name,
           house_number: (addr as any).house_number,
           neighborhood: (addr as any).neighborhood,
-          city: (addr as any).city
+          city: (addr as any).city,
+          city_geocoded: (addr as any).geocoding_city,
+          audit_query: (addr as any).audit_query,
+          provider: currentStatus === 'manual' ? 'manual' : 'nominatim'
         });
       }
     }
@@ -255,7 +281,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
         start_time, 
         snapshot_latitude, 
         snapshot_longitude,
-        addresses(full_address, geocoding_status, latitude, longitude)
+        addresses(id, full_address, geocoding_status, latitude, longitude, city, geocoding_city, audit_query, full_geocode_address)
       `)
       .eq("technician_id", data.technicianId)
       .eq("registration_date", data.date)
@@ -266,7 +292,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     // 6. Criação/Busca da Rota
     let { data: route } = await supabase
       .from("routes")
-      .select("id, status")
+      .select("id, status, route_geometry")
       .eq("technician_id", data.technicianId)
       .eq("route_date", data.date)
       .maybeSingle();
@@ -304,12 +330,12 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     // Re-buscar endereço base atualizado
     const { data: baseAddrUpdated } = await supabase
       .from("addresses")
-      .select("id, full_address, latitude, longitude")
+      .select("id, full_address, latitude, longitude, city, geocoding_city, audit_query, geocoding_status, full_geocode_address")
       .eq("id", tech.base_address_id)
       .single();
 
     const waypointsToInsert: any[] = [];
-    const routePoints: Array<{ label: string; address: string; lat: number; lng: number; visitId?: string; details?: any }> = [];
+    const routePoints: Array<any> = [];
     let seq = 1;
 
     // Início: Base
@@ -327,7 +353,16 @@ export const runPhase5Test = createServerFn({ method: "POST" })
             label: "BASE (INÍCIO)",
             address: baseAddrUpdated.full_address || "Endereço Base",
             lat: baseAddrUpdated.latitude,
-            lng: baseAddrUpdated.longitude
+            lng: baseAddrUpdated.longitude,
+            type: 'base',
+            status: baseAddrUpdated.geocoding_status || 'completed',
+            technician: tech.technician_name,
+            original_address: baseAddrUpdated.full_address,
+            geocoding_address: baseAddrUpdated.full_geocode_address,
+            city_excel: baseAddrUpdated.city,
+            city_geocoded: baseAddrUpdated.geocoding_city,
+            audit_query: baseAddrUpdated.audit_query,
+            provider: baseAddrUpdated.geocoding_status === 'manual' ? 'manual' : 'nominatim'
         });
     }
 
@@ -349,7 +384,16 @@ export const runPhase5Test = createServerFn({ method: "POST" })
                 address: v.normalized_address || "Endereço da Visita",
                 lat: v.snapshot_latitude,
                 lng: v.snapshot_longitude,
-                visitId: v.id
+                visitId: v.id,
+                type: 'visit',
+                status: (v.addresses as any)?.geocoding_status || 'completed',
+                technician: tech.technician_name,
+                original_address: v.destination_address || v.normalized_address,
+                geocoding_address: (v.addresses as any)?.full_geocode_address,
+                city_excel: (v.addresses as any)?.city,
+                city_geocoded: (v.addresses as any)?.geocoding_city,
+                audit_query: (v.addresses as any)?.audit_query,
+                provider: (v.addresses as any)?.geocoding_status === 'manual' ? 'manual' : 'nominatim'
             });
             visitsIncluded++;
         } else {
@@ -393,7 +437,16 @@ export const runPhase5Test = createServerFn({ method: "POST" })
             label: "BASE (FIM)",
             address: baseAddrUpdated.full_address || "Endereço Base",
             lat: baseAddrUpdated.latitude,
-            lng: baseAddrUpdated.longitude
+            lng: baseAddrUpdated.longitude,
+            type: 'base',
+            status: baseAddrUpdated.geocoding_status || 'completed',
+            technician: tech.technician_name,
+            original_address: baseAddrUpdated.full_address,
+            geocoding_address: baseAddrUpdated.full_geocode_address,
+            city_excel: baseAddrUpdated.city,
+            city_geocoded: baseAddrUpdated.geocoding_city,
+            audit_query: baseAddrUpdated.audit_query,
+            provider: baseAddrUpdated.geocoding_status === 'manual' ? 'manual' : 'nominatim'
         });
     }
 
@@ -414,6 +467,10 @@ export const runPhase5Test = createServerFn({ method: "POST" })
             const isPartial = (report.routing.visitsFound - report.routing.visitsIncluded) > 0;
             report.routing.status = isPartial ? "partial_success" : "success";
             report.routing.totalDistanceMeters = routeResult.totalDistanceMeters || 0;
+            
+            // Buscar geometria se disponível
+            const { data: finalRoute } = await supabase.from("routes").select("route_geometry").eq("id", route.id).single();
+            report.routing.geometry = finalRoute?.route_geometry;
         } else {
             report.routing.status = "failed";
             report.routing.error = routeResult.message;
