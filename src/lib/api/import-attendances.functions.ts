@@ -335,29 +335,24 @@ export const importAttendances = createServerFn({ method: "POST" })
     const existingHashes = new Set<string>();
     
     // Chunking para evitar limites de payload ou complexidade de query excessiva
-    const chunkSize = 500;
+    const chunkSize = 200; // Reduzido para evitar timeouts e problemas de payload
     for (let i = 0; i < allHashes.length; i += chunkSize) {
       const slice = allHashes.slice(i, i + chunkSize);
-      try {
-        const { data: existing, error } = await supabase
-          .from("raw_attendances")
-          .select("attendance_hash")
-          .in("attendance_hash", slice);
-          
-        if (error) {
-          console.error(`[Import] Erro na query de duplicidade (chunk ${i}):`, error);
-          throw new Error(`Erro na query Supabase: ${error.message} (${error.code || 'sem código'})`);
-        }
+      
+      const { data: existing, error } = await supabase
+        .from("raw_attendances")
+        .select("attendance_hash")
+        .in("attendance_hash", slice);
         
-        for (const e of existing ?? []) {
+      if (error) {
+        console.error(`[Import] Erro na query de duplicidade (chunk ${i}):`, error);
+        throw new Error(`Erro na query Supabase (duplicidade): ${error.message} (Código: ${error.code || 'N/A'})`);
+      }
+      
+      if (existing) {
+        for (const e of existing) {
           existingHashes.add(e.attendance_hash as string);
         }
-      } catch (err) {
-        if (err instanceof Error && err.message.includes('fetch failed')) {
-          console.error(`[Import] Falha de rede/fetch detectada no backend:`, err);
-          throw new Error("Falha na comunicação com o banco de dados (fetch failed). Verifique a conectividade com o Supabase.");
-        }
-        throw err;
       }
     }
 
