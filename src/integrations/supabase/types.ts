@@ -66,6 +66,7 @@ export type Database = {
           full_address: string
           full_geocode_address: string | null
           geocode_status: Database["public"]["Enums"]["geocode_status_enum"]
+          geocoding_city: string | null
           geocoding_query: string | null
           geocoding_status: string | null
           house_number: string | null
@@ -94,6 +95,7 @@ export type Database = {
           full_address: string
           full_geocode_address?: string | null
           geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
+          geocoding_city?: string | null
           geocoding_query?: string | null
           geocoding_status?: string | null
           house_number?: string | null
@@ -122,6 +124,7 @@ export type Database = {
           full_address?: string
           full_geocode_address?: string | null
           geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
+          geocoding_city?: string | null
           geocoding_query?: string | null
           geocoding_status?: string | null
           house_number?: string | null
@@ -641,6 +644,10 @@ export type Database = {
       backfill_address_coords_to_visits: {
         Args: { p_address_id: string; p_lat: number; p_lng: number }
         Returns: undefined
+      }
+      detect_city_from_address: {
+        Args: { p_full_address: string }
+        Returns: string
       }
       execute_global_backfill: { Args: never; Returns: Json }
       extract_door_number: { Args: { raw_numero: string }; Returns: string }
