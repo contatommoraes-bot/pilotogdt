@@ -125,8 +125,8 @@ export default function DailyRoutesPage() {
       // Processar rota se não existir
       const loadingToast = toast.loading("Processando rota pela primeira vez...");
       try {
-        const result = await runProcessFn({ data: { technicianId, date } });
-        if (result.routeId) {
+        const result = await runProcessFn({ data: { technicianId, date } }) as any;
+        if (result && 'routeId' in result && result.routeId) {
           await handleOpenRoute(result.routeId, technicianId);
           fetchRoutes();
         }
@@ -258,19 +258,14 @@ export default function DailyRoutesPage() {
   };
 
   const handleRecalculate = async () => {
-
     if (!selectedRoute) return;
     const loadingToast = toast.loading("Recalculando KM via OSRM...");
     try {
-      // Primeiro executamos o runPhase5Test para garantir que os waypoints estão sincronizados
-      const techId = routeDetails.route.technician_id;
-      await runProcessFn({ data: { technicianId: techId, date } });
-      
-      // Depois calculamos o KM
+      // O recálculo agora usa diretamente os route_waypoints sem re-processar tudo
       const result = await calculateKmFn({ data: { routeId: selectedRoute } });
       if (result.success) {
         toast.success("Rota recalculada com sucesso!");
-        handleOpenRoute(selectedRoute, techId);
+        handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
         fetchRoutes();
       } else {
         toast.error("Erro: " + result.message);
@@ -314,6 +309,7 @@ export default function DailyRoutesPage() {
   const getGeoStatusIcon = (status: string) => {
     if (status === 'completed' || status === 'manual') return <CheckCircle2 className="w-4 h-4 text-green-500" />;
     if (status === 'GEO_SUSPEITA') return <AlertCircle className="w-4 h-4 text-amber-500" />;
+    if (status === 'manual') return <CheckCircle2 className="w-4 h-4 text-blue-500" />; // Backup se cair aqui
     return <XCircle className="w-4 h-4 text-red-500" />;
   };
 
@@ -464,9 +460,17 @@ export default function DailyRoutesPage() {
                                 </div>
                               </TableCell>
                               <TableCell>
-                                {wp.waypoint_type === 'VISIT' 
-                                  ? getGeoStatusIcon(wp.operational_visits?.addresses?.geocoding_status || 'unknown')
-                                  : getGeoStatusIcon('completed')}
+                                <div className="flex items-center gap-2">
+                                  {wp.waypoint_type === 'VISIT' 
+                                    ? getGeoStatusIcon(wp.operational_visits?.addresses?.geocoding_status || 'unknown')
+                                    : getGeoStatusIcon('completed')}
+                                  
+                                  {wp.geo_source === 'manual' && (
+                                    <Badge variant="outline" className="text-[8px] h-4 px-1 bg-blue-50 text-blue-600 border-blue-200">
+                                      Manual
+                                    </Badge>
+                                  )}
+                                </div>
                               </TableCell>
                               <TableCell className="text-right">
                                 {isEditing && routeDetails.route.status !== 'LOCKED' && (

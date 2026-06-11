@@ -266,7 +266,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     // 4. Executar Backfill (Persistir coordenadas nas visitas)
     const { data: finalAddrs } = await supabase
       .from("addresses")
-      .select("id, latitude, longitude")
+      .select("id, latitude, longitude, geocoding_status")
       .in("id", visitAddressIds);
     
     const finalAddrMap = new Map(finalAddrs?.map(a => [a.id, a]) || []);
@@ -275,10 +275,13 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       if (v.address_id) {
         const m = finalAddrMap.get(v.address_id);
         if (m?.latitude && m?.longitude && (!v.snapshot_latitude || !v.snapshot_longitude)) {
+          // Se for uma correção manual vinda do mestre addresses, manter o flag manual
+          const isManual = finalAddrMap.get(v.address_id)?.geocoding_status === 'manual';
+          
           await supabase.from("operational_visits").update({
             snapshot_latitude: m.latitude,
             snapshot_longitude: m.longitude,
-            geo_source: 'test_phase5_backfill_v2'
+            geo_source: isManual ? 'manual' : 'test_phase5_backfill_v3'
           }).eq("id", v.id);
         }
       }
@@ -334,8 +337,46 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     }
 
     // 7. Montar Waypoints (Base -> Visitas -> Base)
-    // Limpar waypoints antigos
-    await supabase.from("route_waypoints").delete().eq("route_id", route.id);
+    const { data: manualWps } = await supabase
+      .from("route_waypoints")
+      .select("id")
+      .eq("route_id", route.id)
+      .eq("geo_source", "manual");
+
+    const hasManualAdjustments = (manualWps && manualWps.length > 0);
+
+    if (!hasManualAdjustments) {
+        await supabase.from("route_waypoints").delete().eq("route_id", route.id);
+    } else {
+        console.log(`[Phase5Test] Rota ${route.id} possui ajustes manuais. Pulando limpeza de waypoints.`);
+        // Mesmo com ajustes manuais, precisamos retornar o relatório para as telas que esperam Phase5TestReport
+        const kmResult = await internalCalculateRouteKM(supabase, route.id);
+        
+        // Buscar waypoints atuais para popular o relatório
+        const { data: currentWps } = await supabase
+          .from("route_waypoints")
+          .select("*, operational_visits(*, addresses(*))")
+          .eq("route_id", route.id)
+          .order("sequence_number");
+
+        report.routing.status = "success";
+        report.routing.totalDistanceMeters = kmResult.success ? kmResult.totalDistanceMeters || 0 : 0;
+        report.routing.geometry = kmResult.success ? kmResult.geometry : undefined;
+        report.routing.waypointsCount = currentWps?.length || 0;
+        report.routing.points = (currentWps || []).map(wp => ({
+          label: wp.waypoint_type === 'VISIT' ? `VISITA (${wp.operational_visit_id?.substring(0,8)})` : `BASE (${wp.waypoint_type})`,
+          address: wp.operational_visits?.normalized_address || "Endereço",
+          lat: wp.snapshot_latitude || 0,
+          lng: wp.snapshot_longitude || 0,
+          visitId: wp.operational_visit_id || undefined,
+          type: wp.waypoint_type === 'VISIT' ? 'visit' : 'base',
+          status: wp.geo_source === 'manual' ? 'manual' : (wp.operational_visits?.addresses?.geocoding_status || 'completed'),
+          sequence_number: wp.sequence_number,
+          provider: wp.geo_source === 'manual' ? 'manual' : 'nominatim'
+        }));
+
+        return report;
+    }
 
     // Re-buscar endereço base atualizado
     const { data: baseAddrUpdated } = await supabase

@@ -113,7 +113,16 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
       return { success: false, message: "Falha ao obter dados de rota do provedor." };
     }
 
-    // 5. Atualizar cada trecho (leg) nos waypoints
+    // 5. Limpar valores antigos antes de atualizar (Ponto 8 do requisito)
+    await supabase
+      .from("route_waypoints")
+      .update({
+        leg_calculated_distance_meters: null,
+        leg_calculated_duration_seconds: null
+      })
+      .eq("route_id", routeId);
+
+    // 6. Atualizar cada trecho (leg) nos waypoints
     const updatePromises = [];
     let totalDistance = 0;
 
@@ -136,13 +145,14 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
 
     await Promise.all(updatePromises);
 
-    // 6. Atualizar total na rota
+    // 7. Atualizar total na rota
     const { error: finalUpdateErr } = await supabase
       .from("routes")
       .update({
         calculated_distance_meters: totalDistance,
         total_km: totalDistance / 1000,
-        route_geometry: routeData.routes[0].geometry
+        route_geometry: routeData.routes[0].geometry,
+        calculated_duration_seconds: routeData.routes[0].duration
       })
       .eq("id", routeId);
 

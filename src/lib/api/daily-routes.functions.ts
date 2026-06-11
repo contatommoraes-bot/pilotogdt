@@ -272,7 +272,8 @@ export const updateWaypointGeo = createServerFn({ method: "POST" })
         .update({
           snapshot_latitude: data.latitude,
           snapshot_longitude: data.longitude,
-          adjustment_reason: data.reason
+          adjustment_reason: data.reason,
+          geo_source: 'manual'
         })
         .eq('id', data.waypointId);
     }
@@ -284,7 +285,7 @@ export const updateWaypointGeo = createServerFn({ method: "POST" })
         .update({
           snapshot_latitude: data.latitude,
           snapshot_longitude: data.longitude,
-          geo_source: 'manual_correction'
+          geo_source: 'manual'
         })
         .eq('id', data.visitId);
     }
