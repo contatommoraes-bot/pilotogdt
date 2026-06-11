@@ -261,7 +261,7 @@ export async function getOrCreateAddress(
     postal_code?: string | null;
   },
   auditQuery?: string | null
-) {
+): Promise<{ id: string; latitude: number | null; longitude: number | null; geocoding_status: string; manual_correction: boolean; created: boolean }> {
   // 1. Tentar buscar primeiro para evitar inserts desnecessários
   const { data: existing, error: fetchErr } = await supabase
     .from("addresses")
@@ -275,7 +275,7 @@ export async function getOrCreateAddress(
   }
 
   if (existing) {
-    return existing;
+    return { ...existing, created: false };
   }
 
   // 2. Tentar inserir com tratamento de conflito (Upsert)
@@ -310,11 +310,11 @@ export async function getOrCreateAddress(
       .eq("normalized_address", normalizedAddress)
       .maybeSingle();
 
-    if (finalRetry) return finalRetry;
+    if (finalRetry) return { ...finalRetry, created: false };
     throw upsErr;
   }
 
-  return upserted;
+  return { ...upserted, created: true };
 }
 
 /**
