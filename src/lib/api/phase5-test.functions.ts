@@ -168,12 +168,12 @@ export const runPhase5Test = createServerFn({ method: "POST" })
         
         report.geocoding.details.push({ 
           address: addr.full_address || addr.normalized_address || "Endereço sem nome", 
-          query_used: addr.full_address,
+          query_used: (addr as any).audit_query || addr.full_address,
           status: currentStatus, 
           addressId: addr.id,
           coords: (currentLat && currentLng) ? { lat: currentLat, lng: currentLng } : undefined,
           type: isBase ? 'base' : 'visit',
-          error: result.success ? undefined : "Falha na geocodificação Nominatim",
+          error: result.success ? undefined : "Falha na geocodificação Nominatim após múltiplas tentativas",
           // Auditoria
           street_name: (addr as any).street_name,
           house_number: (addr as any).house_number,
@@ -187,7 +187,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
 
         report.geocoding.details.push({ 
           address: addr.full_address || addr.normalized_address || "Endereço sem nome", 
-          query_used: addr.full_address,
+          query_used: (addr as any).audit_query || addr.full_address,
           status: currentStatus || "unknown",
           addressId: addr.id,
           coords: (currentLat && currentLng) ? { lat: currentLat, lng: currentLng } : undefined,
