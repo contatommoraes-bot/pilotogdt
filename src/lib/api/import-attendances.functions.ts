@@ -285,6 +285,10 @@ export const importAttendances = createServerFn({ method: "POST" })
       });
     }
 
+    if (ufFallbackCount > 0) {
+      report.warnings.push(`UF ausente em ${ufFallbackCount} linha(s): usando PA como padrão.`);
+    }
+
     if (prepared.length === 0) {
       report.durationMs = Date.now() - t0;
       return report;
