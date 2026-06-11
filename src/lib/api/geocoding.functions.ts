@@ -85,6 +85,11 @@ interface NominatimResult {
     road?: string;
     suburb?: string;
     city?: string;
+    town?: string;
+    municipality?: string;
+    village?: string;
+    city_district?: string;
+    county?: string;
     state?: string;
     postcode?: string;
     country?: string;
@@ -112,6 +117,8 @@ export async function geocodeWithNominatim(
   city_used?: string | null;
   normalized_street?: string;
   full_geocode_address?: string;
+  nominatim_details?: any;
+  nominatim_city?: string;
 } | null> {
 
   try {
@@ -182,8 +189,21 @@ export async function geocodeWithNominatim(
 
     for (const query of uniqueQueries) {
       console.log(`[Geocoding] Tentando query: ${query}`);
-      const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1`;
       
+      let url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1&addressdetails=1`;
+      
+      // Se tivermos cidade, tentamos restringir a busca (Belém ou Ananindeua)
+      if (cityUsed) {
+        const upperCity = cityUsed.toUpperCase();
+        if (upperCity.includes("BELEM")) {
+          // Bounding box para Belém
+          url += `&viewbox=-48.53,-1.49,-48.33,-1.24&bounded=1`;
+        } else if (upperCity.includes("ANANINDEUA")) {
+          // Bounding box para Ananindeua
+          url += `&viewbox=-48.45,-1.43,-48.35,-1.30&bounded=1`;
+        }
+      }
+
       const response = await fetch(url, {
         headers: {
           'User-Agent': 'GDT-v2-Logistics-App'
@@ -198,15 +218,19 @@ export async function geocodeWithNominatim(
       const data: NominatimResult[] = await response.json();
       
       if (data && data.length > 0) {
+        const result = data[0];
+        const nomCity = result.address?.city || result.address?.town || result.address?.municipality || result.address?.village || result.address?.city_district;
+        
         return {
-          lat: parseFloat(data[0].lat),
-          lng: parseFloat(data[0].lon),
+          lat: parseFloat(result.lat),
+          lng: parseFloat(result.lon),
           query_used: query,
           city_used: cityUsed,
           normalized_street: normalizedStreetName,
-          full_geocode_address: data[0].display_name
+          full_geocode_address: result.display_name,
+          nominatim_details: result.address,
+          nominatim_city: nomCity
         };
-
       }
       
       // Rate limiting sugerido pelo Nominatim (1 segundo entre requisições)
@@ -314,11 +338,31 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
             last_attempt_at: new Date().toISOString(),
             retry_count: (addr.retry_count || 0) + 1,
             audit_query: coords.query_used,
-            geocoding_query: coords.query_used
+            geocoding_query: coords.query_used,
+            geocoding_details: coords.nominatim_details
           })
           .eq("id", data.addressId);
           
         return { success: false, message: "Coordenada fora da área operacional" };
+      }
+
+      // Comparação de cidade para detectar divergência
+      let status: string = 'completed';
+      const excelCity = addr.city?.toUpperCase() || "";
+      const nomCity = coords.nominatim_city?.toUpperCase() || "";
+      
+      if (excelCity && nomCity) {
+        // Se o excel diz BELEM e o nominatim diz ANANINDEUA (ou vice-versa)
+        const isBelemExcel = excelCity.includes("BELEM");
+        const isAnanindeuaExcel = excelCity.includes("ANANINDEUA");
+        
+        const isBelemNom = nomCity.includes("BELEM");
+        const isAnanindeuaNom = nomCity.includes("ANANINDEUA");
+
+        if ((isBelemExcel && isAnanindeuaNom) || (isAnanindeuaExcel && isBelemNom)) {
+          status = 'GEO_SUSPEITA';
+          console.warn(`[Geocoding] Divergência de cidade detectada para ${data.addressId}: Excel=${excelCity}, Nominatim=${nomCity}`);
+        }
       }
 
       const { error: updateErr } = await supabase
@@ -328,14 +372,16 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
           longitude: coords.lng,
           lat: coords.lat, 
           lng: coords.lng,
-          geocoding_status: 'completed',
+          geocoding_status: status,
           last_geocoded_at: new Date().toISOString(),
           audit_query: coords.query_used,
           geocoding_query: coords.query_used,
           geocoding_city: coords.city_used,
+          nominatim_city: coords.nominatim_city,
+          geocoding_details: coords.nominatim_details,
           full_geocode_address: coords.full_geocode_address,
           normalized_address: coords.normalized_street ? `${coords.normalized_street}, ${addr.house_number || ''}, ${addr.neighborhood || ''}, ${coords.city_used || addr.city || ''}, ${addr.state || ''}`.replace(/,\s*,/g, ',').trim() : undefined,
-          last_error: null // Limpar erros anteriores se houver sucesso
+          last_error: status === 'GEO_SUSPEITA' ? `Cidade divergente: Excel=${excelCity} | Nominatim=${nomCity}` : null 
         })
         .eq("id", data.addressId);
 
@@ -349,7 +395,7 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
         geo_source: 'nominatim_sync_v5'
       }).eq("address_id", data.addressId);
 
-      return { success: true, coords };
+      return { success: true, coords, status };
     } else {
       const { error: failErr } = await supabase
         .from("addresses")

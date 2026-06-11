@@ -241,6 +241,10 @@ export default function Phase5TestPage() {
                     <p className="text-xs text-muted-foreground uppercase">Falhas</p>
                   </div>
                   <div className="space-y-1">
+                    <span className="text-2xl font-bold text-amber-600">{report.geocoding.divergent}</span>
+                    <p className="text-xs text-muted-foreground uppercase">Divergentes</p>
+                  </div>
+                  <div className="space-y-1">
                     <span className="text-2xl font-bold text-blue-600">{report.geocoding.manual}</span>
                     <p className="text-xs text-muted-foreground uppercase">Manual</p>
                   </div>
@@ -434,10 +438,12 @@ export default function Phase5TestPage() {
                   </div>
                   <div className={`px-3 py-1 rounded-full text-xs font-bold uppercase ${
                     report.routing.status === 'success' ? 'bg-green-100 text-green-700' :
-                    report.routing.status === 'partial_success' ? 'bg-amber-100 text-amber-700' :
+                    report.routing.status === 'success_with_warnings' ? 'bg-amber-100 text-amber-700' :
+                    report.routing.status === 'partial_success' ? 'bg-orange-100 text-orange-700' :
                     'bg-red-100 text-red-700'
                   }`}>
                     {report.routing.status === 'success' ? 'Sucesso Total' :
+                     report.routing.status === 'success_with_warnings' ? 'Sucesso c/ Alertas' :
                      report.routing.status === 'partial_success' ? 'KM Parcial' : 'Falha na Rota'}
                   </div>
                 </div>

@@ -1,5 +1,4 @@
-
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -19,7 +18,7 @@ let DefaultIcon = L.icon({
 L.Marker.prototype.options.icon = DefaultIcon;
 
 // Custom icons
-const getIcon = (type: string, status: string) => {
+const getIcon = (type: string, status: string, number: number) => {
     let color = '#3b82f6'; // blue (success)
     
     if (type === 'base') {
@@ -28,13 +27,15 @@ const getIcon = (type: string, status: string) => {
         color = '#8b5cf6'; // purple
     } else if (status === 'failed') {
         color = '#ef4444'; // red
+    } else if (status === 'GEO_SUSPEITA') {
+        color = '#f59e0b'; // amber
     }
     
     return L.divIcon({
         className: 'custom-div-icon',
-        html: `<div style="background-color: ${color}; width: 24px; height: 24px; border-radius: 50%; border: 2px solid white; display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 10px; box-shadow: 0 2px 4px rgba(0,0,0,0.3);">${type === 'base' ? 'B' : 'V'}</div>`,
-        iconSize: [24, 24],
-        iconAnchor: [12, 12]
+        html: `<div style="background-color: ${color}; width: 28px; height: 28px; border-radius: 50%; border: 2px solid white; display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 11px; box-shadow: 0 2px 4px rgba(0,0,0,0.3);">${number}</div>`,
+        iconSize: [28, 28],
+        iconAnchor: [14, 14]
     });
 };
 
@@ -93,28 +94,43 @@ export const Phase5RouteMap: React.FC<Phase5RouteMapProps> = ({ points, geometry
                         <Marker 
                             key={idx} 
                             position={[point.lat, point.lng]}
-                            icon={getIcon(point.type, point.status)}
+                            icon={getIcon(point.type, point.status, point.sequence_number || idx + 1)}
                         >
                             <Popup>
-                                <div className="text-xs space-y-1 min-w-[200px]">
-                                    <p className="font-bold text-sm border-bottom pb-1 mb-1">{point.label}</p>
+                                <div className="text-xs space-y-1 min-w-[250px]">
+                                    <p className="font-bold text-sm border-b pb-1 mb-1 flex items-center justify-between">
+                                      <span>{point.sequence_number ? `${point.sequence_number} - ` : ''}{point.label}</span>
+                                      <span className={`text-[9px] px-1 rounded ${point.type === 'base' ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-700'}`}>
+                                        {point.type?.toUpperCase()}
+                                      </span>
+                                    </p>
                                     <p><strong>Técnico:</strong> {point.technician}</p>
-                                    <p><strong>Endereço Original:</strong> {point.original_address}</p>
-                                    <p><strong>Geocodificação:</strong> {point.geocoding_address || 'N/A'}</p>
-                                    <p><strong>Cidade (Excel):</strong> {point.city_excel}</p>
-                                    <p><strong>Cidade (Query):</strong> {point.city_geocoded || point.city_excel}</p>
-                                    <p><strong>Status:</strong> <span className={`font-bold ${point.status === 'failed' ? 'text-red-500' : 'text-green-600'}`}>{point.status}</span></p>
+                                    <p className="text-slate-600"><strong>Endereço Original:</strong> {point.original_address}</p>
+                                    <p className="text-blue-600 italic"><strong>Query Usada:</strong> {point.audit_query || 'N/A'}</p>
+                                    <p><strong>Geocodificação (Display):</strong> {point.geocoding_address || 'N/A'}</p>
+                                    <div className="grid grid-cols-2 gap-1 py-1 bg-slate-50 border rounded px-1">
+                                      <p className="text-[10px]"><strong>Excel:</strong> {point.city_excel || 'N/A'}</p>
+                                      <p className="text-[10px]"><strong>Nominatim:</strong> {point.nominatim_city || 'N/A'}</p>
+                                    </div>
+                                    <p><strong>Status:</strong> <span className={`font-bold ${point.status === 'failed' ? 'text-red-500' : point.status === 'GEO_SUSPEITA' ? 'text-amber-500' : 'text-green-600'}`}>{point.status}</span></p>
                                     <p><strong>Provider:</strong> {point.provider}</p>
-                                    <p><strong>Coords:</strong> {point.lat.toFixed(6)}, {point.lng.toFixed(6)}</p>
-                                    {point.audit_query && (
-                                        <div className="mt-2 pt-1 border-t text-[10px] text-slate-500 italic">
-                                            <strong>Query Auditada:</strong> {point.audit_query}
+                                    <p className="font-mono text-[10px]"><strong>Coords:</strong> {point.lat.toFixed(6)}, {point.lng.toFixed(6)}</p>
+                                    
+                                    {point.status === 'GEO_SUSPEITA' && (
+                                        <div className="mt-2 p-1 bg-amber-50 border border-amber-200 text-amber-700 rounded text-[10px] font-bold">
+                                            ⚠️ Divergência de Cidade Detectada!
                                         </div>
                                     )}
-                                    {point.city_excel && point.city_geocoded && point.city_excel !== point.city_geocoded && (
-                                        <div className="mt-2 p-1 bg-amber-50 border border-amber-200 text-amber-700 rounded text-[10px] font-bold">
-                                            ⚠️ Cidade Divergente! Excel: {point.city_excel} | Query: {point.city_geocoded}
-                                        </div>
+                                    
+                                    {point.nominatim_details && (
+                                      <div className="mt-2 pt-1 border-t text-[9px] text-slate-500">
+                                        <strong>Nominatim Details:</strong>
+                                        <ul className="list-disc pl-3">
+                                          {Object.entries(point.nominatim_details).map(([key, val]) => (
+                                            <li key={key}>{key}: {String(val)}</li>
+                                          ))}
+                                        </ul>
+                                      </div>
                                     )}
                                 </div>
                             </Popup>
