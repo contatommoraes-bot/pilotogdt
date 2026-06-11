@@ -114,6 +114,13 @@ export const getRouteDetails = createServerFn({ method: "GET" })
           contract_number,
           start_time,
           end_time,
+          cod_summary,
+          street_name,
+          house_number,
+          neighborhood,
+          city,
+          state,
+          postal_code,
           addresses (
             id, 
             full_address, 
