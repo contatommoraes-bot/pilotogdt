@@ -584,6 +584,7 @@ export default function DailyRoutesPage() {
                           );
                         })}
                       </div>
+                    </div>
                   </CardContent>
                 </Card>
 
