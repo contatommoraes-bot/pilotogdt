@@ -21,7 +21,6 @@ export function isValidCoordinate(lat: number, lng: number): boolean {
   );
 }
 
-
 /**
  * Normaliza um logradouro expandindo abreviações comuns.
  */
@@ -247,6 +246,7 @@ export async function getOrCreateAddress(
     .from("addresses")
     .insert({
       normalized_address: normalizedAddress,
+      original_address: originalAddress,
       full_address: originalAddress,
       geocoding_status: 'pending',
       retry_count: 0,
@@ -276,7 +276,7 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
 
     const { data: addr, error: fetchErr } = await supabase
       .from("addresses")
-      .select("id, full_address, retry_count, geocoding_status, street_name, house_number, neighborhood, city, state, postal_code")
+      .select("id, full_address, original_address, retry_count, geocoding_status, street_name, house_number, neighborhood, city, state, postal_code")
       .eq("id", data.addressId)
       .single();
 
@@ -290,7 +290,7 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
       city: addr.city,
       state: addr.state,
       postal_code: addr.postal_code,
-      full_address: addr.full_address
+      full_address: addr.original_address || addr.full_address
     });
 
     if (coords) {
@@ -305,7 +305,8 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
             last_error: "Coordenada rejeitada: resultado fora da área operacional esperada.",
             last_attempt_at: new Date().toISOString(),
             retry_count: (addr.retry_count || 0) + 1,
-            audit_query: coords.query_used
+            audit_query: coords.query_used,
+            geocoding_query: coords.query_used
           })
           .eq("id", data.addressId);
           
@@ -322,6 +323,9 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
           geocoding_status: 'completed',
           last_geocoded_at: new Date().toISOString(),
           audit_query: coords.query_used,
+          geocoding_query: coords.query_used,
+          full_geocode_address: coords.full_geocode_address,
+          normalized_address: coords.normalized_street ? `${coords.normalized_street}, ${addr.house_number || ''}, ${addr.neighborhood || ''}, ${addr.city || ''}, ${addr.state || ''}`.replace(/,\s*,/g, ',').trim() : undefined,
           last_error: null // Limpar erros anteriores se houver sucesso
         })
         .eq("id", data.addressId);
