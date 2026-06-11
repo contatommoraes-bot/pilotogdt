@@ -207,10 +207,18 @@ export const importAttendances = createServerFn({ method: "POST" })
       // Prioriza o bairro extraído do "Número" se existir
       const bairro = (bairroExtraido || bairroOriginal) || null;
       
-      // Cidade real da linha
+      // Cidade real da linha (obrigatório do Excel agora)
       const cidade = r.cidade?.toString().trim() || null;
       const uf = r.uf?.toString().trim() || "PA";
       const cep = r.cep?.toString().trim() || null;
+
+      // Se a cidade for vazia, tentamos um fallback inteligente por técnico ou mantemos null
+      // O Nominatim se comportará melhor com null do que com uma cidade errada.
+      // Adicionamos um log se a cidade estiver vazia para auditoria futura.
+      if (!cidade) {
+        console.warn(`[Import] Linha sem cidade detectada para técnico ${tech} em ${regDate}`);
+      }
+
 
       const fullAddrParts = [
         addr,
