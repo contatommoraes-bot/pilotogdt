@@ -333,16 +333,32 @@ export const importAttendances = createServerFn({ method: "POST" })
     // 3) Filtra hashes já existentes no banco (dedup).
     const allHashes = prepared.map((p) => p.attendance_hash);
     const existingHashes = new Set<string>();
-    // chunk para evitar URL muito longa
+    
+    // Chunking para evitar limites de payload ou complexidade de query excessiva
     const chunkSize = 500;
     for (let i = 0; i < allHashes.length; i += chunkSize) {
       const slice = allHashes.slice(i, i + chunkSize);
-      const { data: existing, error } = await supabase
-        .from("raw_attendances")
-        .select("attendance_hash")
-        .in("attendance_hash", slice);
-      if (error) throw new Error(`Erro verificando duplicidade: ${error.message}`);
-      for (const e of existing ?? []) existingHashes.add(e.attendance_hash as string);
+      try {
+        const { data: existing, error } = await supabase
+          .from("raw_attendances")
+          .select("attendance_hash")
+          .in("attendance_hash", slice);
+          
+        if (error) {
+          console.error(`[Import] Erro na query de duplicidade (chunk ${i}):`, error);
+          throw new Error(`Erro na query Supabase: ${error.message} (${error.code || 'sem código'})`);
+        }
+        
+        for (const e of existing ?? []) {
+          existingHashes.add(e.attendance_hash as string);
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('fetch failed')) {
+          console.error(`[Import] Falha de rede/fetch detectada no backend:`, err);
+          throw new Error("Falha na comunicação com o banco de dados (fetch failed). Verifique a conectividade com o Supabase.");
+        }
+        throw err;
+      }
     }
 
     // dedup também dentro do próprio batch
