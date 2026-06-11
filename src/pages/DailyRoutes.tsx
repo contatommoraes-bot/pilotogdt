@@ -509,16 +509,18 @@ export default function DailyRoutesPage() {
                                         <Clock className="w-3 h-3" /> {timeRange}
                                       </span>
                                     )}
-                                    <div className="flex items-center gap-1">
-                                      {isVisit 
-                                        ? getGeoStatusIcon(visit?.addresses?.geocoding_status || 'unknown')
-                                        : getGeoStatusIcon('completed')}
-                                      
-                                      {wp.geo_source === 'manual' && (
-                                        <Badge variant="outline" className="text-[10px] h-5 px-1.5 bg-blue-50 text-blue-600 border-blue-200">
-                                          Manual
-                                        </Badge>
-                                      )}
+                                    <div className="flex items-center gap-1.5">
+                                      {(() => {
+                                        const geoStatus = isVisit ? (visit?.addresses?.geocoding_status || 'unknown') : 'completed';
+                                        const geoSource = wp.geo_source;
+                                        const { label, color } = getGeoStatusLabel(geoStatus, geoSource);
+                                        return (
+                                          <div className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-medium ${color}`}>
+                                            {getGeoStatusIcon(geoStatus, geoSource)}
+                                            {label}
+                                          </div>
+                                        );
+                                      })()}
                                     </div>
                                   </div>
                                 </div>
