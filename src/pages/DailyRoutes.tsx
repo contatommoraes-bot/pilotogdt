@@ -469,6 +469,7 @@ export default function DailyRoutesPage() {
                     <CardTitle className="text-sm font-medium">Sequência da Rota</CardTitle>
                   </CardHeader>
                   <CardContent className="p-0">
+                    <div className="max-h-[500px] overflow-y-auto">
                       <div className="divide-y">
                         {routeDetails.waypoints.map((wp: any) => {
                           const isVisit = wp.waypoint_type === 'VISIT';
