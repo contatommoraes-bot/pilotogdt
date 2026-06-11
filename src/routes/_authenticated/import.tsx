@@ -291,9 +291,11 @@ function ImportPage() {
                 <h4 className="text-sm font-medium">Relatório da Consolidação:</h4>
                 <dl className="grid grid-cols-2 gap-4 text-sm">
                   <Stat label="Registros brutos processados" value={consolidationReport.totalRawProcessed} />
-                  <Stat label="Visitas criadas" value={consolidationReport.totalVisitsCreated} highlight />
-                  <Stat label="Visitas por WO (Regra 1)" value={consolidationReport.visitsWithWO} />
-                  <Stat label="Visitas sem WO (Regras 2-6)" value={consolidationReport.visitsWithoutWO} />
+                  <Stat label="Visitas criadas (novas)" value={consolidationReport.totalVisitsCreated} highlight />
+                  <Stat label="Visitas reutilizadas (idempotência)" value={consolidationReport.totalVisitsReused} />
+                  <Stat label="Endereços criados" value={consolidationReport.addressesCreated} />
+                  <Stat label="Endereços reutilizados" value={consolidationReport.addressesReused} />
+                  <Stat label="Vínculos atualizados" value={consolidationReport.linksUpdated} />
                   <Stat label="Anomalias detectadas (>10 OS)" value={consolidationReport.totalAnomalies} />
                   <div className="rounded-lg border p-3">
                     <dt className="text-xs text-muted-foreground">Tempo de processamento</dt>
