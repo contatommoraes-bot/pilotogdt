@@ -51,6 +51,7 @@ export interface Phase5TestReport {
       details?: any;
       city_excel?: string;
       city_geocoded?: string;
+      nominatim_city?: string;
       audit_query?: string;
       type: string;
       status: string;
@@ -58,6 +59,8 @@ export interface Phase5TestReport {
       original_address?: string;
       geocoding_address?: string;
       provider?: string;
+      sequence_number?: number;
+      nominatim_details?: any;
     }>;
     geometry?: string;
     error?: string;
@@ -205,6 +208,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
           currentStatus = result.status || "completed";
           currentLat = result.coords.lat;
           currentLng = result.coords.lng;
+          
           if (currentStatus === 'GEO_SUSPEITA') report.geocoding.divergent++;
           else report.geocoding.completed++;
         } else {
@@ -330,10 +334,6 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     }
 
     // 7. Montar Waypoints (Base -> Visitas -> Base)
-    // Limpar waypoints antigos apenas se a rota não estiver bloqueada
-    await supabase.from("route_waypoints").delete().eq("route_id", route.id);
-
-    // 7. Montar Waypoints (Base -> Visitas -> Base)
     // Limpar waypoints antigos
     await supabase.from("route_waypoints").delete().eq("route_id", route.id);
 
@@ -420,15 +420,15 @@ export const runPhase5Test = createServerFn({ method: "POST" })
               lat: 0,
               lng: 0,
               visitId: v.id,
+              type: 'visit',
+              status: (v.addresses as any)?.geocoding_status || 'failed',
+              city_excel: (v.addresses as any)?.city,
               details: {
                 operational_visit_id: v.id,
                 address_id: v.address_id,
-                // @ts-ignore
-                geocoding_status: v.addresses?.geocoding_status,
-                // @ts-ignore
-                address_lat: v.addresses?.latitude,
-                // @ts-ignore
-                address_lng: v.addresses?.longitude,
+                geocoding_status: (v.addresses as any)?.geocoding_status,
+                address_lat: (v.addresses as any)?.latitude,
+                address_lng: (v.addresses as any)?.longitude,
                 snapshot_latitude: v.snapshot_latitude,
                 snapshot_longitude: v.snapshot_longitude,
                 reason: "Falta de coordenadas válidas tanto no snapshot quanto no endereço mestre."
@@ -472,31 +472,34 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     report.routing.points = routePoints;
 
     if (waypointsToInsert.length > 0) {
-        const { error: wpInsertErr } = await supabase.from("route_waypoints").insert(waypointsToInsert);
-        if (wpInsertErr) throw wpInsertErr;
+        const { error: insertWaypointsErr } = await supabase.from("route_waypoints").insert(waypointsToInsert);
+        if (insertWaypointsErr) throw insertWaypointsErr;
+        
+        report.routing.waypointsCount = waypointsToInsert.length;
+        
+        // 8. Calcular KM Real via OSRM
+        try {
+          // @ts-ignore
+          const routingResult = await internalCalculateRouteKM({ data: { routeId: route.id }, context });
+          if (routingResult.success) {
+            report.routing.totalDistanceMeters = routingResult.distanceMeters;
+            report.routing.geometry = routingResult.geometry;
+          } else {
+            report.routing.error = routingResult.message;
+          }
+        } catch (routeErr: any) {
+          console.error("[Phase5Test] Erro ao calcular rota:", routeErr);
+          report.routing.error = "Erro no motor OSRM: " + routeErr.message;
+        }
     }
 
-    report.routing.waypointsCount = waypointsToInsert.length;
-
-    // 8. Cálculo de KM via OSRM
-    try {
-        // @ts-ignore
-        const routeResult = await internalCalculateRouteKM(supabase, route.id);
-        if (routeResult.success) {
-            const isPartial = (report.routing.visitsFound - report.routing.visitsIncluded) > 0;
-            report.routing.status = isPartial ? "partial_success" : "success";
-            report.routing.totalDistanceMeters = routeResult.totalDistanceMeters || 0;
-            
-            // Buscar geometria se disponível
-            const { data: finalRoute } = await supabase.from("routes").select("route_geometry").eq("id", route.id).single();
-            report.routing.geometry = finalRoute?.route_geometry || undefined;
-        } else {
-            report.routing.status = "failed";
-            report.routing.error = routeResult.message;
-        }
-    } catch (e: any) {
-        report.routing.status = "failed";
-        report.routing.error = e.message;
+    // 9. Definir Status da Rota considerando alertas
+    if (report.geocoding.failed > 0) {
+      report.routing.status = "partial_success";
+    } else if (report.geocoding.divergent > 0) {
+      report.routing.status = "success_with_warnings";
+    } else {
+      report.routing.status = "success";
     }
 
     return report;
