@@ -107,6 +107,7 @@ export const getRouteDetails = createServerFn({ method: "GET" })
         *,
         operational_visits (
           id, 
+          address_id,
           normalized_address, 
           destination_address, 
           work_order, 
@@ -209,10 +210,39 @@ export const reorderWaypoints = createServerFn({ method: "POST" })
 
 export const updateWaypointGeo = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((data: { addressId: string; latitude: number; longitude: number; reason: string; routeId: string }) => data)
+  .inputValidator((data: { 
+    addressId: string; 
+    latitude: number; 
+    longitude: number; 
+    reason: string; 
+    routeId: string;
+    waypointId?: string;
+    visitId?: string;
+  }) => data)
   .handler(async ({ data, context }) => {
     const { supabase } = context;
     const { data: userData } = await supabase.auth.getUser();
+
+    // Log temporário para debug conforme solicitado
+    console.log("[updateWaypointGeo] Dados recebidos:", {
+      addressId: data.addressId,
+      routeId: data.routeId,
+      waypointId: data.waypointId,
+      visitId: data.visitId,
+      newLat: data.latitude,
+      newLng: data.longitude
+    });
+
+    // Validar UUIDs para evitar erro de sintaxe
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    
+    if (!data.addressId || !uuidRegex.test(data.addressId)) {
+      throw new Error("ID de endereço inválido (UUID esperado)");
+    }
+    
+    if (!data.routeId || !uuidRegex.test(data.routeId)) {
+      throw new Error("ID de rota inválido (UUID esperado)");
+    }
 
     // 1. Buscar GEO atual para histórico
     const { data: oldAddr } = await supabase
@@ -235,7 +265,31 @@ export const updateWaypointGeo = createServerFn({ method: "POST" })
     
     if (addrErr) throw addrErr;
 
-    // 3. Registrar correção
+    // 3. Atualizar snapshot no waypoint se fornecido
+    if (data.waypointId && uuidRegex.test(data.waypointId)) {
+      await supabase
+        .from('route_waypoints')
+        .update({
+          snapshot_latitude: data.latitude,
+          snapshot_longitude: data.longitude,
+          adjustment_reason: data.reason
+        })
+        .eq('id', data.waypointId);
+    }
+
+    // 4. Atualizar snapshot na visita se fornecida
+    if (data.visitId && uuidRegex.test(data.visitId)) {
+      await supabase
+        .from('operational_visits')
+        .update({
+          snapshot_latitude: data.latitude,
+          snapshot_longitude: data.longitude,
+          geo_source: 'manual_correction'
+        })
+        .eq('id', data.visitId);
+    }
+
+    // 5. Registrar correção
     await supabase.from('address_corrections').insert({
       address_id: data.addressId,
       old_latitude: oldAddr?.latitude,
@@ -246,7 +300,7 @@ export const updateWaypointGeo = createServerFn({ method: "POST" })
       corrected_by: userData.user?.id
     });
 
-    // 4. Marcar rota para recálculo
+    // 6. Marcar rota para recálculo
     await supabase
       .from('routes')
       .update({ status: 'READY_FOR_CALCULATION' })

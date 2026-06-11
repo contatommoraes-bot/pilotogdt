@@ -155,15 +155,28 @@ export default function DailyRoutesPage() {
       toast.error("Preencha todos os campos");
       return;
     }
+
+    const addressId = selectedWaypoint.operational_visits?.address_id || selectedWaypoint.address_id;
+    
+    // Validação de UUID no frontend para evitar "undefined"
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    
+    if (!addressId || !uuidRegex.test(addressId)) {
+      toast.error("Não foi possível corrigir GEO: este ponto não possui address_id vinculado.");
+      return;
+    }
+
     const loadingToast = toast.loading("Salvando correção GEO...");
     try {
       await updateWpGeoFn({ 
         data: { 
-          addressId: selectedWaypoint.operational_visits?.address_id || selectedWaypoint.address_id,
+          addressId,
           latitude: parseFloat(newLat),
           longitude: parseFloat(newLng),
           reason: correctionReason,
-          routeId: selectedRoute
+          routeId: selectedRoute,
+          waypointId: selectedWaypoint.id,
+          visitId: selectedWaypoint.operational_visit_id
         } 
       });
       toast.success("GEO atualizada!");
