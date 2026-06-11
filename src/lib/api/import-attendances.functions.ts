@@ -168,6 +168,8 @@ export const importAttendances = createServerFn({ method: "POST" })
 
     const prepared: Prepared[] = [];
 
+    let ufFallbackCount = 0;
+
     for (const r of rows) {
       const codRaw = (r.cod ?? "").toString().trim();
       if (INVALID_COD_VALUES.has(codRaw.toUpperCase())) {
@@ -211,7 +213,13 @@ export const importAttendances = createServerFn({ method: "POST" })
       
       // Cidade real da linha (obrigatório do Excel agora)
       const cidade = r.cidade?.toString().trim() || null;
-      const uf = r.uf?.toString().trim() || "PA";
+      
+      let uf = r.uf?.toString().trim();
+      if (!uf) {
+        uf = "PA";
+        ufFallbackCount++;
+      }
+      
       const cep = r.cep?.toString().trim() || null;
 
       // Se a cidade for vazia, tentamos um fallback inteligente por técnico ou mantemos null
