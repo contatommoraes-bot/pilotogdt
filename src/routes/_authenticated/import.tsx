@@ -161,9 +161,11 @@ function ImportPage() {
 
       const result = await importFn({ data: { rows } });
       setReport(result);
+      const combinedWarnings = [...(result.warnings || [])];
       if (result.invalidRowsDiscarded > 0) {
-        setWarnings([`${result.invalidRowsDiscarded} linha(s) descartada(s) por dados estruturais obrigatórios faltando (técnico, endereço, data ou COD).`]);
+        combinedWarnings.push(`${result.invalidRowsDiscarded} linha(s) descartada(s) por dados estruturais obrigatórios faltando (técnico, endereço, data ou COD).`);
       }
+      setWarnings(combinedWarnings);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
