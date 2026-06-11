@@ -202,9 +202,11 @@ export async function geocodeWithNominatim(
           lat: parseFloat(data[0].lat),
           lng: parseFloat(data[0].lon),
           query_used: query,
+          city_used: cityUsed,
           normalized_street: normalizedStreetName,
           full_geocode_address: data[0].display_name
         };
+
       }
       
       // Rate limiting sugerido pelo Nominatim (1 segundo entre requisições)
