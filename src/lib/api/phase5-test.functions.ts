@@ -15,6 +15,7 @@ export interface Phase5TestReport {
     completed: number;
     failed: number;
     manual: number;
+    divergent: number;
     details: Array<{ 
       address: string; 
       query_used?: string;
@@ -29,12 +30,14 @@ export interface Phase5TestReport {
       neighborhood?: string;
       city?: string;
       city_geocoded?: string;
+      nominatim_city?: string;
       audit_query?: string;
       provider?: string;
+      nominatim_details?: any;
     }>;
   };
   routing: {
-    status: "success" | "failed" | "pending" | "partial_success";
+    status: "success" | "failed" | "pending" | "partial_success" | "success_with_warnings";
     totalDistanceMeters: number;
     waypointsCount: number;
     visitsFound: number;
@@ -74,7 +77,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       technicianId: data.technicianId,
       date: data.date,
       routeId: null,
-      geocoding: { total: 0, completed: 0, failed: 0, manual: 0, details: [] },
+      geocoding: { total: 0, completed: 0, failed: 0, manual: 0, divergent: 0, details: [] },
       routing: { status: "pending", totalDistanceMeters: 0, waypointsCount: 0, visitsFound: 0, visitsIncluded: 0, points: [] },
       timestamp: new Date().toISOString(),
     };
@@ -172,7 +175,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       const isBase = addrId === tech.base_address_id;
       const { data: addr } = await supabase
         .from("addresses")
-        .select("id, normalized_address, geocoding_status, latitude, longitude, full_address, retry_count, street_name, house_number, neighborhood, city, geocoding_city, audit_query, last_error, full_geocode_address")
+        .select("id, normalized_address, geocoding_status, latitude, longitude, full_address, retry_count, street_name, house_number, neighborhood, city, geocoding_city, nominatim_city, geocoding_details, audit_query, last_error, full_geocode_address")
         .eq("id", addrId)
         .single();
 
@@ -199,10 +202,11 @@ export const runPhase5Test = createServerFn({ method: "POST" })
         const result = await processPendingGeocoding({ data: { addressId: addrId }, context });
         
         if (result.success && result.coords) {
-          currentStatus = "completed";
+          currentStatus = result.status || "completed";
           currentLat = result.coords.lat;
           currentLng = result.coords.lng;
-          report.geocoding.completed++;
+          if (currentStatus === 'GEO_SUSPEITA') report.geocoding.divergent++;
+          else report.geocoding.completed++;
         } else {
           currentStatus = "failed";
           report.geocoding.failed++;
@@ -222,12 +226,15 @@ export const runPhase5Test = createServerFn({ method: "POST" })
           neighborhood: (addr as any).neighborhood,
           city: (addr as any).city,
           city_geocoded: (addr as any).geocoding_city,
+          nominatim_city: (addr as any).nominatim_city,
+          nominatim_details: (addr as any).geocoding_details,
           audit_query: (addr as any).audit_query,
           provider: currentStatus === 'manual' ? 'manual' : 'nominatim'
         });
       } else {
         if (currentStatus === 'completed') report.geocoding.completed++;
         else if (currentStatus === 'manual') report.geocoding.manual++;
+        else if (currentStatus === 'GEO_SUSPEITA') report.geocoding.divergent++;
         else report.geocoding.failed++;
 
         report.geocoding.details.push({ 
@@ -244,6 +251,8 @@ export const runPhase5Test = createServerFn({ method: "POST" })
           neighborhood: (addr as any).neighborhood,
           city: (addr as any).city,
           city_geocoded: (addr as any).geocoding_city,
+          nominatim_city: (addr as any).nominatim_city,
+          nominatim_details: (addr as any).geocoding_details,
           audit_query: (addr as any).audit_query,
           provider: currentStatus === 'manual' ? 'manual' : 'nominatim'
         });
@@ -282,7 +291,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
         start_time, 
         snapshot_latitude, 
         snapshot_longitude,
-        addresses(id, full_address, geocoding_status, latitude, longitude, city, geocoding_city, audit_query, full_geocode_address)
+        addresses(id, full_address, geocoding_status, latitude, longitude, city, geocoding_city, nominatim_city, geocoding_details, audit_query, full_geocode_address)
       `)
       .eq("technician_id", data.technicianId)
       .eq("registration_date", data.date)
@@ -331,7 +340,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     // Re-buscar endereço base atualizado
     const { data: baseAddrUpdated } = await supabase
       .from("addresses")
-      .select("id, full_address, latitude, longitude, city, geocoding_city, audit_query, geocoding_status, full_geocode_address")
+      .select("id, full_address, latitude, longitude, city, geocoding_city, nominatim_city, geocoding_details, audit_query, geocoding_status, full_geocode_address")
       .eq("id", tech.base_address_id)
       .single();
 
@@ -362,8 +371,11 @@ export const runPhase5Test = createServerFn({ method: "POST" })
             geocoding_address: baseAddrUpdated.full_geocode_address,
             city_excel: baseAddrUpdated.city,
             city_geocoded: baseAddrUpdated.geocoding_city,
+            nominatim_city: baseAddrUpdated.nominatim_city,
+            nominatim_details: baseAddrUpdated.geocoding_details,
             audit_query: baseAddrUpdated.audit_query,
-            provider: baseAddrUpdated.geocoding_status === 'manual' ? 'manual' : 'nominatim'
+            provider: baseAddrUpdated.geocoding_status === 'manual' ? 'manual' : 'nominatim',
+            sequence_number: seq - 1
         });
     }
 
@@ -393,8 +405,11 @@ export const runPhase5Test = createServerFn({ method: "POST" })
                 geocoding_address: (v.addresses as any)?.full_geocode_address,
                 city_excel: (v.addresses as any)?.city,
                 city_geocoded: (v.addresses as any)?.geocoding_city,
+                nominatim_city: (v.addresses as any)?.nominatim_city,
+                nominatim_details: (v.addresses as any)?.geocoding_details,
                 audit_query: (v.addresses as any)?.audit_query,
-                provider: (v.addresses as any)?.geocoding_status === 'manual' ? 'manual' : 'nominatim'
+                provider: (v.addresses as any)?.geocoding_status === 'manual' ? 'manual' : 'nominatim',
+                sequence_number: seq - 1
             });
             visitsIncluded++;
         } else {
@@ -446,8 +461,11 @@ export const runPhase5Test = createServerFn({ method: "POST" })
             geocoding_address: baseAddrUpdated.full_geocode_address,
             city_excel: baseAddrUpdated.city,
             city_geocoded: baseAddrUpdated.geocoding_city,
+            nominatim_city: baseAddrUpdated.nominatim_city,
+            nominatim_details: baseAddrUpdated.geocoding_details,
             audit_query: baseAddrUpdated.audit_query,
-            provider: baseAddrUpdated.geocoding_status === 'manual' ? 'manual' : 'nominatim'
+            provider: baseAddrUpdated.geocoding_status === 'manual' ? 'manual' : 'nominatim',
+            sequence_number: seq - 1
         });
     }
 
