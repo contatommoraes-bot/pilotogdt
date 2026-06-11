@@ -138,7 +138,19 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
 
     console.log(`[internalCalculateRouteKM] Distância retornada pelo OSRM: ${routeData.routes[0].distance} metros (usou cache: ${usedCache})`);
 
-    // 5. Limpar valores antigos antes de atualizar
+    // 5. Limpar valores antigos antes de atualizar (Ponto 5 do requisito)
+    // Limpar na rota e nos waypoints para não manter resultados obsoletos
+    console.log(`[internalCalculateRouteKM] Limpando dados antigos da rota ${routeId}...`);
+    await supabase
+      .from("routes")
+      .update({
+        calculated_distance_meters: null,
+        total_km: null,
+        calculated_duration_seconds: null,
+        route_geometry: null
+      })
+      .eq("id", routeId);
+
     await supabase
       .from("route_waypoints")
       .update({
