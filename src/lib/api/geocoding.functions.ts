@@ -2,6 +2,27 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 /**
+ * Área operacional esperada (Belém/Ananindeua/Marituba)
+ */
+export const OPERATIONAL_AREA = {
+  lat: { min: -1.70, max: -1.00 },
+  lng: { min: -48.80, max: -48.20 }
+};
+
+/**
+ * Valida se uma coordenada está dentro da área operacional.
+ */
+export function isValidCoordinate(lat: number, lng: number): boolean {
+  return (
+    lat >= OPERATIONAL_AREA.lat.min &&
+    lat <= OPERATIONAL_AREA.lat.max &&
+    lng >= OPERATIONAL_AREA.lng.min &&
+    lng <= OPERATIONAL_AREA.lng.max
+  );
+}
+
+
+/**
  * Interface para retorno do Nominatim
  */
 interface NominatimResult {
