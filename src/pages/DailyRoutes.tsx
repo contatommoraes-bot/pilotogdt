@@ -151,16 +151,22 @@ export default function DailyRoutesPage() {
     }
   };
 
-  const getStatusBadge = (status: string) => {
+  const getStatusBadge = (status: string, hasFailures?: boolean, hasWarnings?: boolean) => {
+    if (status === 'LOCKED') return <Badge className="bg-slate-500"><Lock className="w-3 h-3 mr-1" /> Bloqueada</Badge>;
+    if (status === 'CALCULATED') {
+      if (hasFailures) return <Badge className="bg-orange-500"><AlertCircle className="w-3 h-3 mr-1" /> Sucesso Parcial</Badge>;
+      if (hasWarnings) return <Badge className="bg-amber-500"><AlertCircle className="w-3 h-3 mr-1" /> Sucesso c/ Alertas</Badge>;
+      return <Badge className="bg-green-500"><CheckCircle className="w-3 h-3 mr-1" /> Sucesso</Badge>;
+    }
     switch (status) {
-      case 'LOCKED': return <Badge className="bg-slate-500"><Lock className="w-3 h-3 mr-1" /> Bloqueada</Badge>;
-      case 'CALCULATED': return <Badge className="bg-green-500"><CheckCircle className="w-3 h-3 mr-1" /> Calculada</Badge>;
       case 'READY_FOR_CALCULATION': return <Badge variant="outline" className="text-blue-500 border-blue-500">Pronta para Cálculo</Badge>;
       case 'DRAFT': return <Badge variant="outline">Rascunho</Badge>;
       case 'PENDING': return <Badge variant="outline" className="text-amber-500 border-amber-500">Pendente GEO</Badge>;
+      case 'NO_VISITS': return <Badge variant="outline" className="text-slate-400 border-slate-300">Sem Visitas</Badge>;
       default: return <Badge variant="secondary">{status}</Badge>;
     }
   };
+
 
   const getGeoStatusIcon = (status: string) => {
     if (status === 'completed' || status === 'manual') return <CheckCircle2 className="w-4 h-4 text-green-500" />;
@@ -227,7 +233,7 @@ export default function DailyRoutesPage() {
                         </div>
                       </TableCell>
                       <TableCell>
-                        {getStatusBadge(r.status)}
+                        {getStatusBadge(r.status, r.has_geocoding_failures, r.has_geocoding_warnings)}
                       </TableCell>
                       <TableCell className="text-right">
                         <ChevronRight className="w-4 h-4 text-slate-400" />
@@ -346,18 +352,39 @@ export default function DailyRoutesPage() {
                   <CardContent className="space-y-4">
                     <div className="space-y-2">
                       <div className="flex justify-between text-xs">
+                        <span className="text-muted-foreground">Status:</span>
+                        <div className="flex justify-end">
+                          {getStatusBadge(
+                            routeDetails.route.status, 
+                            routeDetails.route.has_geocoding_failures, 
+                            routeDetails.route.has_geocoding_warnings
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex justify-between text-xs">
                         <span className="text-muted-foreground">KM Total:</span>
                         <span className="font-bold">{routeDetails.route.total_km?.toFixed(2) || 0} km</span>
                       </div>
                       <div className="flex justify-between text-xs">
-                        <span className="text-muted-foreground">Visitas:</span>
-                        <span className="font-bold">{routeDetails.route.total_operational_visits || 0}</span>
+                        <span className="text-muted-foreground">Visitas (Inc/Enc):</span>
+                        <span className="font-bold">
+                          {routeDetails.waypoints.filter((wp: any) => wp.waypoint_type === 'VISIT' && !wp.is_excluded).length}/
+                          {routeDetails.route.total_visits_found || 0}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-xs">
+                        <span className="text-muted-foreground">Ignoradas/Falhas:</span>
+                        <span className="font-bold text-orange-600">
+                          {(routeDetails.route.total_visits_found || 0) - routeDetails.waypoints.filter((wp: any) => wp.waypoint_type === 'VISIT' && !wp.is_excluded).length}
+                        </span>
                       </div>
                       <div className="flex justify-between text-xs">
                         <span className="text-muted-foreground">Waypoints:</span>
                         <span className="font-bold">{routeDetails.waypoints.length}</span>
                       </div>
+
                     </div>
+
 
                     <div className="pt-4 border-t space-y-2">
                       {routeDetails.route.status === 'LOCKED' ? (

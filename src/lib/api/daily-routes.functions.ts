@@ -69,8 +69,12 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
           technician_name: tech.technician_name,
           route_id: route?.id || null,
           status: route?.status || (hasVisits ? 'PENDING' : 'NO_VISITS'),
+          has_geocoding_failures: route?.has_geocoding_failures || false,
+          has_geocoding_warnings: route?.has_geocoding_warnings || false,
           total_km: route?.total_km || 0,
           total_visits: route?.total_operational_visits || 0,
+          total_visits_found: route?.total_visits_found || 0,
+
           updated_at: route?.updated_at || null,
           approved_at: route?.approved_at || null,
           locked_at: route?.locked_at || null

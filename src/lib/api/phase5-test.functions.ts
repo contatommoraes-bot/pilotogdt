@@ -493,13 +493,30 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     }
 
     // 9. Definir Status da Rota considerando alertas
-    if (report.geocoding.failed > 0) {
+    const hasFailures = report.geocoding.failed > 0;
+    const hasWarnings = report.geocoding.divergent > 0;
+    
+    if (hasFailures) {
       report.routing.status = "partial_success";
-    } else if (report.geocoding.divergent > 0) {
+    } else if (hasWarnings) {
       report.routing.status = "success_with_warnings";
     } else {
       report.routing.status = "success";
     }
+
+    // 10. Persistir na tabela de rotas para a tela operacional
+    await supabase.from("routes").update({
+      status: 'CALCULATED',
+      total_operational_visits: visitsIncluded,
+      total_visits_found: report.routing.visitsFound,
+      has_geocoding_failures: hasFailures,
+      has_geocoding_warnings: hasWarnings,
+      total_km: report.routing.totalDistanceMeters / 1000,
+      calculated_distance_meters: report.routing.totalDistanceMeters,
+      route_geometry: report.routing.geometry,
+      updated_at: new Date().toISOString()
+    }).eq("id", route.id);
+
 
     return report;
   });
