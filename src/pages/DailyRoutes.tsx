@@ -309,6 +309,7 @@ export default function DailyRoutesPage() {
   const getGeoStatusIcon = (status: string) => {
     if (status === 'completed' || status === 'manual') return <CheckCircle2 className="w-4 h-4 text-green-500" />;
     if (status === 'GEO_SUSPEITA') return <AlertCircle className="w-4 h-4 text-amber-500" />;
+    if (status === 'manual') return <CheckCircle2 className="w-4 h-4 text-blue-500" />; // Backup se cair aqui
     return <XCircle className="w-4 h-4 text-red-500" />;
   };
 
@@ -459,9 +460,17 @@ export default function DailyRoutesPage() {
                                 </div>
                               </TableCell>
                               <TableCell>
-                                {wp.waypoint_type === 'VISIT' 
-                                  ? getGeoStatusIcon(wp.operational_visits?.addresses?.geocoding_status || 'unknown')
-                                  : getGeoStatusIcon('completed')}
+                                <div className="flex items-center gap-2">
+                                  {wp.waypoint_type === 'VISIT' 
+                                    ? getGeoStatusIcon(wp.operational_visits?.addresses?.geocoding_status || 'unknown')
+                                    : getGeoStatusIcon('completed')}
+                                  
+                                  {wp.geo_source === 'manual' && (
+                                    <Badge variant="outline" className="text-[8px] h-4 px-1 bg-blue-50 text-blue-600 border-blue-200">
+                                      Manual
+                                    </Badge>
+                                  )}
+                                </div>
                               </TableCell>
                               <TableCell className="text-right">
                                 {isEditing && routeDetails.route.status !== 'LOCKED' && (
