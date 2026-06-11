@@ -398,6 +398,10 @@ export default function DailyRoutesPage() {
                           <Button className="w-full bg-green-600 hover:bg-green-700" onClick={handleApprove}>
                             Aprovar Rota
                           </Button>
+                          <Button className="w-full" variant="outline" onClick={() => {}}>
+                            Editar Rota
+                          </Button>
+
                           <p className="text-[9px] text-muted-foreground text-center">
                             Ao aprovar, a rota será bloqueada para futuras alterações e o KM será registrado para pagamento.
                           </p>
