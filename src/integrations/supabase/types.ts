@@ -64,7 +64,9 @@ export type Database = {
           city: string | null
           created_at: string
           full_address: string
+          full_geocode_address: string | null
           geocode_status: Database["public"]["Enums"]["geocode_status_enum"]
+          geocoding_query: string | null
           geocoding_status: string | null
           house_number: string | null
           id: string
@@ -78,6 +80,7 @@ export type Database = {
           manual_correction: boolean | null
           neighborhood: string | null
           normalized_address: string
+          original_address: string | null
           postal_code: string | null
           retry_count: number | null
           state: string | null
@@ -89,7 +92,9 @@ export type Database = {
           city?: string | null
           created_at?: string
           full_address: string
+          full_geocode_address?: string | null
           geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
+          geocoding_query?: string | null
           geocoding_status?: string | null
           house_number?: string | null
           id?: string
@@ -103,6 +108,7 @@ export type Database = {
           manual_correction?: boolean | null
           neighborhood?: string | null
           normalized_address: string
+          original_address?: string | null
           postal_code?: string | null
           retry_count?: number | null
           state?: string | null
@@ -114,7 +120,9 @@ export type Database = {
           city?: string | null
           created_at?: string
           full_address?: string
+          full_geocode_address?: string | null
           geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
+          geocoding_query?: string | null
           geocoding_status?: string | null
           house_number?: string | null
           id?: string
@@ -128,6 +136,7 @@ export type Database = {
           manual_correction?: boolean | null
           neighborhood?: string | null
           normalized_address?: string
+          original_address?: string | null
           postal_code?: string | null
           retry_count?: number | null
           state?: string | null
