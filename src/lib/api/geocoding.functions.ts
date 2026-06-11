@@ -141,7 +141,8 @@ export async function getOrCreateAddress(
     city?: string | null;
     state?: string | null;
     postal_code?: string | null;
-  }
+  },
+  auditQuery?: string | null
 ) {
   const { data: existing, error: fetchErr } = await supabase
     .from("addresses")
@@ -152,7 +153,6 @@ export async function getOrCreateAddress(
   if (fetchErr) throw fetchErr;
 
   if (existing) {
-    // Se existir mas não tiver os componentes, podemos atualizar opcionalmente
     return existing;
   }
 
@@ -168,7 +168,8 @@ export async function getOrCreateAddress(
       neighborhood: components?.neighborhood,
       city: components?.city,
       state: components?.state,
-      postal_code: components?.postal_code
+      postal_code: components?.postal_code,
+      audit_query: auditQuery
     })
     .select("id, latitude, longitude, geocoding_status, manual_correction")
     .single();
