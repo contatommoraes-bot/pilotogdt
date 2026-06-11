@@ -109,9 +109,11 @@ export async function geocodeWithNominatim(
   lat: number; 
   lng: number; 
   query_used: string;
+  city_used?: string | null;
   normalized_street?: string;
   full_geocode_address?: string;
 } | null> {
+
   try {
     const queries: string[] = [];
     let normalizedStreetName = "";
