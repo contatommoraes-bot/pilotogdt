@@ -1,6 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { runPhase5Test } from "./phase5-test.functions";
 import { internalCalculateRouteKM } from "./routing.functions";
 
 export const listDailyRoutes = createServerFn({ method: "GET" })
@@ -9,51 +8,40 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
   .handler(async ({ data, context }) => {
     const { supabase } = context;
     
-    // Join logic to get all technicians and their routes for the day
-    let query = supabase
+    // Buscar todos os técnicos
+    let techQuery = supabase
       .from('technicians')
       .select(`
         id,
         technician_name,
-        operational_city,
-        base_address_id,
-        routes!left (
-          id,
-          status,
-          total_km,
-          calculated_distance_meters,
-          total_operational_visits,
-          updated_at,
-          approved_at,
-          locked_at
-        )
+        base_address_id
       `)
       .order('technician_name');
 
     if (data.technicianId) {
-      query = query.eq('id', data.technicianId);
-    }
-    if (data.city) {
-      query = query.eq('operational_city', data.city);
+      techQuery = techQuery.eq('id', data.technicianId);
     }
 
-    const { data: techs, error } = await query;
-    if (error) throw error;
+    const { data: techs, error: techError } = await techQuery;
+    if (techError) throw techError;
 
-    // Filter routes by date manually or via query if possible
-    // Since it's a left join, we need to filter the nested routes array or do a more complex query
-    // Let's refine the query to be more efficient for routes on a specific date
-    const { data: routesOnDate, error: routesError } = await supabase
+    // Buscar rotas na data
+    let routesQuery = supabase
       .from('routes')
       .select(`
         *,
-        technicians (id, technician_name, operational_city)
+        technicians (id, technician_name)
       `)
       .eq('route_date', data.date);
     
+    if (data.routeStatus) {
+        routesQuery = routesQuery.eq('status', data.routeStatus);
+    }
+
+    const { data: routesOnDate, error: routesError } = await routesQuery;
     if (routesError) throw routesError;
 
-    // We also need technicians who DON'T have a route yet but might have visits
+    // Buscar técnicos com visitas na data
     const { data: visitsOnDate } = await supabase
       .from('operational_visits')
       .select('technician_id')
@@ -61,23 +49,33 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
     
     const techIdsWithVisits = [...new Set(visitsOnDate?.map(v => v.technician_id) || [])];
     
-    // Combine everything into a unified list
-    const results = techs.map(tech => {
-      const route = routesOnDate?.find(r => r.technician_id === tech.id);
-      const hasVisits = techIdsWithVisits.includes(tech.id);
-      
-      return {
-        technician_id: tech.id,
-        technician_name: tech.technician_name,
-        city: tech.operational_city,
-        route_id: route?.id || null,
-        status: route?.status || (hasVisits ? 'PENDING' : 'NO_VISITS'),
-        total_km: route?.total_km || 0,
-        total_visits: route?.total_operational_visits || 0,
-        updated_at: route?.updated_at || null,
-        // Add more metadata as needed
-      };
-    });
+    // Filtrar techs pelo ID se necessário ou se tiverem visitas/rotas
+    // (Poderia ser um filtro de cidade aqui se a coluna existisse)
+
+    const results = techs
+      .filter(t => {
+          const hasRoute = routesOnDate?.some(r => r.technician_id === t.id);
+          const hasVisits = techIdsWithVisits.includes(t.id);
+          // Se houver filtro de técnico, já foi aplicado na query. 
+          // Se não houver, mostramos quem tem movimento.
+          return hasRoute || hasVisits || data.technicianId === t.id;
+      })
+      .map(tech => {
+        const route = routesOnDate?.find(r => r.technician_id === tech.id);
+        const hasVisits = techIdsWithVisits.includes(tech.id);
+        
+        return {
+          technician_id: tech.id,
+          technician_name: tech.technician_name,
+          route_id: route?.id || null,
+          status: route?.status || (hasVisits ? 'PENDING' : 'NO_VISITS'),
+          total_km: route?.total_km || 0,
+          total_visits: route?.total_operational_visits || 0,
+          updated_at: route?.updated_at || null,
+          approved_at: route?.approved_at || null,
+          locked_at: route?.locked_at || null
+        };
+      });
 
     return results;
   });
@@ -92,7 +90,7 @@ export const getRouteDetails = createServerFn({ method: "GET" })
       .from('routes')
       .select(`
         *,
-        technicians (id, technician_name, operational_city)
+        technicians (id, technician_name)
       `)
       .eq('id', data.routeId)
       .single();
@@ -151,7 +149,7 @@ export const approveRoute = createServerFn({ method: "POST" })
         approved_distance_meters: route?.calculated_distance_meters,
         approved_duration_seconds: route?.calculated_duration_seconds,
         approved_by_id: userData.user?.id,
-        approved_by_name: userData.user?.email, // Using email as name for now
+        approved_by_name: userData.user?.email,
         approved_at: new Date().toISOString(),
         locked_by_id: userData.user?.id,
         locked_by_name: userData.user?.email,
@@ -196,10 +194,12 @@ export const reorderWaypoints = createServerFn({ method: "POST" })
         .eq('id', wp.id);
     }
 
+    // Status 'CALCULATED' ou similar como fallback já que MANUALLY_ADJUSTED não existe no enum
     await supabase
       .from('routes')
-      .update({ status: 'MANUALLY_ADJUSTED' })
+      .update({ status: 'READY_FOR_CALCULATION' })
       .eq('id', data.routeId);
 
     return { success: true };
   });
+
