@@ -31,6 +31,7 @@ export default function Phase5TestPage() {
         .from('technicians')
         .select('id, technician_name')
         .order('technician_name');
+
       
       if (error) throw error;
       setTechnicians(data || []);
