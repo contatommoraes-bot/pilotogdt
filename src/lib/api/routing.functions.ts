@@ -163,20 +163,27 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
     // 6. Atualizar cada trecho (leg) nos waypoints
     const updatePromises = [];
     let totalDistance = 0;
+    let totalDuration = 0;
 
     // legs[i] é o trecho do waypoint[i] para o waypoint[i+1]
     for (let i = 0; i < routeData.routes[0].legs.length; i++) {
       const leg = routeData.routes[0].legs[i];
       const nextWaypoint = waypoints[i + 1];
       
+      const legDistance = Math.round(leg.distance);
+      const legDuration = Math.round(leg.duration);
+      
       totalDistance += leg.distance;
+      totalDuration += leg.duration;
+
+      console.log(`[internalCalculateRouteKM] Trecho ${i+1}: Original Dist=${leg.distance}, Final=${legDistance} | Original Dur=${leg.duration}, Final=${legDuration}`);
 
       updatePromises.push(
         supabase
           .from("route_waypoints")
           .update({
-            leg_calculated_distance_meters: leg.distance,
-            leg_calculated_duration_seconds: leg.duration
+            leg_calculated_distance_meters: legDistance,
+            leg_calculated_duration_seconds: legDuration
           })
           .eq("id", nextWaypoint.id)
       );
@@ -184,18 +191,23 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
 
     await Promise.all(updatePromises);
 
+    const finalDistance = Math.round(totalDistance);
+    const finalDuration = Math.round(totalDuration);
+    
+    console.log(`[internalCalculateRouteKM] Total: Original Dist=${totalDistance}, Final=${finalDistance} | Original Dur=${totalDuration}, Final=${finalDuration}`);
+
     // 7. Atualizar total na rota e MUDAR STATUS para SUCCESS/CALCULATED
     const { data: userData } = await supabase.auth.getUser();
     
     const { error: finalUpdateErr } = await supabase
       .from("routes")
       .update({
-        calculated_distance_meters: totalDistance,
+        calculated_distance_meters: finalDistance,
         total_km: totalDistance / 1000,
         route_geometry: routeData.routes[0].geometry,
-        calculated_duration_seconds: routeData.routes[0].duration,
+        calculated_duration_seconds: finalDuration,
         status: 'CALCULATED' as any, // Fundamental para refletir o sucesso no frontend
-        calculation_log: `Calculado com sucesso via OSRM em ${new Date().toLocaleString('pt-BR')}${usedCache ? ' (via cache)' : ''}` as any,
+        calculation_log: `Calculado com sucesso via OSRM em ${new Date().toLocaleString('pt-BR')}${usedCache ? ' (via cache)' : ''}. Distância total: ${totalDistance.toFixed(2)}m (salvo como ${finalDistance}m)` as any,
         recalculated_at: new Date().toISOString(),
         recalculated_by_id: userData.user?.id,
         recalculated_by_name: userData.user?.email,
