@@ -613,16 +613,16 @@ export default function DailyRoutesPage() {
                         </span>
                       </div>
                       <div className="flex justify-between text-xs">
-                        <span className="text-muted-foreground">Visitas (Inc/Enc):</span>
+                        <span className="text-muted-foreground">Visitas:</span>
                         <span className="font-bold">
                           {routeDetails.waypoints.filter((wp: any) => wp.waypoint_type === 'VISIT' && !wp.is_excluded).length}/
-                          {routeDetails.route.total_visits_found || 0}
+                          {routeDetails.route.total_visits_found || routeDetails.waypoints.filter((wp: any) => wp.waypoint_type === 'VISIT' && !wp.is_excluded).length}
                         </span>
                       </div>
                       <div className="flex justify-between text-xs">
                         <span className="text-muted-foreground">Ignoradas/Falhas:</span>
                         <span className="font-bold text-orange-600">
-                          {(routeDetails.route.total_visits_found || 0) - routeDetails.waypoints.filter((wp: any) => wp.waypoint_type === 'VISIT' && !wp.is_excluded).length}
+                          {Math.max(0, (routeDetails.route.total_visits_found || 0) - routeDetails.waypoints.filter((wp: any) => wp.waypoint_type === 'VISIT' && !wp.is_excluded).length)}
                         </span>
                       </div>
                       <div className="flex justify-between text-xs">
