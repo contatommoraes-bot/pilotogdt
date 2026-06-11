@@ -94,7 +94,13 @@ export const getRouteDetails = createServerFn({ method: "GET" })
       .from('routes')
       .select(`
         *,
-        technicians (id, technician_name)
+        technicians (
+          id, 
+          technician_name,
+          addresses!technicians_base_address_id_fkey (
+            full_address
+          )
+        )
       `)
       .eq('id', data.routeId)
       .single();
