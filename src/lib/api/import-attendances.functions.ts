@@ -135,6 +135,7 @@ export const importAttendances = createServerFn({ method: "POST" })
       techniciansCreated: 0,
       techniciansCreatedNames: [],
       durationMs: 0,
+      warnings: [],
     };
 
     // 1) Filtra por COD inválido + linhas estruturalmente inválidas e prepara hashes.
