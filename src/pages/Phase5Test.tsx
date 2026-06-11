@@ -177,7 +177,8 @@ export default function Phase5TestPage() {
                   try {
                     const { data, error } = await supabase.rpc('execute_global_backfill');
                     if (error) throw error;
-                    toast.success(`Backfill concluído! Raw: ${data.updated_raw_attendances}, Visits: ${data.updated_operational_visits}`);
+                    const result = data as any;
+                    toast.success(`Backfill concluído! Raw: ${result.updated_raw_attendances}, Visits: ${result.updated_operational_visits}`);
                     fetchAudit();
                   } catch (err: any) {
                     toast.error("Erro no backfill: " + err.message);
