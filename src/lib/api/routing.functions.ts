@@ -148,7 +148,11 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
 
     if (finalUpdateErr) throw finalUpdateErr;
 
-    return { success: true, totalDistanceMeters: totalDistance };
+    return { 
+      success: true, 
+      totalDistanceMeters: totalDistance,
+      geometry: routeData.routes[0].geometry
+    };
 }
 
 /**

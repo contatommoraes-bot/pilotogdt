@@ -479,10 +479,9 @@ export const runPhase5Test = createServerFn({ method: "POST" })
         
         // 8. Calcular KM Real via OSRM
         try {
-          // @ts-ignore
-          const routingResult = await internalCalculateRouteKM({ data: { routeId: route.id }, context });
+          const routingResult = await internalCalculateRouteKM(supabase, route.id);
           if (routingResult.success) {
-            report.routing.totalDistanceMeters = routingResult.distanceMeters;
+            report.routing.totalDistanceMeters = routingResult.totalDistanceMeters;
             report.routing.geometry = routingResult.geometry;
           } else {
             report.routing.error = routingResult.message;
