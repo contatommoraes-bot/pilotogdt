@@ -449,3 +449,30 @@ export const setTechnicianBaseAddress = createServerFn({ method: "POST" })
     if (error) throw error;
     return { success: true };
   });
+
+/**
+ * Força a re-geocodificação de um endereço usando uma cidade específica.
+ */
+export const reGeocodeWithCity = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data: { addressId: string; city: string }) => data)
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+
+    // 1. Atualizar a cidade e resetar status
+    const { error: updateErr } = await supabase
+      .from("addresses")
+      .update({
+        city: data.city,
+        geocoding_status: 'pending',
+        retry_count: 0,
+        manual_correction: false // Remove correção manual se estiver sendo forçado
+      })
+      .eq("id", data.addressId);
+
+    if (updateErr) throw updateErr;
+
+    // 2. Chamar o processamento normal
+    // @ts-ignore
+    return processPendingGeocoding({ data: { addressId: data.addressId }, context });
+  });
