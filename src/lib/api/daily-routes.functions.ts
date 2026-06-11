@@ -327,7 +327,7 @@ export const updateWaypointGeo = createServerFn({ method: "POST" })
           calculated_distance_meters: null,
           total_km: null,
           calculated_duration_seconds: null,
-          calculation_log: "Aguardando recálculo após ajuste manual"
+          calculation_log: "Aguardando recálculo após ajuste manual" as any
         })
       .eq('id', data.routeId);
 
