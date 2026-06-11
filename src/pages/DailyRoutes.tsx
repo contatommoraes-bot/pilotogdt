@@ -150,7 +150,102 @@ export default function DailyRoutesPage() {
     }
   };
 
+  const handleUpdateGeo = async () => {
+    if (!selectedWaypoint || !newLat || !newLng || !correctionReason) {
+      toast.error("Preencha todos os campos");
+      return;
+    }
+    const loadingToast = toast.loading("Salvando correção GEO...");
+    try {
+      await updateWpGeoFn({ 
+        data: { 
+          addressId: selectedWaypoint.operational_visits?.address_id || selectedWaypoint.address_id,
+          latitude: parseFloat(newLat),
+          longitude: parseFloat(newLng),
+          reason: correctionReason,
+          routeId: selectedRoute
+        } 
+      });
+      toast.success("GEO atualizada!");
+      setGeoModalOpen(false);
+      handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
+    } catch (err: any) {
+      toast.error("Erro: " + err.message);
+    } finally {
+      toast.dismiss(loadingToast);
+    }
+  };
+
+  const handleAddStop = async () => {
+    if (!stopAddress || !stopLat || !stopLng) {
+      toast.error("Preencha endereço e coordenadas");
+      return;
+    }
+    const loadingToast = toast.loading("Adicionando parada...");
+    try {
+      await addStopFn({
+        data: {
+          routeId: selectedRoute,
+          technicianId: routeDetails.route.technician_id,
+          date,
+          stopType,
+          address: stopAddress,
+          latitude: parseFloat(stopLat),
+          longitude: parseFloat(stopLng),
+          notes: stopNotes,
+          sequenceNumber: routeDetails.waypoints.length + 1
+        }
+      });
+      toast.success("Parada adicionada!");
+      setStopModalOpen(false);
+      handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
+    } catch (err: any) {
+      toast.error("Erro: " + err.message);
+    } finally {
+      toast.dismiss(loadingToast);
+    }
+  };
+
+  const handleReopen = async () => {
+    if (!reopenReason) {
+      toast.error("Informe o motivo da reabertura");
+      return;
+    }
+    try {
+      await reopenFn({ data: { routeId: selectedRoute, reason: reopenReason } });
+      toast.success("Rota reaberta!");
+      setReopenModalOpen(false);
+      fetchRoutes();
+      handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
+    } catch (err: any) {
+      toast.error("Erro ao reabrir: " + err.message);
+    }
+  };
+
+  const handleMove = async (waypointId: string, direction: 'up' | 'down') => {
+    const currentWps = [...routeDetails.waypoints];
+    const index = currentWps.findIndex(w => w.id === waypointId);
+    if (index === -1) return;
+    
+    if (direction === 'up' && index > 0) {
+      [currentWps[index], currentWps[index-1]] = [currentWps[index-1], currentWps[index]];
+    } else if (direction === 'down' && index < currentWps.length - 1) {
+      [currentWps[index], currentWps[index+1]] = [currentWps[index+1], currentWps[index]];
+    } else {
+      return;
+    }
+
+    const updated = currentWps.map((w, i) => ({ id: w.id, sequence_number: i + 1 }));
+    try {
+      await reorderWpFn({ data: { routeId: selectedRoute, waypoints: updated } });
+      handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
+    } catch (err: any) {
+      toast.error("Erro ao reordenar: " + err.message);
+    }
+  };
+
   const handleRecalculate = async () => {
+
     if (!selectedRoute) return;
     const loadingToast = toast.loading("Recalculando KM via OSRM...");
     try {
@@ -340,7 +435,7 @@ export default function DailyRoutesPage() {
                             <TableHead className="w-10">Seq</TableHead>
                             <TableHead>Ponto / Endereço</TableHead>
                             <TableHead>Status GEO</TableHead>
-                            <TableHead className="text-right">Ação</TableHead>
+                            <TableHead className="text-right">Ações</TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -361,17 +456,40 @@ export default function DailyRoutesPage() {
                                   : getGeoStatusIcon('completed')}
                               </TableCell>
                               <TableCell className="text-right">
-                                {routeDetails.route.status !== 'LOCKED' && wp.waypoint_type === 'VISIT' && !wp.is_excluded && (
-                                  <Button variant="ghost" size="icon" className="h-7 w-7 text-red-500" onClick={async () => {
-                                      if(confirm("Deseja excluir este ponto da rota?")) {
-                                          await excludeWpFn({ data: { waypointId: wp.id, reason: "Exclusão manual supervisor" } });
-                                          handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
-                                      }
-                                  }}>
-                                    <Trash2 className="w-4 h-4" />
-                                  </Button>
+                                {isEditing && routeDetails.route.status !== 'LOCKED' && (
+                                  <div className="flex justify-end gap-1">
+                                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => handleMove(wp.id, 'up')} disabled={wp.sequence_number === 1}>
+                                      <ArrowUp className="w-3 h-3" />
+                                    </Button>
+                                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => handleMove(wp.id, 'down')} disabled={wp.sequence_number === routeDetails.waypoints.length}>
+                                      <ArrowDown className="w-3 h-3" />
+                                    </Button>
+                                    {wp.waypoint_type === 'VISIT' && (
+                                      <>
+                                        <Button variant="ghost" size="icon" className="h-7 w-7 text-blue-500" onClick={() => {
+                                          setSelectedWaypoint(wp);
+                                          setNewLat(wp.snapshot_latitude?.toString() || "");
+                                          setNewLng(wp.snapshot_longitude?.toString() || "");
+                                          setGeoModalOpen(true);
+                                        }}>
+                                          <Edit2 className="w-3 h-3" />
+                                        </Button>
+                                        {!wp.is_excluded && (
+                                          <Button variant="ghost" size="icon" className="h-7 w-7 text-red-500" onClick={async () => {
+                                              if(confirm("Deseja excluir este ponto da rota?")) {
+                                                  await excludeWpFn({ data: { waypointId: wp.id, reason: "Exclusão manual supervisor" } });
+                                                  handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
+                                              }
+                                          }}>
+                                            <Trash2 className="w-3 h-3" />
+                                          </Button>
+                                        )}
+                                      </>
+                                    )}
+                                  </div>
                                 )}
                               </TableCell>
+
                             </TableRow>
                           ))}
                         </TableBody>
@@ -427,16 +545,34 @@ export default function DailyRoutesPage() {
                           <CheckCircle className="w-6 h-6 text-green-500 mx-auto" />
                           <p className="text-xs font-bold text-slate-700 uppercase">Rota Bloqueada</p>
                           <p className="text-[10px] text-muted-foreground">Aprovada em {format(new Date(routeDetails.route.approved_at), 'dd/MM HH:mm')}</p>
+                          <Button variant="link" size="sm" className="text-blue-600 h-auto p-0" onClick={() => setReopenModalOpen(true)}>
+                            Reabrir Rota
+                          </Button>
                         </div>
                       ) : (
                         <>
-                          <Button className="w-full bg-green-600 hover:bg-green-700" onClick={handleApprove}>
-                            Aprovar Rota
-                          </Button>
-                          <Button className="w-full" variant="outline" onClick={() => {}}>
-                            Editar Rota
-                          </Button>
-
+                          {isEditing ? (
+                            <>
+                              <Button className="w-full flex items-center gap-2" variant="outline" onClick={() => setStopModalOpen(true)}>
+                                <PlusCircle className="w-4 h-4" /> Adicionar Parada
+                              </Button>
+                              <Button className="w-full flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white" onClick={() => setIsEditing(false)}>
+                                <Save className="w-4 h-4" /> Salvar Alterações
+                              </Button>
+                              <Button className="w-full flex items-center gap-2" variant="ghost" onClick={() => setIsEditing(false)}>
+                                <X className="w-4 h-4" /> Cancelar Edição
+                              </Button>
+                            </>
+                          ) : (
+                            <>
+                              <Button className="w-full bg-green-600 hover:bg-green-700" onClick={handleApprove}>
+                                Aprovar Rota
+                              </Button>
+                              <Button className="w-full" variant="outline" onClick={() => setIsEditing(true)}>
+                                Editar Rota
+                              </Button>
+                            </>
+                          )}
                           <p className="text-[9px] text-muted-foreground text-center">
                             Ao aprovar, a rota será bloqueada para futuras alterações e o KM será registrado para pagamento.
                           </p>
@@ -446,6 +582,108 @@ export default function DailyRoutesPage() {
                   </CardContent>
                 </Card>
               </div>
+
+              {/* Modais de Edição */}
+              <Dialog open={geoModalOpen} onOpenChange={setGeoModalOpen}>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>Corrigir GEO</DialogTitle>
+                    <DialogDescription>Ajuste as coordenadas para este ponto da rota.</DialogDescription>
+                  </DialogHeader>
+                  <div className="space-y-4 py-4">
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold uppercase text-muted-foreground">Endereço Atual</label>
+                      <p className="text-sm border p-2 bg-slate-50 rounded">
+                        {selectedWaypoint?.operational_visits?.normalized_address || 'Endereço base'}
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <label className="text-xs font-bold uppercase text-muted-foreground">Nova Latitude</label>
+                        <Input value={newLat} onChange={(e) => setNewLat(e.target.value)} placeholder="-1.2345" />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-bold uppercase text-muted-foreground">Nova Longitude</label>
+                        <Input value={newLng} onChange={(e) => setNewLng(e.target.value)} placeholder="-48.1234" />
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold uppercase text-muted-foreground">Motivo da Correção</label>
+                      <Input value={correctionReason} onChange={(e) => setCorrectionReason(e.target.value)} placeholder="Ex: GPS incorreto no app" />
+                    </div>
+                  </div>
+                  <DialogFooter>
+                    <Button variant="ghost" onClick={() => setGeoModalOpen(false)}>Cancelar</Button>
+                    <Button onClick={handleUpdateGeo}>Salvar Correção</Button>
+                  </DialogFooter>
+                </DialogContent>
+              </Dialog>
+
+              <Dialog open={stopModalOpen} onOpenChange={setStopModalOpen}>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>Adicionar Parada Manual</DialogTitle>
+                  </DialogHeader>
+                  <div className="space-y-4 py-4">
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold uppercase text-muted-foreground">Tipo da Parada</label>
+                      <select 
+                        className="w-full border rounded p-2 text-sm"
+                        value={stopType}
+                        onChange={(e) => setStopType(e.target.value)}
+                      >
+                        <option value="APOIO_A_OUTRO_TECNICO">APOIO A OUTRO TÉCNICO</option>
+                        <option value="RETORNO_A_BASE">RETORNO A BASE</option>
+                        <option value="BUSCA_DE_MATERIAL">BUSCA DE MATERIAL</option>
+                        <option value="ATIVIDADE_DESATRIBUIDA">ATIVIDADE DESATRIBUÍDA</option>
+                        <option value="ATIVIDADE_FORA_TOA">ATIVIDADE FORA TOA</option>
+                        <option value="CORREÇÃO_DE_GEO">CORREÇÃO DE GEO</option>
+                        <option value="OUTROS">OUTROS</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold uppercase text-muted-foreground">Endereço</label>
+                      <Input value={stopAddress} onChange={(e) => setStopAddress(e.target.value)} placeholder="Endereço aproximado" />
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <label className="text-xs font-bold uppercase text-muted-foreground">Latitude</label>
+                        <Input value={stopLat} onChange={(e) => setStopLat(e.target.value)} />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-bold uppercase text-muted-foreground">Longitude</label>
+                        <Input value={stopLng} onChange={(e) => setStopLng(e.target.value)} />
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold uppercase text-muted-foreground">Observação</label>
+                      <Input value={stopNotes} onChange={(e) => setStopNotes(e.target.value)} />
+                    </div>
+                  </div>
+                  <DialogFooter>
+                    <Button variant="ghost" onClick={() => setStopModalOpen(false)}>Cancelar</Button>
+                    <Button onClick={handleAddStop}>Adicionar Parada</Button>
+                  </DialogFooter>
+                </DialogContent>
+              </Dialog>
+
+              <Dialog open={reopenModalOpen} onOpenChange={setReopenModalOpen}>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>Reabrir Rota</DialogTitle>
+                    <DialogDescription>A rota deixará de estar bloqueada. Informe o motivo.</DialogDescription>
+                  </DialogHeader>
+                  <div className="py-4">
+                    <label className="text-xs font-bold uppercase text-muted-foreground">Motivo da Reabertura</label>
+                    <Input value={reopenReason} onChange={(e) => setReopenReason(e.target.value)} placeholder="Ex: Necessário ajuste em visita X" />
+                  </div>
+                  <DialogFooter>
+                    <Button variant="ghost" onClick={() => setReopenModalOpen(false)}>Cancelar</Button>
+                    <Button onClick={handleReopen}>Reabrir para Edição</Button>
+                  </DialogFooter>
+                </DialogContent>
+              </Dialog>
+
             </>
           )}
         </div>
