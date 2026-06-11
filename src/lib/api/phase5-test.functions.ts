@@ -306,7 +306,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
           route_date: data.date,
           status: "DRAFT",
         })
-        .select("id, status")
+        .select("*")
         .single();
       
       if (createRouteErr) throw createRouteErr;
