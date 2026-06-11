@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { processPendingGeocoding } from "./geocoding.functions";
+import { processPendingGeocoding, getOrCreateAddress } from "./geocoding.functions";
 import { internalCalculateRouteKM } from "./routing.functions";
 
 /**
@@ -93,7 +93,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     // 3. Garantir address_id e Geocodificação de endereços envolvidos (Base + Visitas)
     for (const v of (initialVisits || [])) {
       if (!v.address_id && v.full_geocode_address) {
-        // Tentar criar o address_id se estiver faltando mas tivermos o endereço reconstruído
+        // Tentar criar o address_id se estiver faltando
         const { data: existingAddr } = await supabase
           .from("addresses")
           .select("id")
@@ -103,18 +103,23 @@ export const runPhase5Test = createServerFn({ method: "POST" })
         if (existingAddr) {
           v.address_id = existingAddr.id;
         } else {
-          const { data: newAddr, error: createAddrErr } = await supabase
-            .from("addresses")
-            .insert({
-              full_address: v.full_geocode_address,
-              normalized_address: v.normalized_address || v.full_geocode_address,
-              geocoding_status: 'pending'
-            })
-            .select("id")
-            .single();
+          // Usar a função getOrCreateAddress para garantir que todos os campos sejam preenchidos
+          const masterAddress = await getOrCreateAddress(
+            supabase,
+            v.normalized_address || v.full_geocode_address,
+            v.full_geocode_address,
+            {
+              street_name: v.street_name,
+              house_number: v.house_number,
+              neighborhood: v.neighborhood,
+              city: v.city,
+              state: v.state,
+              postal_code: v.postal_code
+            }
+          );
           
-          if (!createAddrErr && newAddr) {
-            v.address_id = newAddr.id;
+          if (masterAddress) {
+            v.address_id = masterAddress.id;
           }
         }
 
@@ -136,7 +141,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       const isBase = addrId === tech.base_address_id;
       const { data: addr } = await supabase
         .from("addresses")
-        .select("id, normalized_address, geocoding_status, latitude, longitude, full_address, retry_count, street_name, house_number, neighborhood, city")
+        .select("id, normalized_address, geocoding_status, latitude, longitude, full_address, retry_count, street_name, house_number, neighborhood, city, audit_query")
         .eq("id", addrId)
         .single();
 
@@ -163,12 +168,12 @@ export const runPhase5Test = createServerFn({ method: "POST" })
         
         report.geocoding.details.push({ 
           address: addr.full_address || addr.normalized_address || "Endereço sem nome", 
-          query_used: addr.full_address,
+          query_used: (addr as any).audit_query || addr.full_address,
           status: currentStatus, 
           addressId: addr.id,
           coords: (currentLat && currentLng) ? { lat: currentLat, lng: currentLng } : undefined,
           type: isBase ? 'base' : 'visit',
-          error: result.success ? undefined : "Falha na geocodificação Nominatim",
+          error: result.success ? undefined : "Falha na geocodificação Nominatim após múltiplas tentativas",
           // Auditoria
           street_name: (addr as any).street_name,
           house_number: (addr as any).house_number,
@@ -182,7 +187,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
 
         report.geocoding.details.push({ 
           address: addr.full_address || addr.normalized_address || "Endereço sem nome", 
-          query_used: addr.full_address,
+          query_used: (addr as any).audit_query || addr.full_address,
           status: currentStatus || "unknown",
           addressId: addr.id,
           coords: (currentLat && currentLng) ? { lat: currentLat, lng: currentLng } : undefined,

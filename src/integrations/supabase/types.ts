@@ -60,6 +60,7 @@ export type Database = {
       }
       addresses: {
         Row: {
+          audit_query: string | null
           city: string | null
           created_at: string
           full_address: string
@@ -84,6 +85,7 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          audit_query?: string | null
           city?: string | null
           created_at?: string
           full_address: string
@@ -108,6 +110,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          audit_query?: string | null
           city?: string | null
           created_at?: string
           full_address?: string

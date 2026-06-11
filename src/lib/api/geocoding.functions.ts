@@ -30,50 +30,93 @@ interface NominatimResult {
  * Geocodificação via Nominatim (OpenStreetMap)
  * Implementa estratégia de rate limiting (1 req/s) e retry.
  */
-export async function geocodeWithNominatim(address: string): Promise<{ lat: number; lng: number } | null> {
+export async function geocodeWithNominatim(
+  addressOrComponents: string | {
+    street_name?: string | null;
+    house_number?: string | null;
+    neighborhood?: string | null;
+    city?: string | null;
+    state?: string | null;
+    postal_code?: string | null;
+    full_address?: string | null;
+  }
+): Promise<{ lat: number; lng: number; query_used: string } | null> {
   try {
-    let query = address;
-    
-    // Complementar endereço se parecer incompleto
-    const upperAddr = address.toUpperCase();
-    const hasPA = upperAddr.includes("PA") || upperAddr.includes("PARA");
-    const hasBrasil = upperAddr.includes("BRASIL") || upperAddr.includes("BRAZIL");
-    
-    if (!hasPA || !hasBrasil) {
-      if (!upperAddr.includes("ANANINDEUA") && !upperAddr.includes("BELEM")) {
-        query = `${address}, Ananindeua, PA, Brasil`;
-      } else if (!hasPA) {
-        query = `${address}, PA, Brasil`;
-      } else if (!hasBrasil) {
-        query = `${address}, Brasil`;
+    const queries: string[] = [];
+
+    if (typeof addressOrComponents === "string") {
+      let query = addressOrComponents;
+      const upperAddr = addressOrComponents.toUpperCase();
+      const hasPA = upperAddr.includes("PA") || upperAddr.includes("PARA");
+      const hasBrasil = upperAddr.includes("BRASIL") || upperAddr.includes("BRAZIL");
+      
+      if (!hasPA || !hasBrasil) {
+        if (!upperAddr.includes("ANANINDEUA") && !upperAddr.includes("BELEM")) {
+          queries.push(`${addressOrComponents}, PA, Brasil`);
+        } else if (!hasPA) {
+          queries.push(`${addressOrComponents}, PA, Brasil`);
+        } else if (!hasBrasil) {
+          queries.push(`${addressOrComponents}, Brasil`);
+        }
+      } else {
+        queries.push(addressOrComponents);
       }
+    } else {
+      const { street_name, house_number, neighborhood, city, state, postal_code, full_address } = addressOrComponents;
+      
+      const uf = state || "PA";
+      const pais = "BRASIL";
+
+      // A) logradouro + número + bairro + cidade + UF + CEP + Brasil
+      const qAParts = [street_name, house_number, neighborhood, city, uf, postal_code, pais].filter(Boolean);
+      if (qAParts.length > 0) queries.push(qAParts.join(", "));
+
+      // B) logradouro + bairro + cidade + UF + CEP + Brasil
+      const qBParts = [street_name, neighborhood, city, uf, postal_code, pais].filter(Boolean);
+      if (qBParts.length > 0) queries.push(qBParts.join(", "));
+
+      // C) logradouro + cidade + UF + CEP + Brasil
+      const qCParts = [street_name, city, uf, postal_code, pais].filter(Boolean);
+      if (qCParts.length > 0) queries.push(qCParts.join(", "));
+
+      // D) CEP + cidade + UF + Brasil
+      const qDParts = [postal_code, city, uf, pais].filter(Boolean);
+      if (qDParts.length > 0) queries.push(qDParts.join(", "));
+
+      // Fallback para o endereço completo original
+      if (full_address) queries.push(full_address);
     }
 
-    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1`;
-    
-    const response = await fetch(url, {
-      headers: {
-        'User-Agent': 'GDT-v2-Logistics-App' // Requisito do Nominatim
+    // Remover duplicatas mantendo a ordem
+    const uniqueQueries = [...new Set(queries)];
+
+    for (const query of uniqueQueries) {
+      console.log(`[Geocoding] Tentando query: ${query}`);
+      const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1`;
+      
+      const response = await fetch(url, {
+        headers: {
+          'User-Agent': 'GDT-v2-Logistics-App'
+        }
+      });
+
+      if (!response.ok) {
+        console.error(`Erro Nominatim: ${response.status} ${response.statusText}`);
+        continue; // Tenta a próxima query
       }
-    });
 
-    if (!response.ok) {
-      console.error(`Erro Nominatim: ${response.status} ${response.statusText}`);
-      return null;
-    }
-
-    const data: NominatimResult[] = await response.json();
-    
-    if (data && data.length > 0) {
-      return {
-        lat: parseFloat(data[0].lat),
-        lng: parseFloat(data[0].lon)
-      };
-    }
-
-    // Se falhou com complemento, tenta sem complemento se já não foi o caso
-    if (query !== address) {
-        return geocodeWithNominatim(address);
+      const data: NominatimResult[] = await response.json();
+      
+      if (data && data.length > 0) {
+        return {
+          lat: parseFloat(data[0].lat),
+          lng: parseFloat(data[0].lon),
+          query_used: query
+        };
+      }
+      
+      // Rate limiting sugerido pelo Nominatim (1 segundo entre requisições)
+      await new Promise(resolve => setTimeout(resolve, 1000));
     }
 
     return null;
@@ -98,7 +141,8 @@ export async function getOrCreateAddress(
     city?: string | null;
     state?: string | null;
     postal_code?: string | null;
-  }
+  },
+  auditQuery?: string | null
 ) {
   const { data: existing, error: fetchErr } = await supabase
     .from("addresses")
@@ -109,7 +153,6 @@ export async function getOrCreateAddress(
   if (fetchErr) throw fetchErr;
 
   if (existing) {
-    // Se existir mas não tiver os componentes, podemos atualizar opcionalmente
     return existing;
   }
 
@@ -125,7 +168,8 @@ export async function getOrCreateAddress(
       neighborhood: components?.neighborhood,
       city: components?.city,
       state: components?.state,
-      postal_code: components?.postal_code
+      postal_code: components?.postal_code,
+      audit_query: auditQuery
     })
     .select("id, latitude, longitude, geocoding_status, manual_correction")
     .single();
@@ -145,14 +189,22 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
 
     const { data: addr, error: fetchErr } = await supabase
       .from("addresses")
-      .select("id, full_address, retry_count, geocoding_status")
+      .select("id, full_address, retry_count, geocoding_status, street_name, house_number, neighborhood, city, state, postal_code")
       .eq("id", data.addressId)
       .single();
 
     if (fetchErr || !addr) throw new Error("Endereço não encontrado");
     if (addr.geocoding_status === 'completed' || addr.geocoding_status === 'manual') return { success: true };
 
-    const coords = await geocodeWithNominatim(addr.full_address);
+    const coords = await geocodeWithNominatim({
+      street_name: addr.street_name,
+      house_number: addr.house_number,
+      neighborhood: addr.neighborhood,
+      city: addr.city,
+      state: addr.state,
+      postal_code: addr.postal_code,
+      full_address: addr.full_address
+    });
 
     if (coords) {
       const { error: updateErr } = await supabase
@@ -160,10 +212,11 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
         .update({
           latitude: coords.lat,
           longitude: coords.lng,
-          lat: coords.lat, // Compatibilidade com campos duplicados
+          lat: coords.lat, 
           lng: coords.lng,
           geocoding_status: 'completed',
-          last_geocoded_at: new Date().toISOString()
+          last_geocoded_at: new Date().toISOString(),
+          audit_query: coords.query_used
         })
         .eq("id", data.addressId);
 
@@ -175,7 +228,7 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
         .update({
           geocoding_status: 'failed',
           retry_count: (addr.retry_count || 0) + 1,
-          last_error: "Nominatim: Endereço não encontrado",
+          last_error: "Nominatim: Endereço não encontrado após múltiplas tentativas",
           last_attempt_at: new Date().toISOString()
         })
         .eq("id", data.addressId);
