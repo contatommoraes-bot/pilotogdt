@@ -32,6 +32,7 @@ export type ImportReport = {
   techniciansCreated: number;
   techniciansCreatedNames: string[];
   durationMs: number;
+  warnings: string[];
 };
 
 const INVALID_COD_VALUES = new Set([
@@ -134,6 +135,7 @@ export const importAttendances = createServerFn({ method: "POST" })
       techniciansCreated: 0,
       techniciansCreatedNames: [],
       durationMs: 0,
+      warnings: [],
     };
 
     // 1) Filtra por COD inválido + linhas estruturalmente inválidas e prepara hashes.
@@ -165,6 +167,8 @@ export const importAttendances = createServerFn({ method: "POST" })
     };
 
     const prepared: Prepared[] = [];
+
+    let ufFallbackCount = 0;
 
     for (const r of rows) {
       const codRaw = (r.cod ?? "").toString().trim();
@@ -209,7 +213,13 @@ export const importAttendances = createServerFn({ method: "POST" })
       
       // Cidade real da linha (obrigatório do Excel agora)
       const cidade = r.cidade?.toString().trim() || null;
-      const uf = r.uf?.toString().trim() || "PA";
+      
+      let uf = r.uf?.toString().trim();
+      if (!uf) {
+        uf = "PA";
+        ufFallbackCount++;
+      }
+      
       const cep = r.cep?.toString().trim() || null;
 
       // Se a cidade for vazia, tentamos um fallback inteligente por técnico ou mantemos null
@@ -273,6 +283,10 @@ export const importAttendances = createServerFn({ method: "POST" })
         neighborhood: bairro,
         full_geocode_address: fullAddrWithCep
       });
+    }
+
+    if (ufFallbackCount > 0) {
+      report.warnings.push(`UF ausente em ${ufFallbackCount} linha(s): usando PA como padrão.`);
     }
 
     if (prepared.length === 0) {
