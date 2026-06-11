@@ -322,7 +322,12 @@ export const updateWaypointGeo = createServerFn({ method: "POST" })
     // 6. Marcar rota para recálculo
     await supabase
       .from('routes')
-      .update({ status: 'READY_FOR_CALCULATION' })
+        .update({ 
+          status: 'READY_FOR_CALCULATION' as any,
+          calculated_distance_meters: null,
+          total_km: null,
+          calculated_duration_seconds: null
+        })
       .eq('id', data.routeId);
 
     return { success: true };

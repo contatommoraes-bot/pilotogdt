@@ -70,6 +70,7 @@ export default function DailyRoutesPage() {
   const [selectedRoute, setSelectedRoute] = useState<any>(null);
   const [routeDetails, setRouteDetails] = useState<any>(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
+  const [recalculating, setRecalculating] = useState(false);
   
   // Edit State
   const [isEditing, setIsEditing] = useState(false);
@@ -259,22 +260,32 @@ export default function DailyRoutesPage() {
 
   const handleRecalculate = async () => {
     if (!selectedRoute) return;
+    setRecalculating(true);
     const loadingToast = toast.loading("Recalculando KM via OSRM...");
+    
+    // Logs temporários para debug
+    console.log("[handleRecalculate] Iniciando recálculo:", {
+      routeId: selectedRoute,
+      currentStatus: routeDetails?.route?.status
+    });
+
     try {
-      // O recálculo agora usa diretamente os route_waypoints sem re-processar tudo
       const result = await calculateKmFn({ data: { routeId: selectedRoute } }) as any;
-      console.log("[handleRecalculate] Resultado do recálculo:", result);
+      console.log("[handleRecalculate] Resposta completa da função:", result);
       
       if (result.success) {
         toast.success(`Rota recalculada: ${(result.totalDistanceMeters / 1000).toFixed(2)} KM`);
-        handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
-        fetchRoutes();
+        await handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
+        await fetchRoutes();
       } else {
-        toast.error("Erro: " + result.message);
+        console.error("[handleRecalculate] Erro retornado:", result.message);
+        toast.error("Erro ao recalcular rota: " + result.message);
       }
     } catch (err: any) {
+      console.error("[handleRecalculate] Exceção:", err);
       toast.error("Erro no recálculo: " + err.message);
     } finally {
+      setRecalculating(false);
       toast.dismiss(loadingToast);
     }
   };
@@ -409,8 +420,18 @@ export default function DailyRoutesPage() {
                        {routeDetails.route.total_km?.toFixed(2) || 0} KM
                      </Badge>
                      {routeDetails.route.status !== 'LOCKED' && (
-                       <Button size="sm" variant="outline" className="h-8 text-xs" onClick={handleRecalculate}>
-                         <RefreshCw className="w-3 h-3 mr-1" /> Recalcular
+                       <Button 
+                         size="sm" 
+                         variant="outline" 
+                         className="h-8 text-xs" 
+                         onClick={handleRecalculate}
+                         disabled={recalculating}
+                       >
+                         {recalculating ? (
+                           <><Loader2 className="w-3 h-3 mr-1 animate-spin" /> Recalculando...</>
+                         ) : (
+                           <><RefreshCw className="w-3 h-3 mr-1" /> Recalcular</>
+                         )}
                        </Button>
                      )}
                   </div>
@@ -535,7 +556,11 @@ export default function DailyRoutesPage() {
                       </div>
                       <div className="flex justify-between text-xs">
                         <span className="text-muted-foreground">KM Total:</span>
-                        <span className="font-bold">{routeDetails.route.total_km?.toFixed(2) || 0} km</span>
+                        <span className="font-bold">
+                          {routeDetails.route.status === 'READY_FOR_CALCULATION' 
+                            ? "---" 
+                            : (routeDetails.route.total_km?.toFixed(2) || 0) + " km"}
+                        </span>
                       </div>
                       <div className="flex justify-between text-xs">
                         <span className="text-muted-foreground">Visitas (Inc/Enc):</span>
@@ -584,8 +609,14 @@ export default function DailyRoutesPage() {
                             </>
                           ) : (
                             <>
-                              <Button className="w-full bg-green-600 hover:bg-green-700" onClick={handleApprove}>
-                                Aprovar Rota
+                              <Button 
+                                className="w-full bg-green-600 hover:bg-green-700" 
+                                onClick={handleApprove}
+                                disabled={routeDetails.route.status === 'READY_FOR_CALCULATION'}
+                              >
+                                {routeDetails.route.status === 'READY_FOR_CALCULATION' 
+                                  ? "Recalcule antes de aprovar" 
+                                  : "Aprovar Rota"}
                               </Button>
                               <Button className="w-full" variant="outline" onClick={() => setIsEditing(true)}>
                                 Editar Rota

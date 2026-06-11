@@ -191,7 +191,8 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
         total_km: totalDistance / 1000,
         route_geometry: routeData.routes[0].geometry,
         calculated_duration_seconds: routeData.routes[0].duration,
-        status: 'CALCULATED', // Fundamental para refletir o sucesso no frontend
+        status: 'CALCULATED' as any, // Fundamental para refletir o sucesso no frontend
+        recalculated_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
       })
       .eq("id", routeId);
