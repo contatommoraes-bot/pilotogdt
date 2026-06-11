@@ -21,6 +21,50 @@ export function isValidCoordinate(lat: number, lng: number): boolean {
   );
 }
 
+/**
+ * Normaliza um logradouro expandindo abreviações comuns.
+ */
+export function normalizeLogradouro(logradouro: string): string {
+  if (!logradouro) return logradouro;
+  
+  const substitutions: Record<string, string> = {
+    'PSG': 'PASSAGEM',
+    'R': 'RUA',
+    'R.': 'RUA',
+    'AV': 'AVENIDA',
+    'AV.': 'AVENIDA',
+    'EST': 'ESTRADA',
+    'ROD': 'RODOVIA',
+    'TV': 'TRAVESSA',
+    'TRAV': 'TRAVESSA',
+    'CJ': 'CONJUNTO',
+    'CONJ': 'CONJUNTO',
+    'AL': 'ALAMEDA',
+    'VL': 'VILA',
+    'PÇ': 'PRAÇA',
+    'PRACA': 'PRAÇA',
+    'PCA': 'PRAÇA'
+  };
+
+  let normalized = logradouro.trim().toUpperCase();
+  
+  // Tenta expandir se a abreviação for o primeiro termo
+  const parts = normalized.split(/\s+/);
+  if (parts.length > 0) {
+    const firstWord = parts[0].replace(/[.,]$/, ''); // Remove ponto final ou vírgula se houver
+    const firstWordWithDot = parts[0];
+    
+    if (substitutions[firstWordWithDot]) {
+      parts[0] = substitutions[firstWordWithDot];
+      normalized = parts.join(' ');
+    } else if (substitutions[firstWord]) {
+      parts[0] = substitutions[firstWord];
+      normalized = parts.join(' ');
+    }
+  }
+
+  return normalized;
+}
 
 /**
  * Interface para retorno do Nominatim
@@ -61,51 +105,70 @@ export async function geocodeWithNominatim(
     postal_code?: string | null;
     full_address?: string | null;
   }
-): Promise<{ lat: number; lng: number; query_used: string } | null> {
+): Promise<{ 
+  lat: number; 
+  lng: number; 
+  query_used: string;
+  normalized_street?: string;
+  full_geocode_address?: string;
+} | null> {
   try {
     const queries: string[] = [];
+    let normalizedStreetName = "";
 
     if (typeof addressOrComponents === "string") {
-      let query = addressOrComponents;
-      const upperAddr = addressOrComponents.toUpperCase();
+      // Para string simples, fazemos uma normalização básica se possível
+      const parts = addressOrComponents.split(',');
+      if (parts.length > 0) {
+        parts[0] = normalizeLogradouro(parts[0]);
+      }
+      const normalizedString = parts.join(', ');
+      
+      let query = normalizedString;
+      const upperAddr = normalizedString.toUpperCase();
       const hasPA = upperAddr.includes("PA") || upperAddr.includes("PARA");
       const hasBrasil = upperAddr.includes("BRASIL") || upperAddr.includes("BRAZIL");
       
       if (!hasPA || !hasBrasil) {
         if (!upperAddr.includes("ANANINDEUA") && !upperAddr.includes("BELEM")) {
-          queries.push(`${addressOrComponents}, PA, Brasil`);
+          queries.push(`${normalizedString}, PA, Brasil`);
         } else if (!hasPA) {
-          queries.push(`${addressOrComponents}, PA, Brasil`);
+          queries.push(`${normalizedString}, PA, Brasil`);
         } else if (!hasBrasil) {
-          queries.push(`${addressOrComponents}, Brasil`);
+          queries.push(`${normalizedString}, Brasil`);
         }
       } else {
-        queries.push(addressOrComponents);
+        queries.push(normalizedString);
       }
     } else {
       const { street_name, house_number, neighborhood, city, state, postal_code, full_address } = addressOrComponents;
       
+      normalizedStreetName = normalizeLogradouro(street_name || "");
       const uf = state || "PA";
       const pais = "BRASIL";
 
-      // A) logradouro + número + bairro + cidade + UF + CEP + Brasil
-      const qAParts = [street_name, house_number, neighborhood, city, uf, postal_code, pais].filter(Boolean);
+      // A) logradouro expandido + número + bairro + cidade + UF + CEP + Brasil
+      const qAParts = [normalizedStreetName, house_number, neighborhood, city, uf, postal_code, pais].filter(Boolean);
       if (qAParts.length > 0) queries.push(qAParts.join(", "));
 
-      // B) logradouro + bairro + cidade + UF + CEP + Brasil
-      const qBParts = [street_name, neighborhood, city, uf, postal_code, pais].filter(Boolean);
+      // B) logradouro expandido + bairro + cidade + UF + CEP + Brasil
+      const qBParts = [normalizedStreetName, neighborhood, city, uf, postal_code, pais].filter(Boolean);
       if (qBParts.length > 0) queries.push(qBParts.join(", "));
 
-      // C) logradouro + cidade + UF + CEP + Brasil
-      const qCParts = [street_name, city, uf, postal_code, pais].filter(Boolean);
+      // C) logradouro expandido + cidade + UF + CEP + Brasil
+      const qCParts = [normalizedStreetName, city, uf, postal_code, pais].filter(Boolean);
       if (qCParts.length > 0) queries.push(qCParts.join(", "));
 
       // D) CEP + cidade + UF + Brasil
       const qDParts = [postal_code, city, uf, pais].filter(Boolean);
       if (qDParts.length > 0) queries.push(qDParts.join(", "));
 
-      // Fallback para o endereço completo original
-      if (full_address) queries.push(full_address);
+      // Fallback para o endereço completo original (mas normalizado)
+      if (full_address) {
+        const fullParts = full_address.split(',');
+        fullParts[0] = normalizeLogradouro(fullParts[0]);
+        queries.push(fullParts.join(', '));
+      }
     }
 
     // Remover duplicatas mantendo a ordem
@@ -132,7 +195,9 @@ export async function geocodeWithNominatim(
         return {
           lat: parseFloat(data[0].lat),
           lng: parseFloat(data[0].lon),
-          query_used: query
+          query_used: query,
+          normalized_street: normalizedStreetName,
+          full_geocode_address: data[0].display_name
         };
       }
       
@@ -181,6 +246,7 @@ export async function getOrCreateAddress(
     .from("addresses")
     .insert({
       normalized_address: normalizedAddress,
+      original_address: originalAddress,
       full_address: originalAddress,
       geocoding_status: 'pending',
       retry_count: 0,
@@ -210,7 +276,7 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
 
     const { data: addr, error: fetchErr } = await supabase
       .from("addresses")
-      .select("id, full_address, retry_count, geocoding_status, street_name, house_number, neighborhood, city, state, postal_code")
+      .select("id, full_address, original_address, retry_count, geocoding_status, street_name, house_number, neighborhood, city, state, postal_code")
       .eq("id", data.addressId)
       .single();
 
@@ -224,7 +290,7 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
       city: addr.city,
       state: addr.state,
       postal_code: addr.postal_code,
-      full_address: addr.full_address
+      full_address: addr.original_address || addr.full_address
     });
 
     if (coords) {
@@ -239,7 +305,8 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
             last_error: "Coordenada rejeitada: resultado fora da área operacional esperada.",
             last_attempt_at: new Date().toISOString(),
             retry_count: (addr.retry_count || 0) + 1,
-            audit_query: coords.query_used
+            audit_query: coords.query_used,
+            geocoding_query: coords.query_used
           })
           .eq("id", data.addressId);
           
@@ -256,6 +323,9 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
           geocoding_status: 'completed',
           last_geocoded_at: new Date().toISOString(),
           audit_query: coords.query_used,
+          geocoding_query: coords.query_used,
+          full_geocode_address: coords.full_geocode_address,
+          normalized_address: coords.normalized_street ? `${coords.normalized_street}, ${addr.house_number || ''}, ${addr.neighborhood || ''}, ${addr.city || ''}, ${addr.state || ''}`.replace(/,\s*,/g, ',').trim() : undefined,
           last_error: null // Limpar erros anteriores se houver sucesso
         })
         .eq("id", data.addressId);
