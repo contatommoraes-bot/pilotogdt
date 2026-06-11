@@ -128,8 +128,8 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
       // A) Endereço mestre
       const masterAddress = await getOrCreateAddress(
         supabase,
-        group.normalized_address,
-        group.destination_address,
+        group.normalized_address || "ENDERECO_DESCONHECIDO",
+        group.destination_address || "ENDERECO_DESCONHECIDO",
         {
           street_name: group.street_name,
           house_number: group.house_number,
