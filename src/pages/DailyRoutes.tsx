@@ -369,20 +369,20 @@ export default function DailyRoutesPage() {
                         <span className="text-muted-foreground">Visitas (Inc/Enc):</span>
                         <span className="font-bold">
                           {routeDetails.waypoints.filter((wp: any) => wp.waypoint_type === 'VISIT' && !wp.is_excluded).length}/
-                          {routeDetails.waypoints.filter((wp: any) => wp.waypoint_type === 'VISIT').length}
+                          {routeDetails.route.total_visits_found || 0}
                         </span>
                       </div>
                       <div className="flex justify-between text-xs">
-                        <span className="text-muted-foreground">Ignoradas:</span>
+                        <span className="text-muted-foreground">Ignoradas/Falhas:</span>
                         <span className="font-bold text-orange-600">
-                          {routeDetails.waypoints.filter((wp: any) => wp.waypoint_type === 'VISIT' && wp.is_excluded).length}
+                          {(routeDetails.route.total_visits_found || 0) - routeDetails.waypoints.filter((wp: any) => wp.waypoint_type === 'VISIT' && !wp.is_excluded).length}
                         </span>
                       </div>
-
                       <div className="flex justify-between text-xs">
                         <span className="text-muted-foreground">Waypoints:</span>
                         <span className="font-bold">{routeDetails.waypoints.length}</span>
                       </div>
+
                     </div>
 
 
