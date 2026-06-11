@@ -128,7 +128,7 @@ function ImportPage() {
       const idx = buildHeaderIndex(headers);
 
       const missing = (Object.keys(idx) as (keyof RawExcelRow)[]).filter(
-        (k) => idx[k] === null && k !== "os" && k !== "wo" && k !== "contrato",
+        (k) => idx[k] === null && k !== "os" && k !== "wo" && k !== "contrato" && k !== "uf",
       );
       if (missing.length > 0) {
         setError(`Cabeçalhos obrigatórios não encontrados: ${missing.join(", ")}`);
