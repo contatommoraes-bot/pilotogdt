@@ -502,6 +502,7 @@ export type Database = {
           base_lng_snapshot: number | null
           calculated_distance_meters: number | null
           calculated_duration_seconds: number | null
+          calculation_log: string | null
           created_at: string
           has_geocoding_failures: boolean | null
           has_geocoding_warnings: boolean | null
@@ -510,6 +511,9 @@ export type Database = {
           locked_at: string | null
           locked_by_id: string | null
           locked_by_name: string | null
+          recalculated_at: string | null
+          recalculated_by_id: string | null
+          recalculated_by_name: string | null
           recalculation_reason: string | null
           recalculation_requested_at: string | null
           reopen_reason: string | null
@@ -539,6 +543,7 @@ export type Database = {
           base_lng_snapshot?: number | null
           calculated_distance_meters?: number | null
           calculated_duration_seconds?: number | null
+          calculation_log?: string | null
           created_at?: string
           has_geocoding_failures?: boolean | null
           has_geocoding_warnings?: boolean | null
@@ -547,6 +552,9 @@ export type Database = {
           locked_at?: string | null
           locked_by_id?: string | null
           locked_by_name?: string | null
+          recalculated_at?: string | null
+          recalculated_by_id?: string | null
+          recalculated_by_name?: string | null
           recalculation_reason?: string | null
           recalculation_requested_at?: string | null
           reopen_reason?: string | null
@@ -576,6 +584,7 @@ export type Database = {
           base_lng_snapshot?: number | null
           calculated_distance_meters?: number | null
           calculated_duration_seconds?: number | null
+          calculation_log?: string | null
           created_at?: string
           has_geocoding_failures?: boolean | null
           has_geocoding_warnings?: boolean | null
@@ -584,6 +593,9 @@ export type Database = {
           locked_at?: string | null
           locked_by_id?: string | null
           locked_by_name?: string | null
+          recalculated_at?: string | null
+          recalculated_by_id?: string | null
+          recalculated_by_name?: string | null
           recalculation_reason?: string | null
           recalculation_requested_at?: string | null
           reopen_reason?: string | null

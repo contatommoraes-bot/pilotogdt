@@ -147,7 +147,8 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
         calculated_distance_meters: null,
         total_km: null,
         calculated_duration_seconds: null,
-        route_geometry: null
+        route_geometry: null,
+        calculation_log: "Aguardando recálculo após ajuste manual" as any
       })
       .eq("id", routeId);
 
@@ -184,6 +185,8 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
     await Promise.all(updatePromises);
 
     // 7. Atualizar total na rota e MUDAR STATUS para SUCCESS/CALCULATED
+    const { data: userData } = await supabase.auth.getUser();
+    
     const { error: finalUpdateErr } = await supabase
       .from("routes")
       .update({
@@ -192,7 +195,10 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
         route_geometry: routeData.routes[0].geometry,
         calculated_duration_seconds: routeData.routes[0].duration,
         status: 'CALCULATED' as any, // Fundamental para refletir o sucesso no frontend
+        calculation_log: `Calculado com sucesso via OSRM em ${new Date().toLocaleString('pt-BR')}${usedCache ? ' (via cache)' : ''}` as any,
         recalculated_at: new Date().toISOString(),
+        recalculated_by_id: userData.user?.id,
+        recalculated_by_name: userData.user?.email,
         updated_at: new Date().toISOString()
       })
       .eq("id", routeId);
