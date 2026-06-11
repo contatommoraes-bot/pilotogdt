@@ -115,6 +115,8 @@ export async function geocodeWithNominatim(
   try {
     const queries: string[] = [];
     let normalizedStreetName = "";
+    let cityUsed: string | null = null;
+
 
     if (typeof addressOrComponents === "string") {
       // Para string simples, fazemos uma normalização básica se possível
