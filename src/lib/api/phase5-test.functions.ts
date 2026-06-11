@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { processPendingGeocoding } from "./geocoding.functions";
+import { processPendingGeocoding, getOrCreateAddress } from "./geocoding.functions";
 import { internalCalculateRouteKM } from "./routing.functions";
 
 /**
