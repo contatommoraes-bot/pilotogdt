@@ -32,6 +32,7 @@ export type ImportReport = {
   techniciansCreated: number;
   techniciansCreatedNames: string[];
   durationMs: number;
+  warnings: string[];
 };
 
 const INVALID_COD_VALUES = new Set([
