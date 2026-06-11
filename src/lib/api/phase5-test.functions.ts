@@ -173,7 +173,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
           addressId: addr.id,
           coords: (currentLat && currentLng) ? { lat: currentLat, lng: currentLng } : undefined,
           type: isBase ? 'base' : 'visit',
-          error: result.success ? undefined : "Falha na geocodificação Nominatim após múltiplas tentativas",
+          error: result.success ? undefined : (result.message || addr.last_error || "Falha na geocodificação Nominatim"),
           // Auditoria
           street_name: (addr as any).street_name,
           house_number: (addr as any).house_number,
