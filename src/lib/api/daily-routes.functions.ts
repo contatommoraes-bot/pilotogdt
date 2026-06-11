@@ -35,7 +35,7 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
       .eq('route_date', data.date);
     
     if (data.routeStatus) {
-        routesQuery = routesQuery.eq('status', data.routeStatus);
+        routesQuery = routesQuery.eq('status', data.routeStatus as any);
     }
 
     const { data: routesOnDate, error: routesError } = await routesQuery;
