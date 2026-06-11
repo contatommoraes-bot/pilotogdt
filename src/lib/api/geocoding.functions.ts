@@ -262,21 +262,27 @@ export async function getOrCreateAddress(
   },
   auditQuery?: string | null
 ) {
+  // 1. Tentar buscar primeiro para evitar inserts desnecessários
   const { data: existing, error: fetchErr } = await supabase
     .from("addresses")
     .select("id, latitude, longitude, geocoding_status, manual_correction")
     .eq("normalized_address", normalizedAddress)
     .maybeSingle();
 
-  if (fetchErr) throw fetchErr;
+  if (fetchErr) {
+    console.error("Erro ao buscar endereço existente:", fetchErr);
+    throw fetchErr;
+  }
 
   if (existing) {
     return existing;
   }
 
-  const { data: inserted, error: insErr } = await supabase
+  // 2. Tentar inserir com tratamento de conflito (Upsert)
+  // Usamos upsert com onConflict para garantir que se houver uma corrida, não quebre.
+  const { data: upserted, error: upsErr } = await supabase
     .from("addresses")
-    .insert({
+    .upsert({
       normalized_address: normalizedAddress,
       original_address: originalAddress,
       full_address: originalAddress,
@@ -289,12 +295,26 @@ export async function getOrCreateAddress(
       state: components?.state,
       postal_code: components?.postal_code,
       audit_query: auditQuery
+    }, { 
+      onConflict: 'normalized_address' 
     })
     .select("id, latitude, longitude, geocoding_status, manual_correction")
-    .single();
+    .maybeSingle();
 
-  if (insErr) throw insErr;
-  return inserted;
+  if (upsErr) {
+    // Se ainda der erro (ex: 23505 ou outro), tentamos uma última busca
+    console.warn("Conflito detectado no insert de endereço, tentando re-fetch:", upsErr);
+    const { data: finalRetry, error: finalErr } = await supabase
+      .from("addresses")
+      .select("id, latitude, longitude, geocoding_status, manual_correction")
+      .eq("normalized_address", normalizedAddress)
+      .maybeSingle();
+
+    if (finalRetry) return finalRetry;
+    throw upsErr;
+  }
+
+  return upserted;
 }
 
 /**
