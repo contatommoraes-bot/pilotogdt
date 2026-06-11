@@ -68,10 +68,10 @@ export const Phase5RouteMap: React.FC<Phase5RouteMapProps> = ({ points, geometry
     
     let decodedPath: [number, number][] = [];
     if (geometry) {
-        decodedPath = polyline.decode(geometry);
+        decodedPath = polyline.decode(geometry) as [number, number][];
     } else {
         // Fallback: draw straight lines between waypoints
-        decodedPath = validPoints.map(p => [p.lat, p.lng]);
+        decodedPath = validPoints.map(p => [p.lat, p.lng] as [number, number]);
     }
 
     return (
