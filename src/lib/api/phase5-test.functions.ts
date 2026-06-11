@@ -278,6 +278,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
         id, 
         address_id, 
         normalized_address, 
+        destination_address,
         start_time, 
         snapshot_latitude, 
         snapshot_longitude,
@@ -292,7 +293,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
     // 6. Criação/Busca da Rota
     let { data: route } = await supabase
       .from("routes")
-      .select("id, status, route_geometry")
+      .select("*")
       .eq("technician_id", data.technicianId)
       .eq("route_date", data.date)
       .maybeSingle();
@@ -470,7 +471,7 @@ export const runPhase5Test = createServerFn({ method: "POST" })
             
             // Buscar geometria se disponível
             const { data: finalRoute } = await supabase.from("routes").select("route_geometry").eq("id", route.id).single();
-            report.routing.geometry = finalRoute?.route_geometry;
+            report.routing.geometry = finalRoute?.route_geometry || undefined;
         } else {
             report.routing.status = "failed";
             report.routing.error = routeResult.message;
