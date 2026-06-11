@@ -86,8 +86,19 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       .single();
 
     if (techErr) throw new Error(`Erro ao buscar técnico: ${techErr.message}`);
-    if (!tech?.base_address_id) {
-      throw new Error("Técnico sem endereço base cadastrado.");
+    
+    // Check if base address exists and is complete
+    const { data: baseAddrRaw } = await supabase
+      .from("addresses")
+      .select("id, latitude, longitude, full_address, city, state")
+      .eq("id", tech?.base_address_id || '')
+      .maybeSingle();
+
+    if (!tech?.base_address_id || !baseAddrRaw?.city || !baseAddrRaw?.state) {
+      const errorMsg = !tech?.base_address_id 
+        ? "Técnico sem endereço base cadastrado." 
+        : `Base sem endereço completo cadastrado (ID: ${tech.base_address_id}).`;
+      throw new Error(errorMsg);
     }
 
     // 3. Garantir address_id e Geocodificação de endereços envolvidos (Base + Visitas)
@@ -152,6 +163,17 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       let currentLng = addr.longitude;
 
       if (currentStatus === "pending" || currentStatus === "failed") {
+        // Only re-process if not a manual correction
+        const { data: checkManual } = await supabase
+          .from("addresses")
+          .select("manual_correction")
+          .eq("id", addrId)
+          .single();
+          
+        if (checkManual?.manual_correction) {
+          console.log(`[Phase5Test] Pulando geocodificação de ${addrId} pois é uma correção manual.`);
+          continue;
+        }
         // Tentar geocodificar via Nominatim
         // @ts-ignore
         const result = await processPendingGeocoding({ data: { addressId: addrId }, context });
