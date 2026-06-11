@@ -148,24 +148,26 @@ export async function geocodeWithNominatim(
       const { street_name, house_number, neighborhood, city, state, postal_code, full_address } = addressOrComponents;
       
       normalizedStreetName = normalizeLogradouro(street_name || "");
+      cityUsed = city || null;
       const uf = state || "PA";
       const pais = "BRASIL";
 
       // A) logradouro expandido + número + bairro + cidade + UF + CEP + Brasil
-      const qAParts = [normalizedStreetName, house_number, neighborhood, city, uf, postal_code, pais].filter(Boolean);
+      const qAParts = [normalizedStreetName, house_number, neighborhood, cityUsed, uf, postal_code, pais].filter(Boolean);
       if (qAParts.length > 0) queries.push(qAParts.join(", "));
 
       // B) logradouro expandido + bairro + cidade + UF + CEP + Brasil
-      const qBParts = [normalizedStreetName, neighborhood, city, uf, postal_code, pais].filter(Boolean);
+      const qBParts = [normalizedStreetName, neighborhood, cityUsed, uf, postal_code, pais].filter(Boolean);
       if (qBParts.length > 0) queries.push(qBParts.join(", "));
 
       // C) logradouro expandido + cidade + UF + CEP + Brasil
-      const qCParts = [normalizedStreetName, city, uf, postal_code, pais].filter(Boolean);
+      const qCParts = [normalizedStreetName, cityUsed, uf, postal_code, pais].filter(Boolean);
       if (qCParts.length > 0) queries.push(qCParts.join(", "));
 
       // D) CEP + cidade + UF + Brasil
-      const qDParts = [postal_code, city, uf, pais].filter(Boolean);
+      const qDParts = [postal_code, cityUsed, uf, pais].filter(Boolean);
       if (qDParts.length > 0) queries.push(qDParts.join(", "));
+
 
       // Fallback para o endereço completo original (mas normalizado)
       if (full_address) {
