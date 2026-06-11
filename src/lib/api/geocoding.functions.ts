@@ -23,6 +23,51 @@ export function isValidCoordinate(lat: number, lng: number): boolean {
 
 
 /**
+ * Normaliza um logradouro expandindo abreviações comuns.
+ */
+export function normalizeLogradouro(logradouro: string): string {
+  if (!logradouro) return logradouro;
+  
+  const substitutions: Record<string, string> = {
+    'PSG': 'PASSAGEM',
+    'R': 'RUA',
+    'R.': 'RUA',
+    'AV': 'AVENIDA',
+    'AV.': 'AVENIDA',
+    'EST': 'ESTRADA',
+    'ROD': 'RODOVIA',
+    'TV': 'TRAVESSA',
+    'TRAV': 'TRAVESSA',
+    'CJ': 'CONJUNTO',
+    'CONJ': 'CONJUNTO',
+    'AL': 'ALAMEDA',
+    'VL': 'VILA',
+    'PÇ': 'PRAÇA',
+    'PRACA': 'PRAÇA',
+    'PCA': 'PRAÇA'
+  };
+
+  let normalized = logradouro.trim().toUpperCase();
+  
+  // Tenta expandir se a abreviação for o primeiro termo
+  const parts = normalized.split(/\s+/);
+  if (parts.length > 0) {
+    const firstWord = parts[0].replace(/[.,]$/, ''); // Remove ponto final ou vírgula se houver
+    const firstWordWithDot = parts[0];
+    
+    if (substitutions[firstWordWithDot]) {
+      parts[0] = substitutions[firstWordWithDot];
+      normalized = parts.join(' ');
+    } else if (substitutions[firstWord]) {
+      parts[0] = substitutions[firstWord];
+      normalized = parts.join(' ');
+    }
+  }
+
+  return normalized;
+}
+
+/**
  * Interface para retorno do Nominatim
  */
 interface NominatimResult {
