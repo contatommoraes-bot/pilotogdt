@@ -258,19 +258,14 @@ export default function DailyRoutesPage() {
   };
 
   const handleRecalculate = async () => {
-
     if (!selectedRoute) return;
     const loadingToast = toast.loading("Recalculando KM via OSRM...");
     try {
-      // Primeiro executamos o runPhase5Test para garantir que os waypoints estão sincronizados
-      const techId = routeDetails.route.technician_id;
-      await runProcessFn({ data: { technicianId: techId, date } });
-      
-      // Depois calculamos o KM
+      // O recálculo agora usa diretamente os route_waypoints sem re-processar tudo
       const result = await calculateKmFn({ data: { routeId: selectedRoute } });
       if (result.success) {
         toast.success("Rota recalculada com sucesso!");
-        handleOpenRoute(selectedRoute, techId);
+        handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
         fetchRoutes();
       } else {
         toast.error("Erro: " + result.message);

@@ -266,15 +266,17 @@ export const updateWaypointGeo = createServerFn({ method: "POST" })
     if (addrErr) throw addrErr;
 
     // 3. Atualizar snapshot no waypoint se fornecido
-    if (data.waypointId && uuidRegex.test(data.waypointId)) {
+    if (data.waypoint_id || (data.waypointId && uuidRegex.test(data.waypointId))) {
+      const wpId = data.waypoint_id || data.waypointId;
       await supabase
         .from('route_waypoints')
         .update({
           snapshot_latitude: data.latitude,
           snapshot_longitude: data.longitude,
-          adjustment_reason: data.reason
+          adjustment_reason: data.reason,
+          geo_source: 'manual'
         })
-        .eq('id', data.waypointId);
+        .eq('id', wpId);
     }
 
     // 4. Atualizar snapshot na visita se fornecida
@@ -284,7 +286,7 @@ export const updateWaypointGeo = createServerFn({ method: "POST" })
         .update({
           snapshot_latitude: data.latitude,
           snapshot_longitude: data.longitude,
-          geo_source: 'manual_correction'
+          geo_source: 'manual'
         })
         .eq('id', data.visitId);
     }
