@@ -122,6 +122,32 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
     return results;
   });
 
+export const getTechnicianDayVisits = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data: { technicianId: string; date: string }) => data)
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+    const { data: tech } = await supabase
+      .from('technicians')
+      .select(`id, technician_name, base_address_id, addresses!technicians_base_address_id_fkey(full_address, latitude, longitude, geocoding_status)`)
+      .eq('id', data.technicianId)
+      .single();
+
+    const { data: visits, error } = await supabase
+      .from('operational_visits')
+      .select(`
+        id, work_order, contract_number, destination_address, normalized_address,
+        start_time, end_time, snapshot_latitude, snapshot_longitude, address_id,
+        addresses ( id, full_address, latitude, longitude, geocoding_status )
+      `)
+      .eq('technician_id', data.technicianId)
+      .eq('registration_date', data.date)
+      .order('start_time', { ascending: true });
+
+    if (error) throw error;
+    return { technician: tech, visits: visits || [] };
+  });
+
 export const getRouteDetails = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { routeId: string }) => data)
