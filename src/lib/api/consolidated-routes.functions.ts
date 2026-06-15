@@ -90,6 +90,23 @@ export const getConsolidatedRoutes = createServerFn({ method: "GET" })
     const { data: rows, error } = await q;
     if (error) throw error;
 
+    // Fallback: count visits from route_waypoints (active VISIT waypoints)
+    // when routes.total_visits_found is null/0 but waypoints exist.
+    const routeIds = (rows || []).map((r: any) => r.id);
+    const wpCountByRoute = new Map<string, number>();
+    if (routeIds.length > 0) {
+      const { data: wps, error: wpErr } = await supabase
+        .from("route_waypoints")
+        .select("route_id, operational_visit_id, is_excluded")
+        .in("route_id", routeIds)
+        .eq("is_excluded", false)
+        .not("operational_visit_id", "is", null);
+      if (wpErr) throw wpErr;
+      for (const w of wps || []) {
+        wpCountByRoute.set(w.route_id, (wpCountByRoute.get(w.route_id) || 0) + 1);
+      }
+    }
+
     const byTech = new Map<string, TechnicianSummary>();
     let totalKm = 0;
     let approvedKm = 0;
