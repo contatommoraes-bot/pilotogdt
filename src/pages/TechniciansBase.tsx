@@ -14,6 +14,7 @@ import { toast } from "sonner";
 export default function TechniciansBasePage() {
   const setBaseAddressFn = useServerFn(setTechnicianBaseAddress);
   const updateGeocodingFn = useServerFn(updateAddressGeocoding);
+  const findOrCreateAddressFn = useServerFn(findOrCreateAddress);
   const [loading, setLoading] = useState(true);
   const [techs, setTechs] = useState<any[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
