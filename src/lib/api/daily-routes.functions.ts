@@ -26,7 +26,10 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
       .select(`
         id,
         technician_name,
-        base_address_id
+        base_address_id,
+        addresses!technicians_base_address_id_fkey (
+          id, latitude, longitude, geocoding_status, full_address
+        )
       `)
       .order('technician_name');
 
@@ -75,10 +78,20 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
       .map(tech => {
         const route = routesOnDate?.find(r => r.technician_id === tech.id);
         const hasVisits = techIdsWithVisits.includes(tech.id);
-        
+        const baseAddr: any = Array.isArray((tech as any).addresses) ? (tech as any).addresses[0] : (tech as any).addresses;
+        const hasBaseId = !!tech.base_address_id;
+        const hasBaseGeo = !!(baseAddr && baseAddr.latitude != null && baseAddr.longitude != null);
+        const validStatus = baseAddr && ['completed', 'manual'].includes(baseAddr.geocoding_status || '');
+        let baseStatus: 'OK' | 'NO_BASE' | 'NO_GEO' = 'NO_BASE';
+        if (hasBaseId && hasBaseGeo && validStatus) baseStatus = 'OK';
+        else if (hasBaseId && !hasBaseGeo) baseStatus = 'NO_GEO';
+
         return {
           technician_id: tech.id,
           technician_name: tech.technician_name,
+          base_address_id: tech.base_address_id,
+          base_status: baseStatus,
+          base_full_address: baseAddr?.full_address || null,
           route_id: route?.id || null,
           status: route?.status || (hasVisits ? 'PENDING' : 'NO_VISITS'),
           has_geocoding_failures: route?.has_geocoding_failures || false,
