@@ -137,13 +137,14 @@ export const Phase5RouteMap: React.FC<Phase5RouteMapProps> = ({ points, geometry
                     ) : null
                 ))}
 
-                <Polyline 
-                    positions={decodedPath} 
-                    color="#3b82f6" 
-                    weight={4} 
-                    opacity={0.6}
-                    dashArray={geometry ? "" : "10, 10"}
-                />
+                {geometry && decodedPath.length > 1 && (
+                    <Polyline
+                        positions={decodedPath}
+                        color="#3b82f6"
+                        weight={4}
+                        opacity={0.6}
+                    />
+                )}
             </MapContainer>
         </div>
     );
