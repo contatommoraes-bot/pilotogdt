@@ -128,7 +128,9 @@ export default function TechniciansBasePage() {
   );
 
   return (
-    <div className="container mx-auto py-10 px-4 space-y-8">
+    <div className="min-h-screen bg-background">
+      <GlobalNavigation />
+      <div className="container mx-auto py-10 px-4 space-y-8">
       <header className="space-y-2">
         <h1 className="text-3xl font-bold tracking-tight">Cadastro de Base Operacional</h1>
         <p className="text-muted-foreground">
