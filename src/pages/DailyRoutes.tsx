@@ -112,6 +112,7 @@ export default function DailyRoutesPage() {
   const calculateKmFn = useServerFn(calculateRouteKM);
   const updateGeoFn = useServerFn(updateAddressGeocoding);
   const reGeocodeFn = useServerFn(reGeocodeWithCity);
+  const getDayVisitsFn = useServerFn(getTechnicianDayVisits);
 
 
   const fetchRoutes = async () => {
