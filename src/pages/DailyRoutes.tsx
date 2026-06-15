@@ -337,6 +337,36 @@ export default function DailyRoutesPage() {
     return <XCircle className="w-3.5 h-3.5 text-red-500" />;
   };
 
+  // Resumo do dia (deriva de `routes`)
+  const summary = useMemo(() => {
+    const withVisits = routes.filter(r => r.status !== 'NO_VISITS');
+    const calculated = routes.filter(r => ['CALCULATED', 'LOCKED'].includes(r.status));
+    const locked = routes.filter(r => r.status === 'LOCKED');
+    const pendingGeo = routes.filter(r => r.status === 'PENDING' || r.has_geocoding_failures);
+    const totalKm = routes.reduce((acc, r) => acc + (Number(r.total_km) || 0), 0);
+    const totalVisits = routes.reduce((acc, r) => acc + (Number(r.total_visits) || 0), 0);
+    const totalVisitsFound = routes.reduce((acc, r) => acc + (Number(r.total_visits_found) || 0), 0);
+    const avgKm = calculated.length > 0 ? totalKm / calculated.length : 0;
+    return {
+      techsWithVisits: withVisits.length,
+      calculated: calculated.length,
+      locked: locked.length,
+      pendingGeo: pendingGeo.length,
+      totalKm,
+      avgKm,
+      totalVisits,
+      visitsPending: Math.max(0, totalVisits - totalVisitsFound),
+    };
+  }, [routes]);
+
+  const getRowStatusColor = (r: any) => {
+    if (r.status === 'LOCKED') return 'border-l-green-500 bg-green-50/40';
+    if (r.has_geocoding_failures) return 'border-l-red-500 bg-red-50/40';
+    if (r.status === 'PENDING') return 'border-l-amber-500 bg-amber-50/40';
+    if (['CALCULATED', 'READY_FOR_CALCULATION'].includes(r.status)) return 'border-l-blue-500 bg-blue-50/40';
+    return 'border-l-slate-200';
+  };
+
   return (
     <div className="container mx-auto py-6 px-4 space-y-6">
       <header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -344,18 +374,108 @@ export default function DailyRoutesPage() {
           <h1 className="text-2xl font-bold tracking-tight">Rotas do Dia</h1>
           <p className="text-muted-foreground">Gestão operacional de deslocamentos e auditoria de KM.</p>
         </div>
-        <div className="flex items-center gap-2">
-          <Input 
-            type="date" 
-            className="w-auto" 
-            value={date} 
-            onChange={(e) => setDate(e.target.value)} 
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" asChild>
+            <Link to="/"><Home className="w-4 h-4 mr-1" /> Menu Principal</Link>
+          </Button>
+          <Button variant="outline" size="sm" asChild>
+            <Link to="/import"><Upload className="w-4 h-4 mr-1" /> Importação</Link>
+          </Button>
+          <Button variant="outline" size="sm" asChild>
+            <Link to="/technicians-base"><Users className="w-4 h-4 mr-1" /> Cadastro de Base</Link>
+          </Button>
+          <Button variant="outline" size="sm" asChild>
+            <Link to="/phase5-test"><FlaskConical className="w-4 h-4 mr-1" /> Teste Fase 5</Link>
+          </Button>
+          <div className="w-px h-6 bg-slate-200 mx-1" />
+          <Input
+            type="date"
+            className="w-auto"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
           />
           <Button variant="outline" size="icon" onClick={fetchRoutes} disabled={loading}>
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
           </Button>
         </div>
       </header>
+
+      {/* Bloco informativo */}
+      <div className="flex items-start gap-3 rounded-lg border border-blue-100 bg-blue-50/60 px-4 py-3 text-sm text-blue-900">
+        <Info className="w-4 h-4 mt-0.5 shrink-0" />
+        <span>
+          Use esta tela para validar a rota diária do técnico, corrigir geolocalização se necessário,
+          recalcular o KM e aprovar a rota.
+        </span>
+      </div>
+
+      {/* Resumo do Dia */}
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base flex items-center gap-2">
+            <TrendingUp className="w-4 h-4" /> Resumo do Dia — {format(new Date(date + 'T00:00:00'), "dd 'de' MMMM 'de' yyyy", { locale: ptBR })}
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            {[
+              { label: 'Técnicos com visita', value: summary.techsWithVisits, color: 'text-slate-900' },
+              { label: 'Rotas calculadas', value: summary.calculated, color: 'text-blue-600' },
+              { label: 'Rotas aprovadas/bloqueadas', value: summary.locked, color: 'text-green-600' },
+              { label: 'Pendentes de GEO', value: summary.pendingGeo, color: 'text-amber-600' },
+              { label: 'KM total no dia', value: `${summary.totalKm.toFixed(2)} km`, color: 'text-slate-900' },
+              { label: 'Média KM/técnico', value: `${summary.avgKm.toFixed(2)} km`, color: 'text-slate-900' },
+              { label: 'Total de visitas', value: summary.totalVisits, color: 'text-slate-900' },
+              { label: 'Visitas com pendência GEO', value: summary.visitsPending, color: 'text-red-600' },
+            ].map((c) => (
+              <div key={c.label} className="rounded-md border bg-white px-3 py-2">
+                <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{c.label}</div>
+                <div className={`text-xl font-semibold ${c.color}`}>{c.value}</div>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* KM por Técnico */}
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base flex items-center gap-2">
+            <Navigation className="w-4 h-4" /> KM por Técnico
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="p-0">
+          {routes.filter(r => r.status !== 'NO_VISITS').length === 0 ? (
+            <div className="text-center py-6 text-sm text-muted-foreground">
+              Nenhum técnico com movimento nesta data.
+            </div>
+          ) : (
+            <ul className="divide-y">
+              {[...routes]
+                .filter(r => r.status !== 'NO_VISITS')
+                .sort((a, b) => (Number(b.total_km) || 0) - (Number(a.total_km) || 0))
+                .map((r) => (
+                  <li
+                    key={r.technician_id}
+                    className={`flex items-center justify-between gap-3 border-l-4 px-4 py-2 cursor-pointer hover:bg-slate-50 ${getRowStatusColor(r)}`}
+                    onClick={() => handleOpenRoute(r.route_id, r.technician_id)}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium text-sm truncate">{r.technician_name}</div>
+                      <div className="text-xs text-muted-foreground">
+                        {(Number(r.total_km) || 0).toFixed(2)} km · {r.total_visits_found || 0}/{r.total_visits || 0} visitas
+                      </div>
+                    </div>
+                    <div className="shrink-0">
+                      {getStatusBadge(r.status, r.has_geocoding_failures, r.has_geocoding_warnings)}
+                    </div>
+                  </li>
+                ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Lista de Rotas */}
