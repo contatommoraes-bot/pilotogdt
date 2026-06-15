@@ -368,26 +368,15 @@ export default function DailyRoutesPage() {
   };
 
   return (
-    <div className="container mx-auto py-6 px-4 space-y-6">
+    <div className="min-h-screen bg-background">
+      <GlobalNavigation />
+      <div className="container mx-auto py-6 px-4 space-y-6">
       <header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Rotas do Dia</h1>
           <p className="text-muted-foreground">Gestão operacional de deslocamentos e auditoria de KM.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" asChild>
-            <Link to="/"><Home className="w-4 h-4 mr-1" /> Menu Principal</Link>
-          </Button>
-          <Button variant="outline" size="sm" asChild>
-            <Link to="/import"><Upload className="w-4 h-4 mr-1" /> Importação</Link>
-          </Button>
-          <Button variant="outline" size="sm" asChild>
-            <Link to="/technicians-base"><Users className="w-4 h-4 mr-1" /> Cadastro de Base</Link>
-          </Button>
-          <Button variant="outline" size="sm" asChild>
-            <Link to="/phase5-test"><FlaskConical className="w-4 h-4 mr-1" /> Teste Fase 5</Link>
-          </Button>
-          <div className="w-px h-6 bg-slate-200 mx-1" />
           <Input
             type="date"
             className="w-auto"
