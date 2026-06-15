@@ -590,6 +590,7 @@ export default function DailyRoutesPage() {
                         <div className="font-medium text-sm flex items-center gap-2 flex-wrap">
                           {r.technician_name}
                           {getBaseBadge(r.base_status)}
+                          {getVisitsBadge(r.visits_count, r.visits_geo_pending)}
                         </div>
                         <div className="text-[10px] text-muted-foreground flex items-center gap-1">
                           <MapPin className="w-3 h-3" /> {r.base_full_address || 'Base não cadastrada'}
@@ -606,6 +607,11 @@ export default function DailyRoutesPage() {
                             >
                               Cadastrar base
                             </Link>
+                          </div>
+                        )}
+                        {!baseInvalid && (r.visits_geo_pending || 0) > 0 && (
+                          <div className="mt-1 text-[11px] text-amber-700">
+                            Há visitas sem GEO. Abra o técnico para corrigir antes de calcular a rota.
                           </div>
                         )}
                       </TableCell>
