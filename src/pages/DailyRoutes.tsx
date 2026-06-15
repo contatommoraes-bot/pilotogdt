@@ -146,6 +146,7 @@ export default function DailyRoutesPage() {
 
     setLoadingDetails(true);
     setSelectedRoute(routeId);
+    setPendingReorder(false);
     try {
       const details = await getDetailsFn({ data: { routeId } });
       setRouteDetails(details);
