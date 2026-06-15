@@ -400,6 +400,7 @@ export default function DailyRoutesPage() {
       case 'READY_FOR_CALCULATION': return <Badge variant="outline" className="text-blue-500 border-blue-500">Pronta para Cálculo</Badge>;
       case 'DRAFT': return <Badge variant="outline">Rascunho</Badge>;
       case 'PENDING': return <Badge variant="outline" className="text-amber-500 border-amber-500">Pendente GEO</Badge>;
+      case 'PENDING_GEO': return <Badge variant="outline" className="text-amber-500 border-amber-500">Pendente GEO</Badge>;
       case 'NO_VISITS': return <Badge variant="outline" className="text-slate-400 border-slate-300">Sem Visitas</Badge>;
       default: return <Badge variant="secondary">{status}</Badge>;
     }
