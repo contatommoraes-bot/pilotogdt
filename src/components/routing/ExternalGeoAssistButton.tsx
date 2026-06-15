@@ -126,16 +126,13 @@ export function ExternalGeoAssistButton({ addressId, fullAddress, onSaved }: Pro
             </div>
 
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" onClick={copyAddress}>
-                <Copy className="w-3 h-3 mr-1" /> Copiar endereço
+              <Button size="sm" variant="outline" onClick={copySearchQuery}>
+                <Copy className="w-3 h-3 mr-1" /> Copiar busca pronta
               </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => window.open(searchUrl, "_blank", "noopener,noreferrer")}
-              >
-                <ExternalLink className="w-3 h-3 mr-1" /> Abrir busca externa
-              </Button>
+            </div>
+
+            <div className="text-xs text-muted-foreground">
+              Busca a copiar: <span className="font-mono">{query}</span>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
