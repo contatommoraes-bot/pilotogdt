@@ -769,6 +769,22 @@ export default function DailyRoutesPage() {
 
           ) : (
             <>
+              {/* Alerta complementar de pendências GEO (não substitui o painel da rota) */}
+              {(() => {
+                const tech = routes.find(r => r.technician_id === routeDetails.route.technician_id);
+                const pending = tech?.visits_geo_pending || 0;
+                if (!pending) return null;
+                return (
+                  <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-3 text-sm text-amber-900">
+                    <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+                    <div className="flex-1">
+                      <strong>Atenção:</strong> este técnico possui {pending} visita(s) sem geolocalização válida.
+                      A rota abaixo já está calculada, mas para garantir cobertura completa corrija a GEO das visitas pendentes e recalcule.
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Mapa */}
               <Card>
                 <CardHeader className="py-3 flex flex-row items-center justify-between">
