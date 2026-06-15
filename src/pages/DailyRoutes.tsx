@@ -640,78 +640,133 @@ export default function DailyRoutesPage() {
               </div>
             </Card>
           ) : !routeDetails && fallbackVisits ? (
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-amber-600" />
-                  {fallbackVisits.technician?.technician_name} — Visitas pendentes de GEO
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                  Este técnico possui base cadastrada, mas há visitas do dia sem geolocalização válida. Corrija a GEO dos atendimentos antes de calcular a rota.
-                </div>
-                {fallbackVisits.visits.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">Nenhuma visita encontrada para este técnico nesta data.</p>
-                ) : (
-                  <div className="divide-y border rounded-md">
-                    {fallbackVisits.visits.map((v: any) => {
-                      const addr: any = Array.isArray(v.addresses) ? v.addresses[0] : v.addresses;
-                      const hasSnap = v.snapshot_latitude != null && v.snapshot_longitude != null;
-                      const hasAddrGeo = addr?.latitude != null && addr?.longitude != null && ['completed', 'manual'].includes(addr?.geocoding_status || '');
-                      const geoOk = hasSnap || hasAddrGeo;
-                      return (
-                        <div key={v.id} className="p-3 text-sm flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <div className="font-medium truncate">
-                              {v.contract_number ? `Contrato ${v.contract_number}` : 'Visita'} · OS {v.work_order || 'S/N'}
-                            </div>
-                            <div className="text-xs text-muted-foreground truncate">
-                              {v.destination_address || v.normalized_address || addr?.full_address || '---'}
-                            </div>
-                            {v.start_time && (
-                              <div className="text-[11px] text-muted-foreground flex items-center gap-1 mt-1">
-                                <Clock className="w-3 h-3" /> {v.start_time?.substring(0,5)}{v.end_time ? ` - ${v.end_time.substring(0,5)}` : ''}
-                              </div>
-                            )}
-                          </div>
-                          <div className="shrink-0 flex items-center gap-2">
-                            {geoOk ? (
-                              <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50"><CheckCircle2 className="w-3 h-3 mr-1" />GEO OK</Badge>
-                            ) : (
-                              <Badge variant="outline" className="text-red-700 border-red-300 bg-red-50"><XCircle className="w-3 h-3 mr-1" />Sem GEO</Badge>
-                            )}
-                            {!geoOk && addr?.id && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-7 text-xs"
-                                onClick={async () => {
-                                  const lat = prompt("Nova latitude:");
-                                  const lng = prompt("Nova longitude:");
-                                  const reason = prompt("Motivo da correção:") || "Correção manual";
-                                  if (!lat || !lng) return;
-                                  try {
-                                    await updateGeoFn({ data: { addressId: addr.id, latitude: parseFloat(lat), longitude: parseFloat(lng), reason } } as any);
-                                    toast.success("GEO corrigida.");
-                                    await loadFallbackVisits(selectedTechId!);
-                                    await fetchRoutes();
-                                  } catch (err: any) {
-                                    toast.error("Erro: " + err.message);
-                                  }
-                                }}
-                              >
-                                <Edit2 className="w-3 h-3 mr-1" /> Corrigir GEO
-                              </Button>
-                            )}
-                          </div>
+            (() => {
+              const tech = fallbackVisits.technician;
+              const baseAddr: any = Array.isArray(tech?.addresses) ? tech.addresses[0] : tech?.addresses;
+              const visitsWithGeo = (fallbackVisits.visits || []).map((v: any) => {
+                const addr: any = Array.isArray(v.addresses) ? v.addresses[0] : v.addresses;
+                const lat = v.snapshot_latitude ?? addr?.latitude ?? null;
+                const lng = v.snapshot_longitude ?? addr?.longitude ?? null;
+                const hasGeo = lat != null && lng != null;
+                return { v, addr, lat, lng, hasGeo };
+              });
+              const pendingCount = visitsWithGeo.filter((x: any) => !x.hasGeo).length;
+              const mapPoints: any[] = [];
+              if (baseAddr?.latitude != null && baseAddr?.longitude != null) {
+                mapPoints.push({
+                  lat: Number(baseAddr.latitude),
+                  lng: Number(baseAddr.longitude),
+                  label: 'Base',
+                  sequence_number: 0,
+                  status: baseAddr.geocoding_status || 'completed',
+                  type: 'base',
+                  original_address: baseAddr.full_address || 'Base',
+                  technician: tech?.technician_name,
+                });
+              }
+              visitsWithGeo.filter((x: any) => x.hasGeo).forEach((x: any, i: number) => {
+                mapPoints.push({
+                  lat: Number(x.lat),
+                  lng: Number(x.lng),
+                  label: `OS ${x.v.work_order || 'Visita'}`,
+                  sequence_number: i + 1,
+                  status: x.addr?.geocoding_status || 'completed',
+                  type: 'visit',
+                  original_address: x.v.destination_address || x.v.normalized_address || x.addr?.full_address,
+                  technician: tech?.technician_name,
+                });
+              });
+              return (
+                <>
+                  <Card>
+                    <CardHeader className="py-3 flex flex-row items-center justify-between">
+                      <CardTitle className="text-sm font-medium flex items-center gap-2">
+                        <Navigation className="w-4 h-4" /> Mapa — {tech?.technician_name}
+                      </CardTitle>
+                      <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 text-xs">
+                        <AlertCircle className="w-3 h-3 mr-1" /> Rota não calculada
+                      </Badge>
+                    </CardHeader>
+                    <CardContent className="p-0 relative">
+                      <Phase5RouteMap points={mapPoints} />
+                      {mapPoints.filter(p => p.type === 'visit').length === 0 && (
+                        <div className="absolute inset-x-0 bottom-3 mx-3 rounded-md bg-white/95 border border-amber-200 px-3 py-2 text-xs text-amber-900 text-center shadow">
+                          Nenhuma visita com GEO válida para exibir ainda.
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
+                      )}
+                    </CardContent>
+                  </Card>
+
+                  <Card>
+                    <CardHeader className="py-3">
+                      <CardTitle className="text-base flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 text-amber-600" />
+                        Visitas pendentes de GEO ({pendingCount})
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-3">
+                      <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                        Há visitas sem geolocalização. Corrija a GEO para calcular a rota completa.
+                      </div>
+                      {visitsWithGeo.length === 0 ? (
+                        <p className="text-sm text-muted-foreground">Nenhuma visita encontrada para este técnico nesta data.</p>
+                      ) : (
+                        <div className="divide-y border rounded-md">
+                          {visitsWithGeo.map(({ v, addr, hasGeo }: any) => (
+                            <div key={v.id} className="p-3 text-sm flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <div className="font-medium truncate">
+                                  {v.contract_number ? `Contrato ${v.contract_number}` : 'Visita'} · OS {v.work_order || 'S/N'}
+                                </div>
+                                <div className="text-xs text-muted-foreground truncate">
+                                  {v.destination_address || v.normalized_address || addr?.full_address || '---'}
+                                </div>
+                                {v.start_time && (
+                                  <div className="text-[11px] text-muted-foreground flex items-center gap-1 mt-1">
+                                    <Clock className="w-3 h-3" /> {v.start_time?.substring(0,5)}{v.end_time ? ` - ${v.end_time.substring(0,5)}` : ''}
+                                  </div>
+                                )}
+                              </div>
+                              <div className="shrink-0 flex items-center gap-2">
+                                {hasGeo ? (
+                                  <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50"><CheckCircle2 className="w-3 h-3 mr-1" />GEO OK</Badge>
+                                ) : (
+                                  <Badge variant="outline" className="text-red-700 border-red-300 bg-red-50"><XCircle className="w-3 h-3 mr-1" />Sem GEO</Badge>
+                                )}
+                                {!hasGeo && addr?.id && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 text-xs"
+                                    onClick={async () => {
+                                      const lat = prompt("Nova latitude:");
+                                      const lng = prompt("Nova longitude:");
+                                      const reason = prompt("Motivo da correção:") || "Correção manual";
+                                      if (!lat || !lng) return;
+                                      try {
+                                        await updateGeoFn({ data: { addressId: addr.id, latitude: parseFloat(lat), longitude: parseFloat(lng), reason } } as any);
+                                        toast.success("GEO corrigida.");
+                                        await loadFallbackVisits(selectedTechId!);
+                                        await fetchRoutes();
+                                      } catch (err: any) {
+                                        toast.error("Erro: " + err.message);
+                                      }
+                                    }}
+                                  >
+                                    <Edit2 className="w-3 h-3 mr-1" /> Corrigir GEO
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                </>
+              );
+            })()
+
           ) : (
             <>
               {/* Mapa */}
