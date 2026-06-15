@@ -21,7 +21,7 @@ import { updateAddressGeocoding } from "@/lib/api/geocoding.functions";
  * Flag de ativação do recurso experimental.
  * Para desativar, basta setar como false (o botão deixa de renderizar).
  */
-export const ENABLE_EXPERIMENTAL_EXTERNAL_GEO_ASSIST = true;
+export const ENABLE_EXPERIMENTAL_EXTERNAL_GEO_ASSIST = false;
 
 // Área operacional (mesma usada no backend)
 const AREA = { latMin: -1.70, latMax: -1.00, lngMin: -48.80, lngMax: -48.20 };
