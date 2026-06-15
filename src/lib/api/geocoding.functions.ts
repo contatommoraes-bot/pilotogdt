@@ -585,3 +585,63 @@ export const reGeocodeWithCity = createServerFn({ method: "POST" })
     // @ts-ignore
     return processPendingGeocoding({ data: { addressId: data.addressId }, context });
   });
+/**
+ * Tentativa automática extra de geocodificar visitas pendentes (sem GEO)
+ * de um técnico/data. Usa o mesmo fluxo idempotente (getOrCreateAddress +
+ * geocodeWithNominatim) e respeita normalização e área operacional.
+ * NÃO altera normalized_address e NÃO cria duplicate key em addresses.
+ */
+export const retryGeocodePendingForTechnician = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data: { technicianId: string; date: string }) => data)
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+
+    const { data: visits, error } = await supabase
+      .from("operational_visits")
+      .select(`
+        id, address_id, snapshot_latitude, snapshot_longitude,
+        addresses ( id, latitude, longitude, geocoding_status )
+      `)
+      .eq("technician_id", data.technicianId)
+      .eq("registration_date", data.date);
+
+    if (error) throw error;
+
+    // Coletar address_ids pendentes (visita sem snapshot e endereço sem coords válidas)
+    const pendingAddressIds = new Set<string>();
+    for (const v of visits || []) {
+      const hasSnap = v.snapshot_latitude != null && v.snapshot_longitude != null;
+      if (hasSnap) continue;
+      const addr: any = v.addresses;
+      const addrHasGeo = addr && addr.latitude != null && addr.longitude != null;
+      if (addrHasGeo) continue;
+      const id = addr?.id || v.address_id;
+      if (id) pendingAddressIds.add(id);
+    }
+
+    let success = 0;
+    let failed = 0;
+    const total = pendingAddressIds.size;
+
+    for (const addressId of pendingAddressIds) {
+      try {
+        // Resetar status para permitir nova tentativa (não toca em normalized_address)
+        await supabase
+          .from("addresses")
+          .update({ geocoding_status: 'pending' })
+          .eq("id", addressId)
+          .in("geocoding_status", ['failed', 'pending']);
+
+        // @ts-ignore - reaproveita o fluxo padrão de geocodificação
+        const r: any = await processPendingGeocoding({ data: { addressId }, context });
+        if (r?.success) success++;
+        else failed++;
+      } catch (e: any) {
+        console.warn("[retryGeocodePendingForTechnician] Falha em", addressId, e?.message || e);
+        failed++;
+      }
+    }
+
+    return { attempted: total, success, failed };
+  });

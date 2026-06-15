@@ -17,7 +17,7 @@ import {
 
 import { runPhase5Test } from '@/lib/api/phase5-test.functions';
 import { calculateRouteKM } from '@/lib/api/routing.functions';
-import { updateAddressGeocoding, reGeocodeWithCity } from '@/lib/api/geocoding.functions';
+import { updateAddressGeocoding, reGeocodeWithCity, retryGeocodePendingForTechnician } from '@/lib/api/geocoding.functions';
 import { Phase5RouteMap } from '@/components/routing/Phase5RouteMap';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -113,6 +113,8 @@ export default function DailyRoutesPage() {
   const updateGeoFn = useServerFn(updateAddressGeocoding);
   const reGeocodeFn = useServerFn(reGeocodeWithCity);
   const getDayVisitsFn = useServerFn(getTechnicianDayVisits);
+  const retryGeoPendingFn = useServerFn(retryGeocodePendingForTechnician);
+  const [retryingGeo, setRetryingGeo] = useState(false);
 
 
   const fetchRoutes = async () => {
@@ -794,8 +796,34 @@ export default function DailyRoutesPage() {
                         </CardTitle>
                       </CardHeader>
                       <CardContent className="space-y-3">
-                        <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                          Há visitas sem geolocalização. Corrija a GEO para calcular a rota completa.
+                        <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 flex items-start justify-between gap-3">
+                          <span className="flex-1">Há visitas sem geolocalização. Tente a geocodificação automática extra antes de corrigir manualmente.</span>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-8 text-xs shrink-0 border-amber-300 bg-white hover:bg-amber-100"
+                            disabled={retryingGeo || pendingCount === 0}
+                            onClick={async () => {
+                              if (!selectedTechId) return;
+                              setRetryingGeo(true);
+                              const t = toast.loading("Tentando geocodificar pendentes...");
+                              try {
+                                const r: any = await retryGeoPendingFn({ data: { technicianId: selectedTechId, date } } as any);
+                                toast.dismiss(t);
+                                toast.success(`Tentados: ${r.attempted} · OK: ${r.success} · Sem GEO: ${r.failed}`);
+                                await loadFallbackVisits(selectedTechId);
+                                await fetchRoutes();
+                              } catch (err: any) {
+                                toast.dismiss(t);
+                                toast.error("Erro: " + (err?.message || err));
+                              } finally {
+                                setRetryingGeo(false);
+                              }
+                            }}
+                          >
+                            {retryingGeo ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <RefreshCw className="w-3 h-3 mr-1" />}
+                            Tentar geocodificar pendentes
+                          </Button>
                         </div>
                         {visitsWithGeo.length === 0 ? (
                           <p className="text-sm text-muted-foreground">Nenhuma visita encontrada para este técnico nesta data.</p>
