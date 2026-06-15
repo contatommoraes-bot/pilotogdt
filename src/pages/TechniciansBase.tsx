@@ -102,27 +102,25 @@ export default function TechniciansBasePage() {
     if (!selectedTech || !newAddress) return;
     setCreatingAddress(true);
     try {
-      const normalized = newAddress.toUpperCase().trim();
-      const { data: addr, error } = await supabase
-        .from("addresses")
-        .insert({
-          full_address: newAddress,
-          normalized_address: normalized,
-          geocoding_status: 'pending'
-        })
-        .select("id")
-        .single();
-
-      if (error) throw error;
-      
-      await handleLinkAddress(addr.id);
+      const result = await findOrCreateAddressFn({ data: { fullAddress: newAddress } });
+      if (result.reused) {
+        toast.info("Endereço já existia no cadastro. O sistema reutilizou o registro existente.");
+      }
+      await handleLinkAddress(result.id);
       setNewAddress("");
     } catch (err: any) {
-      toast.error("Erro ao criar endereço: " + err.message);
+      // Captura erros de duplicate key (caso ainda escapem) e mostra mensagem amigável
+      const msg = err?.message || String(err);
+      if (msg.includes("duplicate key") || msg.includes("addresses_normalized_address_unique")) {
+        toast.info("Endereço já existia no cadastro. O sistema reutilizou o registro existente.");
+      } else {
+        toast.error("Erro ao criar endereço: " + msg);
+      }
     } finally {
       setCreatingAddress(false);
     }
   }
+
 
   const filteredTechs = techs.filter(t => 
     t.technician_name.toLowerCase().includes(searchTerm.toLowerCase())
