@@ -632,12 +632,85 @@ export default function DailyRoutesPage() {
 
         {/* Detalhe da Rota */}
         <div className="lg:col-span-2 space-y-6">
-          {!routeDetails ? (
+          {!routeDetails && !fallbackVisits ? (
             <Card className="h-[400px] flex items-center justify-center border-dashed">
               <div className="text-center space-y-2">
                 <Navigation className="w-12 h-12 text-slate-200 mx-auto" />
                 <p className="text-muted-foreground">Selecione um técnico para visualizar os detalhes da rota.</p>
               </div>
+            </Card>
+          ) : !routeDetails && fallbackVisits ? (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-600" />
+                  {fallbackVisits.technician?.technician_name} — Visitas pendentes de GEO
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  Este técnico possui base cadastrada, mas há visitas do dia sem geolocalização válida. Corrija a GEO dos atendimentos antes de calcular a rota.
+                </div>
+                {fallbackVisits.visits.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">Nenhuma visita encontrada para este técnico nesta data.</p>
+                ) : (
+                  <div className="divide-y border rounded-md">
+                    {fallbackVisits.visits.map((v: any) => {
+                      const addr: any = Array.isArray(v.addresses) ? v.addresses[0] : v.addresses;
+                      const hasSnap = v.snapshot_latitude != null && v.snapshot_longitude != null;
+                      const hasAddrGeo = addr?.latitude != null && addr?.longitude != null && ['completed', 'manual'].includes(addr?.geocoding_status || '');
+                      const geoOk = hasSnap || hasAddrGeo;
+                      return (
+                        <div key={v.id} className="p-3 text-sm flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="font-medium truncate">
+                              {v.contract_number ? `Contrato ${v.contract_number}` : 'Visita'} · OS {v.work_order || 'S/N'}
+                            </div>
+                            <div className="text-xs text-muted-foreground truncate">
+                              {v.destination_address || v.normalized_address || addr?.full_address || '---'}
+                            </div>
+                            {v.start_time && (
+                              <div className="text-[11px] text-muted-foreground flex items-center gap-1 mt-1">
+                                <Clock className="w-3 h-3" /> {v.start_time?.substring(0,5)}{v.end_time ? ` - ${v.end_time.substring(0,5)}` : ''}
+                              </div>
+                            )}
+                          </div>
+                          <div className="shrink-0 flex items-center gap-2">
+                            {geoOk ? (
+                              <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50"><CheckCircle2 className="w-3 h-3 mr-1" />GEO OK</Badge>
+                            ) : (
+                              <Badge variant="outline" className="text-red-700 border-red-300 bg-red-50"><XCircle className="w-3 h-3 mr-1" />Sem GEO</Badge>
+                            )}
+                            {!geoOk && addr?.id && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 text-xs"
+                                onClick={async () => {
+                                  const lat = prompt("Nova latitude:");
+                                  const lng = prompt("Nova longitude:");
+                                  const reason = prompt("Motivo da correção:") || "Correção manual";
+                                  if (!lat || !lng) return;
+                                  try {
+                                    await updateGeoFn({ data: { addressId: addr.id, latitude: parseFloat(lat), longitude: parseFloat(lng), reason } } as any);
+                                    toast.success("GEO corrigida.");
+                                    await loadFallbackVisits(selectedTechId!);
+                                    await fetchRoutes();
+                                  } catch (err: any) {
+                                    toast.error("Erro: " + err.message);
+                                  }
+                                }}
+                              >
+                                <Edit2 className="w-3 h-3 mr-1" /> Corrigir GEO
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </CardContent>
             </Card>
           ) : (
             <>
