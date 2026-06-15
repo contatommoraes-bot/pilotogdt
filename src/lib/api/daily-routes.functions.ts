@@ -1,6 +1,18 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { internalCalculateRouteKM } from "./routing.functions";
+import { getOrCreateAddress } from "./geocoding.functions";
+
+function normalizeAddress(s: string): string {
+  return (s || "")
+    .toString()
+    .toUpperCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 
 export const listDailyRoutes = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
