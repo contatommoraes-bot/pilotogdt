@@ -46,12 +46,13 @@ export function ExternalGeoAssistButton({ addressId, fullAddress, onSaved }: Pro
   if (!ENABLE_EXPERIMENTAL_EXTERNAL_GEO_ASSIST) return null;
 
   const query = `${fullAddress} coordenada`;
-  const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
 
-  const copyAddress = async () => {
+  const copySearchQuery = async () => {
     try {
-      await navigator.clipboard.writeText(fullAddress);
-      toast.success("Endereço copiado.");
+      await navigator.clipboard.writeText(query);
+      toast.success(
+        "Busca copiada. Cole no navegador, Google Maps ou outra ferramenta externa para localizar a coordenada manualmente."
+      );
     } catch {
       toast.error("Não foi possível copiar.");
     }
