@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Progress } from "@/components/ui/progress";
 import * as XLSX from "xlsx";
 import { supabase } from "@/integrations/supabase/client";
 import { GlobalNavigation } from "@/components/GlobalNavigation";
@@ -103,6 +104,39 @@ function ImportPage() {
   const [consolidationReport, setConsolidationReport] = useState<ConsolidationReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
+  const [consolidationStep, setConsolidationStep] = useState(0);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [consolidationSuccess, setConsolidationSuccess] = useState<string | null>(null);
+  const stepTimerRef = useRef<number | null>(null);
+  const elapsedTimerRef = useRef<number | null>(null);
+
+  const CONSOLIDATION_STEPS = [
+    "Preparando consolidação",
+    "Verificando duplicidades",
+    "Criando/atualizando endereços",
+    "Criando visitas operacionais",
+    "Vinculando OS às visitas",
+    "Finalizando relatório",
+  ];
+
+  // Guard: avisar ao tentar sair da página enquanto consolidando
+  useEffect(() => {
+    if (!consolidating) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [consolidating]);
+
+  // Cleanup timers ao desmontar
+  useEffect(() => {
+    return () => {
+      if (stepTimerRef.current) window.clearInterval(stepTimerRef.current);
+      if (elapsedTimerRef.current) window.clearInterval(elapsedTimerRef.current);
+    };
+  }, []);
 
   async function handleImport(e: React.FormEvent) {
     e.preventDefault();
@@ -175,15 +209,42 @@ function ImportPage() {
   }
 
   async function handleConsolidate() {
+    if (consolidating) return; // bloquear duplo clique
     setConsolidating(true);
     setError(null);
     setConsolidationReport(null);
+    setConsolidationSuccess(null);
+    setConsolidationStep(0);
+    setElapsedMs(0);
+
+    const startedAt = Date.now();
+    elapsedTimerRef.current = window.setInterval(() => {
+      setElapsedMs(Date.now() - startedAt);
+    }, 200);
+
+    // Avança etapas progressivamente (estimativa visual ~1.5s por etapa, para no penúltimo)
+    stepTimerRef.current = window.setInterval(() => {
+      setConsolidationStep((s) => (s < CONSOLIDATION_STEPS.length - 2 ? s + 1 : s));
+    }, 1500);
+
     try {
       const result = await consolidateFn();
       setConsolidationReport(result);
+      setConsolidationStep(CONSOLIDATION_STEPS.length - 1);
+      setConsolidationSuccess(
+        `Consolidação concluída em ${(result.durationMs / 1000).toFixed(2)}s — ${result.totalVisitsCreated} visitas criadas, ${result.totalVisitsReused} reutilizadas.`,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      if (stepTimerRef.current) {
+        window.clearInterval(stepTimerRef.current);
+        stepTimerRef.current = null;
+      }
+      if (elapsedTimerRef.current) {
+        window.clearInterval(elapsedTimerRef.current);
+        elapsedTimerRef.current = null;
+      }
       setConsolidating(false);
     }
   }
@@ -267,13 +328,76 @@ function ImportPage() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <Button 
-              variant="outline" 
-              onClick={handleConsolidate} 
+            <Button
+              variant="outline"
+              onClick={handleConsolidate}
               disabled={consolidating}
             >
               {consolidating ? "Consolidando..." : "Rodar Consolidação (Fase 3)"}
             </Button>
+
+            {(consolidating || consolidationSuccess || (error && consolidationStep > 0)) && (
+              <div className="mt-6 rounded-lg border p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-sm font-medium">
+                    {consolidating
+                      ? "Processando consolidação..."
+                      : error
+                        ? "Consolidação falhou"
+                        : "Consolidação concluída"}
+                  </h4>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    Tempo decorrido: {(elapsedMs / 1000).toFixed(1)}s
+                  </span>
+                </div>
+
+                <Progress
+                  value={
+                    consolidating
+                      ? ((consolidationStep + 1) / CONSOLIDATION_STEPS.length) * 100
+                      : error
+                        ? ((consolidationStep + 1) / CONSOLIDATION_STEPS.length) * 100
+                        : 100
+                  }
+                />
+
+                <ol className="space-y-1 text-sm">
+                  {CONSOLIDATION_STEPS.map((label, i) => {
+                    const done = !consolidating && !error ? true : i < consolidationStep;
+                    const current = consolidating && i === consolidationStep;
+                    return (
+                      <li
+                        key={label}
+                        className={`flex items-center gap-2 ${
+                          done
+                            ? "text-foreground"
+                            : current
+                              ? "text-primary font-medium"
+                              : "text-muted-foreground"
+                        }`}
+                      >
+                        <span className="inline-block w-5 text-center">
+                          {done ? "✓" : current ? "•" : "○"}
+                        </span>
+                        <span>
+                          {i + 1}. {label}
+                          {current && "..."}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ol>
+
+                {consolidating && (
+                  <p className="text-xs text-amber-600">
+                    Não feche ou recarregue esta página enquanto o processo está em andamento.
+                  </p>
+                )}
+                {consolidationSuccess && (
+                  <p className="text-sm font-medium text-green-600">{consolidationSuccess}</p>
+                )}
+              </div>
+            )}
 
             {consolidationReport && (
               <div className="mt-6 space-y-4">
@@ -294,6 +418,10 @@ function ImportPage() {
                   </div>
                 </dl>
               </div>
+            )}
+
+            {error && !consolidating && (
+              <p className="mt-4 text-sm text-destructive">Erro: {error}</p>
             )}
           </CardContent>
         </Card>
