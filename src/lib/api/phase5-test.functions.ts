@@ -113,19 +113,27 @@ export const runPhase5Test = createServerFn({ method: "POST" })
 
     if (techErr) throw new Error(`Erro ao buscar técnico: ${techErr.message}`);
     
-    // Check if base address exists and is complete
+    // Check if base address exists, is geocoded (lat/lng) and has valid status
     const { data: baseAddrRaw } = await supabase
       .from("addresses")
-      .select("id, latitude, longitude, full_address, city, state")
+      .select("id, latitude, longitude, full_address, city, state, geocoding_status")
       .eq("id", tech?.base_address_id || '')
       .maybeSingle();
 
-    if (!tech?.base_address_id || !baseAddrRaw?.city || !baseAddrRaw?.state) {
-      const errorMsg = !tech?.base_address_id 
-        ? "Técnico sem endereço base cadastrado." 
-        : `Base sem endereço completo cadastrado (ID: ${tech.base_address_id}).`;
-      throw new Error(errorMsg);
+    if (!tech?.base_address_id) {
+      throw new Error("Técnico sem endereço base cadastrado. Vá em Cadastro de Base e vincule um endereço a este técnico.");
     }
+    if (!baseAddrRaw) {
+      throw new Error(`Base do técnico aponta para endereço inexistente (ID: ${tech.base_address_id}). Atualize o cadastro.`);
+    }
+    if (baseAddrRaw.latitude == null || baseAddrRaw.longitude == null) {
+      throw new Error(`Base cadastrada mas SEM geolocalização (latitude/longitude vazios). Endereço: "${baseAddrRaw.full_address || tech.base_address_id}". Corrija no Cadastro de Base.`);
+    }
+    const validStatus = ['completed', 'manual'];
+    if (!baseAddrRaw.geocoding_status || !validStatus.includes(baseAddrRaw.geocoding_status)) {
+      throw new Error(`Base com status de geocodificação inválido: "${baseAddrRaw.geocoding_status || 'vazio'}". Esperado: completed ou manual. Corrija/refaça a geocodificação da base no Cadastro de Base.`);
+    }
+
 
     // 3. Garantir address_id e Geocodificação de endereços envolvidos (Base + Visitas)
     for (const v of (initialVisits || [])) {
