@@ -104,6 +104,39 @@ function ImportPage() {
   const [consolidationReport, setConsolidationReport] = useState<ConsolidationReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
+  const [consolidationStep, setConsolidationStep] = useState(0);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [consolidationSuccess, setConsolidationSuccess] = useState<string | null>(null);
+  const stepTimerRef = useRef<number | null>(null);
+  const elapsedTimerRef = useRef<number | null>(null);
+
+  const CONSOLIDATION_STEPS = [
+    "Preparando consolidação",
+    "Verificando duplicidades",
+    "Criando/atualizando endereços",
+    "Criando visitas operacionais",
+    "Vinculando OS às visitas",
+    "Finalizando relatório",
+  ];
+
+  // Guard: avisar ao tentar sair da página enquanto consolidando
+  useEffect(() => {
+    if (!consolidating) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [consolidating]);
+
+  // Cleanup timers ao desmontar
+  useEffect(() => {
+    return () => {
+      if (stepTimerRef.current) window.clearInterval(stepTimerRef.current);
+      if (elapsedTimerRef.current) window.clearInterval(elapsedTimerRef.current);
+    };
+  }, []);
 
   async function handleImport(e: React.FormEvent) {
     e.preventDefault();
