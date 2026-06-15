@@ -56,16 +56,26 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
     const { data: routesOnDate, error: routesError } = await routesQuery;
     if (routesError) throw routesError;
 
-    // Buscar técnicos com visitas na data
+    // Buscar técnicos com visitas na data (com info para contagem de GEO)
     const { data: visitsOnDate } = await supabase
       .from('operational_visits')
-      .select('technician_id')
+      .select(`
+        id, technician_id, snapshot_latitude, snapshot_longitude,
+        addresses ( latitude, longitude, geocoding_status )
+      `)
       .eq('registration_date', data.date);
-    
-    const techIdsWithVisits = [...new Set(visitsOnDate?.map(v => v.technician_id) || [])];
-    
-    // Filtrar techs pelo ID se necessário ou se tiverem visitas/rotas
-    // (Poderia ser um filtro de cidade aqui se a coluna existisse)
+
+    const visitsByTech = new Map<string, { count: number; pending: number }>();
+    (visitsOnDate || []).forEach((v: any) => {
+      const cur = visitsByTech.get(v.technician_id) || { count: 0, pending: 0 };
+      cur.count += 1;
+      const addr: any = Array.isArray(v.addresses) ? v.addresses[0] : v.addresses;
+      const hasSnapshot = v.snapshot_latitude != null && v.snapshot_longitude != null;
+      const hasAddrGeo = addr && addr.latitude != null && addr.longitude != null && ['completed', 'manual'].includes(addr.geocoding_status || '');
+      if (!hasSnapshot && !hasAddrGeo) cur.pending += 1;
+      visitsByTech.set(v.technician_id, cur);
+    });
+    const techIdsWithVisits = Array.from(visitsByTech.keys());
 
     const results = techs
       .filter(t => {
@@ -86,6 +96,7 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
         if (hasBaseId && hasBaseGeo && validStatus) baseStatus = 'OK';
         else if (hasBaseId && !hasBaseGeo) baseStatus = 'NO_GEO';
 
+        const vStats = visitsByTech.get(tech.id) || { count: 0, pending: 0 };
         return {
           technician_id: tech.id,
           technician_name: tech.technician_name,
@@ -97,8 +108,10 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
           has_geocoding_failures: route?.has_geocoding_failures || false,
           has_geocoding_warnings: route?.has_geocoding_warnings || false,
           total_km: route?.total_km || 0,
-          total_visits: route?.total_operational_visits || 0,
+          total_visits: route?.total_operational_visits || vStats.count || 0,
           total_visits_found: route?.total_visits_found || 0,
+          visits_count: vStats.count,
+          visits_geo_pending: vStats.pending,
 
           updated_at: route?.updated_at || null,
           approved_at: route?.approved_at || null,
@@ -107,6 +120,32 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
       });
 
     return results;
+  });
+
+export const getTechnicianDayVisits = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data: { technicianId: string; date: string }) => data)
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+    const { data: tech } = await supabase
+      .from('technicians')
+      .select(`id, technician_name, base_address_id, addresses!technicians_base_address_id_fkey(full_address, latitude, longitude, geocoding_status)`)
+      .eq('id', data.technicianId)
+      .single();
+
+    const { data: visits, error } = await supabase
+      .from('operational_visits')
+      .select(`
+        id, work_order, contract_number, destination_address, normalized_address,
+        start_time, end_time, snapshot_latitude, snapshot_longitude, address_id,
+        addresses ( id, full_address, latitude, longitude, geocoding_status )
+      `)
+      .eq('technician_id', data.technicianId)
+      .eq('registration_date', data.date)
+      .order('start_time', { ascending: true });
+
+    if (error) throw error;
+    return { technician: tech, visits: visits || [] };
   });
 
 export const getRouteDetails = createServerFn({ method: "GET" })

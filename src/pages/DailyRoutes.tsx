@@ -11,7 +11,8 @@ import {
   reorderWaypoints,
   updateWaypointGeo,
   addManualStop,
-  reopenRoute
+  reopenRoute,
+  getTechnicianDayVisits
 } from '@/lib/api/daily-routes.functions';
 
 import { runPhase5Test } from '@/lib/api/phase5-test.functions';
@@ -73,6 +74,8 @@ export default function DailyRoutesPage() {
   const [baseFilter, setBaseFilter] = useState<'ALL' | 'OK' | 'NO_BASE' | 'NO_GEO'>('ALL');
   const [selectedRoute, setSelectedRoute] = useState<any>(null);
   const [routeDetails, setRouteDetails] = useState<any>(null);
+  const [fallbackVisits, setFallbackVisits] = useState<any>(null); // { technician, visits } quando não há rota
+  const [selectedTechId, setSelectedTechId] = useState<string | null>(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [recalculating, setRecalculating] = useState(false);
   
@@ -109,6 +112,7 @@ export default function DailyRoutesPage() {
   const calculateKmFn = useServerFn(calculateRouteKM);
   const updateGeoFn = useServerFn(updateAddressGeocoding);
   const reGeocodeFn = useServerFn(reGeocodeWithCity);
+  const getDayVisitsFn = useServerFn(getTechnicianDayVisits);
 
 
   const fetchRoutes = async () => {
@@ -127,44 +131,70 @@ export default function DailyRoutesPage() {
     fetchRoutes();
   }, [date]);
 
+  const loadFallbackVisits = async (technicianId: string) => {
+    try {
+      const data = await getDayVisitsFn({ data: { technicianId, date } });
+      setFallbackVisits(data);
+    } catch (err: any) {
+      toast.error("Erro ao carregar visitas: " + err.message);
+    }
+  };
+
   const handleOpenRoute = async (routeId: string | null, technicianId: string) => {
-    if (!routeId) {
-      // Bloqueia técnicos sem base válida antes de chamar a função de processamento
-      const tech = routes.find(r => r.technician_id === technicianId);
-      if (tech && tech.base_status !== 'OK') {
-        toast.error(
-          tech.base_status === 'NO_BASE'
-            ? 'Este técnico possui visitas no dia, mas ainda não tem base cadastrada. Cadastre a base antes de calcular o deslocamento.'
-            : 'A base deste técnico está cadastrada, mas sem geolocalização válida. Atualize a base antes de calcular.'
-        );
-        return;
-      }
-      // Processar rota se não existir
-      const loadingToast = toast.loading("Processando rota pela primeira vez...");
+    setSelectedTechId(technicianId);
+    const tech = routes.find(r => r.technician_id === technicianId);
+
+    // Base inválida → bloqueia tudo
+    if (tech && tech.base_status !== 'OK') {
+      toast.error(
+        tech.base_status === 'NO_BASE'
+          ? 'Este técnico não possui base cadastrada. Cadastre a base antes de abrir o painel.'
+          : 'A base deste técnico está cadastrada, mas sem geolocalização válida. Atualize a base antes de continuar.'
+      );
+      setRouteDetails(null);
+      setFallbackVisits(null);
+      return;
+    }
+
+    // Se já existe rota, abre detalhes normalmente
+    if (routeId) {
+      setLoadingDetails(true);
+      setSelectedRoute(routeId);
+      setPendingReorder(false);
+      setFallbackVisits(null);
       try {
-        const result = await runProcessFn({ data: { technicianId, date } }) as any;
-        if (result && 'routeId' in result && result.routeId) {
-          await handleOpenRoute(result.routeId, technicianId);
-          fetchRoutes();
-        }
+        const details = await getDetailsFn({ data: { routeId } });
+        setRouteDetails(details);
       } catch (err: any) {
-        toast.error("Erro ao processar: " + err.message);
+        toast.error("Erro ao carregar detalhes: " + err.message);
       } finally {
-        toast.dismiss(loadingToast);
+        setLoadingDetails(false);
       }
       return;
     }
 
-    setLoadingDetails(true);
-    setSelectedRoute(routeId);
-    setPendingReorder(false);
+    // Sem rota: se houver visitas pendentes de GEO, exibir painel de visitas em vez de tentar processar
+    if (tech && (tech.visits_geo_pending || 0) > 0) {
+      setRouteDetails(null);
+      setSelectedRoute(null);
+      toast.info("Este técnico possui base cadastrada, mas há visitas do dia sem geolocalização válida. Corrija a GEO dos atendimentos antes de calcular a rota.");
+      await loadFallbackVisits(technicianId);
+      return;
+    }
+
+    // Sem rota e sem pendência GEO: processar pela primeira vez
+    const loadingToast = toast.loading("Processando rota pela primeira vez...");
     try {
-      const details = await getDetailsFn({ data: { routeId } });
-      setRouteDetails(details);
+      const result = await runProcessFn({ data: { technicianId, date } }) as any;
+      if (result && 'routeId' in result && result.routeId) {
+        await handleOpenRoute(result.routeId, technicianId);
+        fetchRoutes();
+      }
     } catch (err: any) {
-      toast.error("Erro ao carregar detalhes: " + err.message);
+      toast.error("Erro ao processar: " + err.message);
+      await loadFallbackVisits(technicianId);
     } finally {
-      setLoadingDetails(false);
+      toast.dismiss(loadingToast);
     }
   };
 
@@ -381,6 +411,14 @@ export default function DailyRoutesPage() {
     return <Badge variant="outline" className="text-red-700 border-red-300 bg-red-50"><XCircle className="w-3 h-3 mr-1" />Sem base</Badge>;
   };
 
+  const getVisitsBadge = (count?: number, pending?: number) => {
+    const c = count || 0;
+    const p = pending || 0;
+    if (c === 0) return null;
+    if (p === 0) return <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50">Visitas GEO OK ({c})</Badge>;
+    return <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50"><AlertCircle className="w-3 h-3 mr-1" />Visitas GEO pendente ({p}/{c})</Badge>;
+  };
+
   const visibleRoutes = useMemo(() => {
     if (baseFilter === 'ALL') return routes;
     return routes.filter(r => r.base_status === baseFilter);
@@ -407,23 +445,23 @@ export default function DailyRoutesPage() {
 
   // Resumo do dia (deriva de `routes`)
   const summary = useMemo(() => {
-    const withVisits = routes.filter(r => r.status !== 'NO_VISITS');
+    const withVisits = routes.filter(r => (r.visits_count || 0) > 0);
     const calculated = routes.filter(r => ['CALCULATED', 'LOCKED'].includes(r.status));
     const locked = routes.filter(r => r.status === 'LOCKED');
-    const pendingGeo = routes.filter(r => r.status === 'PENDING' || r.has_geocoding_failures);
+    const techsPendingGeo = routes.filter(r => (r.visits_geo_pending || 0) > 0);
     const totalKm = routes.reduce((acc, r) => acc + (Number(r.total_km) || 0), 0);
-    const totalVisits = routes.reduce((acc, r) => acc + (Number(r.total_visits) || 0), 0);
-    const totalVisitsFound = routes.reduce((acc, r) => acc + (Number(r.total_visits_found) || 0), 0);
+    const totalVisits = routes.reduce((acc, r) => acc + (Number(r.visits_count) || 0), 0);
+    const visitsPending = routes.reduce((acc, r) => acc + (Number(r.visits_geo_pending) || 0), 0);
     const avgKm = calculated.length > 0 ? totalKm / calculated.length : 0;
     return {
       techsWithVisits: withVisits.length,
       calculated: calculated.length,
       locked: locked.length,
-      pendingGeo: pendingGeo.length,
+      techsPendingGeo: techsPendingGeo.length,
       totalKm,
       avgKm,
       totalVisits,
-      visitsPending: Math.max(0, totalVisits - totalVisitsFound),
+      visitsPending,
     };
   }, [routes]);
 
@@ -477,13 +515,13 @@ export default function DailyRoutesPage() {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {[
               { label: 'Técnicos com visita', value: summary.techsWithVisits, color: 'text-slate-900' },
-              { label: 'Rotas calculadas', value: summary.calculated, color: 'text-blue-600' },
-              { label: 'Rotas aprovadas/bloqueadas', value: summary.locked, color: 'text-green-600' },
-              { label: 'Pendentes de GEO', value: summary.pendingGeo, color: 'text-amber-600' },
-              { label: 'KM total no dia', value: `${summary.totalKm.toFixed(2)} km`, color: 'text-slate-900' },
-              { label: 'Média KM/técnico', value: `${summary.avgKm.toFixed(2)} km`, color: 'text-slate-900' },
               { label: 'Total de visitas', value: summary.totalVisits, color: 'text-slate-900' },
               { label: 'Visitas com pendência GEO', value: summary.visitsPending, color: 'text-red-600' },
+              { label: 'Técnicos com pendência GEO', value: summary.techsPendingGeo, color: 'text-amber-600' },
+              { label: 'Rotas calculadas', value: summary.calculated, color: 'text-blue-600' },
+              { label: 'Rotas aprovadas/bloqueadas', value: summary.locked, color: 'text-green-600' },
+              { label: 'KM total no dia', value: `${summary.totalKm.toFixed(2)} km`, color: 'text-slate-900' },
+              { label: 'Média KM/técnico', value: `${summary.avgKm.toFixed(2)} km`, color: 'text-slate-900' },
             ].map((c) => (
               <div key={c.label} className="rounded-md border bg-white px-3 py-2">
                 <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{c.label}</div>
@@ -494,66 +532,6 @@ export default function DailyRoutesPage() {
         </CardContent>
       </Card>
 
-      {/* KM por Técnico */}
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base flex items-center gap-2">
-            <Navigation className="w-4 h-4" /> KM por Técnico
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="p-0">
-          {routes.filter(r => r.status !== 'NO_VISITS').length === 0 ? (
-            <div className="text-center py-6 text-sm text-muted-foreground">
-              Nenhum técnico com movimento nesta data.
-            </div>
-          ) : (
-            <ul className="divide-y">
-              {[...visibleRoutes]
-                .filter(r => r.status !== 'NO_VISITS')
-                .sort((a, b) => (Number(b.total_km) || 0) - (Number(a.total_km) || 0))
-                .map((r) => {
-                  const baseInvalid = r.base_status !== 'OK';
-                  return (
-                  <li
-                    key={r.technician_id}
-                    className={`flex items-center justify-between gap-3 border-l-4 px-4 py-2 hover:bg-slate-50 ${getRowStatusColor(r)} ${baseInvalid ? 'opacity-90' : 'cursor-pointer'}`}
-                    onClick={() => !baseInvalid && handleOpenRoute(r.route_id, r.technician_id)}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="font-medium text-sm truncate flex items-center gap-2">
-                        {r.technician_name}
-                        {getBaseBadge(r.base_status)}
-                      </div>
-                      <div className="text-xs text-muted-foreground">
-                        {(Number(r.total_km) || 0).toFixed(2)} km · {r.total_visits_found || 0}/{r.total_visits || 0} visitas
-                      </div>
-                      {baseInvalid && (
-                        <div className="mt-1 text-[11px] text-red-700 flex items-center gap-2 flex-wrap">
-                          <span>
-                            {r.base_status === 'NO_BASE'
-                              ? 'Este técnico possui visitas, mas ainda não tem base cadastrada.'
-                              : 'Base cadastrada, mas sem geolocalização válida.'}
-                          </span>
-                          <Link
-                            to="/technicians-base"
-                            onClick={(e) => e.stopPropagation()}
-                            className="underline text-blue-700 hover:text-blue-900"
-                          >
-                            Cadastrar base
-                          </Link>
-                        </div>
-                      )}
-                    </div>
-                    <div className="shrink-0 flex flex-col items-end gap-1">
-                      {getStatusBadge(r.status, r.has_geocoding_failures, r.has_geocoding_warnings)}
-                    </div>
-                  </li>
-                  );
-                })}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
 
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -612,6 +590,7 @@ export default function DailyRoutesPage() {
                         <div className="font-medium text-sm flex items-center gap-2 flex-wrap">
                           {r.technician_name}
                           {getBaseBadge(r.base_status)}
+                          {getVisitsBadge(r.visits_count, r.visits_geo_pending)}
                         </div>
                         <div className="text-[10px] text-muted-foreground flex items-center gap-1">
                           <MapPin className="w-3 h-3" /> {r.base_full_address || 'Base não cadastrada'}
@@ -628,6 +607,11 @@ export default function DailyRoutesPage() {
                             >
                               Cadastrar base
                             </Link>
+                          </div>
+                        )}
+                        {!baseInvalid && (r.visits_geo_pending || 0) > 0 && (
+                          <div className="mt-1 text-[11px] text-amber-700">
+                            Há visitas sem GEO. Abra o técnico para corrigir antes de calcular a rota.
                           </div>
                         )}
                       </TableCell>
@@ -648,12 +632,85 @@ export default function DailyRoutesPage() {
 
         {/* Detalhe da Rota */}
         <div className="lg:col-span-2 space-y-6">
-          {!routeDetails ? (
+          {!routeDetails && !fallbackVisits ? (
             <Card className="h-[400px] flex items-center justify-center border-dashed">
               <div className="text-center space-y-2">
                 <Navigation className="w-12 h-12 text-slate-200 mx-auto" />
                 <p className="text-muted-foreground">Selecione um técnico para visualizar os detalhes da rota.</p>
               </div>
+            </Card>
+          ) : !routeDetails && fallbackVisits ? (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-600" />
+                  {fallbackVisits.technician?.technician_name} — Visitas pendentes de GEO
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  Este técnico possui base cadastrada, mas há visitas do dia sem geolocalização válida. Corrija a GEO dos atendimentos antes de calcular a rota.
+                </div>
+                {fallbackVisits.visits.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">Nenhuma visita encontrada para este técnico nesta data.</p>
+                ) : (
+                  <div className="divide-y border rounded-md">
+                    {fallbackVisits.visits.map((v: any) => {
+                      const addr: any = Array.isArray(v.addresses) ? v.addresses[0] : v.addresses;
+                      const hasSnap = v.snapshot_latitude != null && v.snapshot_longitude != null;
+                      const hasAddrGeo = addr?.latitude != null && addr?.longitude != null && ['completed', 'manual'].includes(addr?.geocoding_status || '');
+                      const geoOk = hasSnap || hasAddrGeo;
+                      return (
+                        <div key={v.id} className="p-3 text-sm flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="font-medium truncate">
+                              {v.contract_number ? `Contrato ${v.contract_number}` : 'Visita'} · OS {v.work_order || 'S/N'}
+                            </div>
+                            <div className="text-xs text-muted-foreground truncate">
+                              {v.destination_address || v.normalized_address || addr?.full_address || '---'}
+                            </div>
+                            {v.start_time && (
+                              <div className="text-[11px] text-muted-foreground flex items-center gap-1 mt-1">
+                                <Clock className="w-3 h-3" /> {v.start_time?.substring(0,5)}{v.end_time ? ` - ${v.end_time.substring(0,5)}` : ''}
+                              </div>
+                            )}
+                          </div>
+                          <div className="shrink-0 flex items-center gap-2">
+                            {geoOk ? (
+                              <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50"><CheckCircle2 className="w-3 h-3 mr-1" />GEO OK</Badge>
+                            ) : (
+                              <Badge variant="outline" className="text-red-700 border-red-300 bg-red-50"><XCircle className="w-3 h-3 mr-1" />Sem GEO</Badge>
+                            )}
+                            {!geoOk && addr?.id && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 text-xs"
+                                onClick={async () => {
+                                  const lat = prompt("Nova latitude:");
+                                  const lng = prompt("Nova longitude:");
+                                  const reason = prompt("Motivo da correção:") || "Correção manual";
+                                  if (!lat || !lng) return;
+                                  try {
+                                    await updateGeoFn({ data: { addressId: addr.id, latitude: parseFloat(lat), longitude: parseFloat(lng), reason } } as any);
+                                    toast.success("GEO corrigida.");
+                                    await loadFallbackVisits(selectedTechId!);
+                                    await fetchRoutes();
+                                  } catch (err: any) {
+                                    toast.error("Erro: " + err.message);
+                                  }
+                                }}
+                              >
+                                <Edit2 className="w-3 h-3 mr-1" /> Corrigir GEO
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </CardContent>
             </Card>
           ) : (
             <>
