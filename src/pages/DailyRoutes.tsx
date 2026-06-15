@@ -411,6 +411,14 @@ export default function DailyRoutesPage() {
     return <Badge variant="outline" className="text-red-700 border-red-300 bg-red-50"><XCircle className="w-3 h-3 mr-1" />Sem base</Badge>;
   };
 
+  const getVisitsBadge = (count?: number, pending?: number) => {
+    const c = count || 0;
+    const p = pending || 0;
+    if (c === 0) return null;
+    if (p === 0) return <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50">Visitas GEO OK ({c})</Badge>;
+    return <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50"><AlertCircle className="w-3 h-3 mr-1" />Visitas GEO pendente ({p}/{c})</Badge>;
+  };
+
   const visibleRoutes = useMemo(() => {
     if (baseFilter === 'ALL') return routes;
     return routes.filter(r => r.base_status === baseFilter);
