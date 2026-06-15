@@ -851,27 +851,37 @@ export default function DailyRoutesPage() {
                                     <Badge variant="outline" className="text-red-700 border-red-300 bg-red-50"><XCircle className="w-3 h-3 mr-1" />Sem GEO</Badge>
                                   )}
                                   {!hasGeo && addr?.id && (
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      className="h-7 text-xs"
-                                      onClick={async () => {
-                                        const lat = prompt("Nova latitude:");
-                                        const lng = prompt("Nova longitude:");
-                                        const reason = prompt("Motivo da correção:") || "Correção manual";
-                                        if (!lat || !lng) return;
-                                        try {
-                                          await updateGeoFn({ data: { addressId: addr.id, latitude: parseFloat(lat), longitude: parseFloat(lng), reason, status: 'manual', isManual: true } } as any);
-                                          toast.success("GEO corrigida.");
+                                    <>
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-7 text-xs"
+                                        onClick={async () => {
+                                          const lat = prompt("Nova latitude:");
+                                          const lng = prompt("Nova longitude:");
+                                          const reason = prompt("Motivo da correção:") || "Correção manual";
+                                          if (!lat || !lng) return;
+                                          try {
+                                            await updateGeoFn({ data: { addressId: addr.id, latitude: parseFloat(lat), longitude: parseFloat(lng), reason, status: 'manual', isManual: true } } as any);
+                                            toast.success("GEO corrigida.");
+                                            await loadFallbackVisits(selectedTechId!);
+                                            await fetchRoutes();
+                                          } catch (err: any) {
+                                            toast.error("Erro: " + err.message);
+                                          }
+                                        }}
+                                      >
+                                        <Edit2 className="w-3 h-3 mr-1" /> Corrigir GEO
+                                      </Button>
+                                      <ExternalGeoAssistButton
+                                        addressId={addr.id}
+                                        fullAddress={v.destination_address || v.normalized_address || addr?.full_address || ''}
+                                        onSaved={async () => {
                                           await loadFallbackVisits(selectedTechId!);
                                           await fetchRoutes();
-                                        } catch (err: any) {
-                                          toast.error("Erro: " + err.message);
-                                        }
-                                      }}
-                                    >
-                                      <Edit2 className="w-3 h-3 mr-1" /> Corrigir GEO
-                                    </Button>
+                                        }}
+                                      />
+                                    </>
                                   )}
                                 </div>
                               </div>
