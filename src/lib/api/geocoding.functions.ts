@@ -318,6 +318,30 @@ export async function getOrCreateAddress(
 }
 
 /**
+ * Server fn público: busca-ou-cria um endereço (idempotente).
+ * Substitui inserts diretos em addresses feitos pelo frontend.
+ */
+export const findOrCreateAddress = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data: { fullAddress: string }) => data)
+  .handler(async ({ data, context }) => {
+    const normalized = (data.fullAddress || "")
+      .toString()
+      .toUpperCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!normalized) throw new Error("Endereço vazio.");
+    const result = await getOrCreateAddress(
+      context.supabase,
+      normalized,
+      data.fullAddress,
+    );
+    return { id: result.id, created: result.created, reused: !result.created };
+  });
+
+/**
  * Processa a geocodificação pendente de um endereço.
  */
 export const processPendingGeocoding = createServerFn({ method: "POST" })

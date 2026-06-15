@@ -77,6 +77,8 @@ export default function DailyRoutesPage() {
   
   // Edit State
   const [isEditing, setIsEditing] = useState(false);
+  const [pendingReorder, setPendingReorder] = useState(false);
+  const [savingReorder, setSavingReorder] = useState(false);
   const [geoModalOpen, setGeoModalOpen] = useState(false);
   const [selectedWaypoint, setSelectedWaypoint] = useState<any>(null);
   const [newLat, setNewLat] = useState("");
@@ -144,6 +146,7 @@ export default function DailyRoutesPage() {
 
     setLoadingDetails(true);
     setSelectedRoute(routeId);
+    setPendingReorder(false);
     try {
       const details = await getDetailsFn({ data: { routeId } });
       setRouteDetails(details);
@@ -239,27 +242,67 @@ export default function DailyRoutesPage() {
     }
   };
 
-  const handleMove = async (waypointId: string, direction: 'up' | 'down') => {
+  const handleMove = (waypointId: string, direction: 'up' | 'down') => {
+    if (!routeDetails?.waypoints) return;
     const currentWps = [...routeDetails.waypoints];
-    const index = currentWps.findIndex(w => w.id === waypointId);
+    const index = currentWps.findIndex((w: any) => w.id === waypointId);
     if (index === -1) return;
-    
-    if (direction === 'up' && index > 0) {
-      [currentWps[index], currentWps[index-1]] = [currentWps[index-1], currentWps[index]];
-    } else if (direction === 'down' && index < currentWps.length - 1) {
-      [currentWps[index], currentWps[index+1]] = [currentWps[index+1], currentWps[index]];
-    } else {
+
+    const target = currentWps[index];
+    // Bases não podem ser movidas
+    if (target.waypoint_type === 'BASE_START' || target.waypoint_type === 'BASE_END') {
+      toast.error("BASE INÍCIO e BASE FIM não podem ser reordenados.");
       return;
     }
 
-    const updated = currentWps.map((w, i) => ({ id: w.id, sequence_number: i + 1 }));
+    const swapIndex = direction === 'up' ? index - 1 : index + 1;
+    if (swapIndex < 0 || swapIndex >= currentWps.length) return;
+    const swapTarget = currentWps[swapIndex];
+    // Não permitir cruzar com uma base
+    if (swapTarget.waypoint_type === 'BASE_START' || swapTarget.waypoint_type === 'BASE_END') {
+      toast.error("Não é possível mover um ponto para antes da BASE INÍCIO ou depois da BASE FIM.");
+      return;
+    }
+
+    [currentWps[index], currentWps[swapIndex]] = [currentWps[swapIndex], currentWps[index]];
+    // Renumerar sequence_number na ordem visual
+    const reseq = currentWps.map((w: any, i: number) => ({ ...w, sequence_number: i + 1 }));
+    setRouteDetails({ ...routeDetails, waypoints: reseq });
+    setPendingReorder(true);
+  };
+
+  const handleSaveReorder = async () => {
+    if (!selectedRoute || !routeDetails?.waypoints) return;
+    setSavingReorder(true);
+    const loadingToast = toast.loading("Salvando nova sequência...");
     try {
+      const updated = routeDetails.waypoints.map((w: any, i: number) => ({
+        id: w.id,
+        sequence_number: i + 1,
+      }));
       await reorderWpFn({ data: { routeId: selectedRoute, waypoints: updated } });
-      handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
+      toast.success("Sequência salva. Recalcule o KM com a nova ordem antes de aprovar.");
+      setPendingReorder(false);
+      setIsEditing(false);
+      await handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
     } catch (err: any) {
-      toast.error("Erro ao reordenar: " + err.message);
+      toast.error("Erro ao salvar reordenação: " + err.message);
+    } finally {
+      setSavingReorder(false);
+      toast.dismiss(loadingToast);
     }
   };
+
+  const handleCancelEdit = async () => {
+    if (pendingReorder) {
+      if (!confirm("Você tem alterações de ordem não salvas. Descartar?")) return;
+      // Recarregar do servidor para descartar mudanças locais
+      await handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
+    }
+    setPendingReorder(false);
+    setIsEditing(false);
+  };
+
 
   const handleRecalculate = async () => {
     if (!selectedRoute) return;
@@ -762,13 +805,34 @@ export default function DailyRoutesPage() {
                               <Button className="w-full flex items-center gap-2" variant="outline" onClick={() => setStopModalOpen(true)}>
                                 <PlusCircle className="w-4 h-4" /> Adicionar Parada
                               </Button>
-                              <Button className="w-full flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white" onClick={() => setIsEditing(false)}>
-                                <Save className="w-4 h-4" /> Salvar Alterações
+                              <Button
+                                className="w-full flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white"
+                                onClick={async () => {
+                                  if (pendingReorder) {
+                                    await handleSaveReorder();
+                                  } else {
+                                    setIsEditing(false);
+                                  }
+                                }}
+                                disabled={savingReorder}
+                              >
+                                <Save className="w-4 h-4" />
+                                {savingReorder
+                                  ? "Salvando..."
+                                  : pendingReorder
+                                    ? "Salvar Alterações"
+                                    : "Concluir Edição"}
                               </Button>
-                              <Button className="w-full flex items-center gap-2" variant="ghost" onClick={() => setIsEditing(false)}>
+                              {pendingReorder && (
+                                <p className="text-[10px] text-amber-600 text-center">
+                                  Sequência alterada — clique em Salvar para persistir. Depois recalcule o KM.
+                                </p>
+                              )}
+                              <Button className="w-full flex items-center gap-2" variant="ghost" onClick={handleCancelEdit}>
                                 <X className="w-4 h-4" /> Cancelar Edição
                               </Button>
                             </>
+
                           ) : (
                             <>
                               <Button 
