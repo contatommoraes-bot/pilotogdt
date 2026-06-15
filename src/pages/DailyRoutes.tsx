@@ -563,6 +563,24 @@ export default function DailyRoutesPage() {
             <CardTitle className="text-lg flex items-center gap-2">
               <Filter className="w-4 h-4" /> Filtros e Técnicos
             </CardTitle>
+            <div className="flex flex-wrap gap-1 pt-2">
+              {([
+                { id: 'ALL', label: 'Todos' },
+                { id: 'OK', label: 'Com base válida' },
+                { id: 'NO_BASE', label: 'Sem base' },
+                { id: 'NO_GEO', label: 'Base sem GEO' },
+              ] as const).map(f => (
+                <Button
+                  key={f.id}
+                  size="sm"
+                  variant={baseFilter === f.id ? 'default' : 'outline'}
+                  className="h-7 text-xs"
+                  onClick={() => setBaseFilter(f.id)}
+                >
+                  {f.label}
+                </Button>
+              ))}
+            </div>
           </CardHeader>
           <CardContent className="p-0">
             <div className="max-h-[700px] overflow-y-auto">
@@ -575,33 +593,53 @@ export default function DailyRoutesPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {routes.length === 0 && !loading && (
+                  {visibleRoutes.length === 0 && !loading && (
                     <TableRow>
                       <TableCell colSpan={3} className="text-center py-10 text-muted-foreground">
-                        Nenhuma visita ou rota encontrada nesta data.
+                        Nenhum técnico para este filtro nesta data.
                       </TableCell>
                     </TableRow>
                   )}
-                  {routes.map((r) => (
-                    <TableRow 
-                      key={r.technician_id} 
-                      className={`cursor-pointer hover:bg-slate-50 ${selectedRoute === r.route_id ? 'bg-blue-50 border-l-4 border-l-blue-500' : ''}`}
-                      onClick={() => handleOpenRoute(r.route_id, r.technician_id)}
+                  {visibleRoutes.map((r) => {
+                    const baseInvalid = r.base_status !== 'OK';
+                    return (
+                    <TableRow
+                      key={r.technician_id}
+                      className={`hover:bg-slate-50 ${selectedRoute === r.route_id ? 'bg-blue-50 border-l-4 border-l-blue-500' : ''} ${baseInvalid ? '' : 'cursor-pointer'}`}
+                      onClick={() => !baseInvalid && handleOpenRoute(r.route_id, r.technician_id)}
                     >
                       <TableCell>
-                        <div className="font-medium text-sm">{r.technician_name}</div>
-                        <div className="text-[10px] text-muted-foreground flex items-center gap-1">
-                          <MapPin className="w-3 h-3" /> {r.city || 'Belém/Ananindeua'}
+                        <div className="font-medium text-sm flex items-center gap-2 flex-wrap">
+                          {r.technician_name}
+                          {getBaseBadge(r.base_status)}
                         </div>
+                        <div className="text-[10px] text-muted-foreground flex items-center gap-1">
+                          <MapPin className="w-3 h-3" /> {r.base_full_address || 'Base não cadastrada'}
+                        </div>
+                        {baseInvalid && (
+                          <div className="mt-1 text-[11px] text-red-700">
+                            {r.base_status === 'NO_BASE'
+                              ? 'Sem base cadastrada.'
+                              : 'Base sem GEO.'}{' '}
+                            <Link
+                              to="/technicians-base"
+                              onClick={(e) => e.stopPropagation()}
+                              className="underline text-blue-700 hover:text-blue-900"
+                            >
+                              Cadastrar base
+                            </Link>
+                          </div>
+                        )}
                       </TableCell>
                       <TableCell>
                         {getStatusBadge(r.status, r.has_geocoding_failures, r.has_geocoding_warnings)}
                       </TableCell>
                       <TableCell className="text-right">
-                        <ChevronRight className="w-4 h-4 text-slate-400" />
+                        {baseInvalid ? <XCircle className="w-4 h-4 text-red-400" /> : <ChevronRight className="w-4 h-4 text-slate-400" />}
                       </TableCell>
                     </TableRow>
-                  ))}
+                    );
+                  })}
                 </TableBody>
               </Table>
             </div>
