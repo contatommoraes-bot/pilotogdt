@@ -375,21 +375,34 @@ export const addManualStop = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { supabase } = context;
 
-    // 1. Criar ou vincular address (simplificado: cria um novo para a parada manual)
-    const { data: addr, error: addrErr } = await supabase
-      .from('addresses')
-      .insert({
-        normalized_address: data.address,
-        full_address: data.address,
-        latitude: data.latitude,
-        longitude: data.longitude,
-        geocoding_status: 'manual',
-        manual_correction: true
-      })
-      .select()
-      .single();
-    
-    if (addrErr) throw addrErr;
+    // 1. Buscar ou criar endereço (idempotente) — evita duplicate key
+    const normalized = normalizeAddress(data.address);
+    const masterAddr = await getOrCreateAddress(
+      supabase,
+      normalized,
+      data.address,
+    );
+
+    // Se acabamos de criar (ou existia sem coords), garantir lat/lng informados manualmente
+    if (
+      data.latitude != null &&
+      data.longitude != null &&
+      (masterAddr.created || masterAddr.latitude == null || masterAddr.longitude == null)
+    ) {
+      await supabase
+        .from('addresses')
+        .update({
+          latitude: data.latitude,
+          longitude: data.longitude,
+          geocoding_status: 'manual',
+          manual_correction: true,
+          last_geocoded_at: new Date().toISOString(),
+        })
+        .eq('id', masterAddr.id);
+    }
+    const addr = { id: masterAddr.id };
+
+
 
     // 2. Criar operational_visit tipo manual_stop
     const { data: visit, error: visitErr } = await supabase
