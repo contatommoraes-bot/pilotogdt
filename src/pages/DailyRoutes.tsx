@@ -74,6 +74,8 @@ export default function DailyRoutesPage() {
   const [baseFilter, setBaseFilter] = useState<'ALL' | 'OK' | 'NO_BASE' | 'NO_GEO'>('ALL');
   const [selectedRoute, setSelectedRoute] = useState<any>(null);
   const [routeDetails, setRouteDetails] = useState<any>(null);
+  const [fallbackVisits, setFallbackVisits] = useState<any>(null); // { technician, visits } quando não há rota
+  const [selectedTechId, setSelectedTechId] = useState<string | null>(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [recalculating, setRecalculating] = useState(false);
   
