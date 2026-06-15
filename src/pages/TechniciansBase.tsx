@@ -213,6 +213,8 @@ export default function TechniciansBasePage() {
                             </Button>
                           </div>
                         </div>
+                          );
+                        })()}
                       </div>
                     ) : (
                       <p className="text-xs text-amber-600 bg-amber-50 p-2 rounded flex items-center gap-2">
