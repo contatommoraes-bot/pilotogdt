@@ -804,13 +804,34 @@ export default function DailyRoutesPage() {
                               <Button className="w-full flex items-center gap-2" variant="outline" onClick={() => setStopModalOpen(true)}>
                                 <PlusCircle className="w-4 h-4" /> Adicionar Parada
                               </Button>
-                              <Button className="w-full flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white" onClick={() => setIsEditing(false)}>
-                                <Save className="w-4 h-4" /> Salvar Alterações
+                              <Button
+                                className="w-full flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white"
+                                onClick={async () => {
+                                  if (pendingReorder) {
+                                    await handleSaveReorder();
+                                  } else {
+                                    setIsEditing(false);
+                                  }
+                                }}
+                                disabled={savingReorder}
+                              >
+                                <Save className="w-4 h-4" />
+                                {savingReorder
+                                  ? "Salvando..."
+                                  : pendingReorder
+                                    ? "Salvar Alterações"
+                                    : "Concluir Edição"}
                               </Button>
-                              <Button className="w-full flex items-center gap-2" variant="ghost" onClick={() => setIsEditing(false)}>
+                              {pendingReorder && (
+                                <p className="text-[10px] text-amber-600 text-center">
+                                  Sequência alterada — clique em Salvar para persistir. Depois recalcule o KM.
+                                </p>
+                              )}
+                              <Button className="w-full flex items-center gap-2" variant="ghost" onClick={handleCancelEdit}>
                                 <X className="w-4 h-4" /> Cancelar Edição
                               </Button>
                             </>
+
                           ) : (
                             <>
                               <Button 
