@@ -179,16 +179,21 @@ export default function TechniciansBasePage() {
                             {tech.addresses?.full_address}
                           </span>
                         </div>
+                        {(() => {
+                          const a = tech.addresses;
+                          const hasGeo = a?.latitude != null && a?.longitude != null && (a?.geocoding_status === 'completed' || a?.geocoding_status === 'manual');
+                          return (
                         <div className="flex flex-wrap gap-3 text-[10px] items-center">
                           <span className={`px-1.5 py-0.5 rounded uppercase font-bold ${
-                            tech.addresses?.geocoding_status === 'failed' ? 'bg-red-100 text-red-700' : 
-                            tech.addresses?.geocoding_status === 'manual' ? 'bg-blue-100 text-blue-700' : 
-                            'bg-green-100 text-green-700'
+                            hasGeo && a?.geocoding_status === 'manual' ? 'bg-blue-100 text-blue-700' :
+                            hasGeo ? 'bg-green-100 text-green-700' :
+                            a?.geocoding_status === 'failed' ? 'bg-red-100 text-red-700' :
+                            'bg-amber-100 text-amber-700'
                           }`}>
-                            {tech.addresses?.geocoding_status || 'Pendente'}
+                            {hasGeo ? `Base OK (${a?.geocoding_status})` : `Base sem GEO (${a?.geocoding_status || 'pendente'})`}
                           </span>
-                          <span className="text-muted-foreground">LAT: {tech.addresses?.latitude?.toFixed(6) || '---'}</span>
-                          <span className="text-muted-foreground">LNG: {tech.addresses?.longitude?.toFixed(6) || '---'}</span>
+                          <span className="text-muted-foreground">LAT: {a?.latitude != null ? Number(a.latitude).toFixed(6) : '---'}</span>
+                          <span className="text-muted-foreground">LNG: {a?.longitude != null ? Number(a.longitude).toFixed(6) : '---'}</span>
                           
                           <div className="flex gap-2 ml-auto">
                             <Button 
@@ -208,6 +213,8 @@ export default function TechniciansBasePage() {
                             </Button>
                           </div>
                         </div>
+                          );
+                        })()}
                       </div>
                     ) : (
                       <p className="text-xs text-amber-600 bg-amber-50 p-2 rounded flex items-center gap-2">
