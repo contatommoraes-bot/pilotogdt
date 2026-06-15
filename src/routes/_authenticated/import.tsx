@@ -195,22 +195,10 @@ function ImportPage() {
 
   return (
     <div className="min-h-screen bg-background">
-      <header className="border-b">
-        <div className="mx-auto flex max-w-4xl items-center justify-between px-6 py-4">
-          <h1 className="text-lg font-semibold">GDT v2 — Importação</h1>
-          <div className="flex items-center gap-2">
-            <Link to="/technicians-base">
-              <Button variant="outline" size="sm">Cadastro de Base</Button>
-            </Link>
-            <Link to="/phase5-test">
-              <Button variant="outline" size="sm">Teste Fase 5</Button>
-            </Link>
-            <Button variant="ghost" size="sm" onClick={handleSignOut}>Sair</Button>
-          </div>
-        </div>
-      </header>
+      <GlobalNavigation />
 
       <main className="mx-auto max-w-4xl space-y-6 px-6 py-8">
+        <h1 className="text-2xl font-bold tracking-tight">Importação</h1>
         <Card>
           <CardHeader>
             <CardTitle>Importar planilha Connect/TOA</CardTitle>
