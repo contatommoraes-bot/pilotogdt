@@ -534,7 +534,14 @@ export const updateAddressGeocoding = createServerFn({ method: "POST" })
       geo_source: 'manual_correction_v5'
     }).eq("address_id", data.addressId);
 
-    if (error) throw error;
+    if (error) {
+      const msg = (error as any)?.message || String(error);
+      if (msg.includes("duplicate key") || msg.includes("addresses_normalized_address_unique")) {
+        console.warn("[updateAddressGeocoding] Ignorando conflito de unicidade em addresses:", msg);
+      } else {
+        throw error;
+      }
+    }
     return { success: true };
   });
 
