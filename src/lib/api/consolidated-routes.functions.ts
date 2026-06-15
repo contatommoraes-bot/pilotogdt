@@ -104,7 +104,7 @@ export const getConsolidatedRoutes = createServerFn({ method: "GET" })
       const techName = (r as any).technicians?.technician_name ?? "—";
       const { km, source } = effectiveKm(r);
       const isLocked = r.status === "LOCKED";
-      const isPending = r.status === "PENDING" || r.status === "DRAFT" || r.status === "READY_FOR_CALCULATION";
+      const isPending = (r.status as string) === "PENDING" || r.status === "DRAFT" || r.status === "READY_FOR_CALCULATION";
 
       let entry = byTech.get(techId);
       if (!entry) {
