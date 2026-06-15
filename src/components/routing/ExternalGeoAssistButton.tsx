@@ -46,12 +46,13 @@ export function ExternalGeoAssistButton({ addressId, fullAddress, onSaved }: Pro
   if (!ENABLE_EXPERIMENTAL_EXTERNAL_GEO_ASSIST) return null;
 
   const query = `${fullAddress} coordenada`;
-  const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
 
-  const copyAddress = async () => {
+  const copySearchQuery = async () => {
     try {
-      await navigator.clipboard.writeText(fullAddress);
-      toast.success("Endereço copiado.");
+      await navigator.clipboard.writeText(query);
+      toast.success(
+        "Busca copiada. Cole no navegador, Google Maps ou outra ferramenta externa para localizar a coordenada manualmente."
+      );
     } catch {
       toast.error("Não foi possível copiar.");
     }
@@ -95,13 +96,13 @@ export function ExternalGeoAssistButton({ addressId, fullAddress, onSaved }: Pro
     <>
       <Button
         size="sm"
-        variant="outline"
-        className="h-7 text-xs"
+        variant="ghost"
+        className="h-7 text-xs text-muted-foreground"
         onClick={() => setOpen(true)}
-        title="Pesquisa externa de coordenada (Experimental)"
+        title="Copiar busca externa (Experimental)"
       >
-        <Globe className="w-3 h-3 mr-1" />
-        Pesquisar coordenada externa
+        <Copy className="w-3 h-3 mr-1" />
+        Copiar busca externa
       </Button>
 
       <Dialog open={open} onOpenChange={setOpen}>
@@ -125,16 +126,13 @@ export function ExternalGeoAssistButton({ addressId, fullAddress, onSaved }: Pro
             </div>
 
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" onClick={copyAddress}>
-                <Copy className="w-3 h-3 mr-1" /> Copiar endereço
+              <Button size="sm" variant="outline" onClick={copySearchQuery}>
+                <Copy className="w-3 h-3 mr-1" /> Copiar busca pronta
               </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => window.open(searchUrl, "_blank", "noopener,noreferrer")}
-              >
-                <ExternalLink className="w-3 h-3 mr-1" /> Abrir busca externa
-              </Button>
+            </div>
+
+            <div className="text-xs text-muted-foreground">
+              Busca a copiar: <span className="font-mono">{query}</span>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
