@@ -26,7 +26,10 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
       .select(`
         id,
         technician_name,
-        base_address_id
+        base_address_id,
+        addresses!technicians_base_address_id_fkey (
+          id, latitude, longitude, geocoding_status, full_address
+        )
       `)
       .order('technician_name');
 
