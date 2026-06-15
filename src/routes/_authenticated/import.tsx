@@ -209,15 +209,42 @@ function ImportPage() {
   }
 
   async function handleConsolidate() {
+    if (consolidating) return; // bloquear duplo clique
     setConsolidating(true);
     setError(null);
     setConsolidationReport(null);
+    setConsolidationSuccess(null);
+    setConsolidationStep(0);
+    setElapsedMs(0);
+
+    const startedAt = Date.now();
+    elapsedTimerRef.current = window.setInterval(() => {
+      setElapsedMs(Date.now() - startedAt);
+    }, 200);
+
+    // Avança etapas progressivamente (estimativa visual ~1.5s por etapa, para no penúltimo)
+    stepTimerRef.current = window.setInterval(() => {
+      setConsolidationStep((s) => (s < CONSOLIDATION_STEPS.length - 2 ? s + 1 : s));
+    }, 1500);
+
     try {
       const result = await consolidateFn();
       setConsolidationReport(result);
+      setConsolidationStep(CONSOLIDATION_STEPS.length - 1);
+      setConsolidationSuccess(
+        `Consolidação concluída em ${(result.durationMs / 1000).toFixed(2)}s — ${result.totalVisitsCreated} visitas criadas, ${result.totalVisitsReused} reutilizadas.`,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      if (stepTimerRef.current) {
+        window.clearInterval(stepTimerRef.current);
+        stepTimerRef.current = null;
+      }
+      if (elapsedTimerRef.current) {
+        window.clearInterval(elapsedTimerRef.current);
+        elapsedTimerRef.current = null;
+      }
       setConsolidating(false);
     }
   }
