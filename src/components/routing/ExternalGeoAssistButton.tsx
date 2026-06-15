@@ -96,13 +96,13 @@ export function ExternalGeoAssistButton({ addressId, fullAddress, onSaved }: Pro
     <>
       <Button
         size="sm"
-        variant="outline"
-        className="h-7 text-xs"
+        variant="ghost"
+        className="h-7 text-xs text-muted-foreground"
         onClick={() => setOpen(true)}
-        title="Pesquisa externa de coordenada (Experimental)"
+        title="Copiar busca externa (Experimental)"
       >
-        <Globe className="w-3 h-3 mr-1" />
-        Pesquisar coordenada externa
+        <Copy className="w-3 h-3 mr-1" />
+        Copiar busca externa
       </Button>
 
       <Dialog open={open} onOpenChange={setOpen}>
