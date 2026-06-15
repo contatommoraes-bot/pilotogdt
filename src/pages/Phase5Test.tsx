@@ -10,6 +10,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Loader2, CheckCircle2, XCircle, MapPin, Navigation, AlertCircle, RefreshCw } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { GlobalNavigation } from '@/components/GlobalNavigation';
 import { toast } from 'sonner';
 
 export default function Phase5TestPage() {
@@ -75,7 +76,9 @@ export default function Phase5TestPage() {
   };
 
   return (
-    <div className="container mx-auto py-10 px-4 space-y-8">
+    <div className="min-h-screen bg-background">
+      <GlobalNavigation />
+      <div className="container mx-auto py-10 px-4 space-y-8">
       <header className="space-y-2">
         <h1 className="text-3xl font-bold tracking-tight">Teste Operacional: Fase 5</h1>
         <p className="text-muted-foreground">
@@ -531,6 +534,7 @@ export default function Phase5TestPage() {
           </div>
         </div>
       )}
+    </div>
     </div>
   );
 }
