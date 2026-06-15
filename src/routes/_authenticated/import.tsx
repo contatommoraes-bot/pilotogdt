@@ -328,13 +328,76 @@ function ImportPage() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <Button 
-              variant="outline" 
-              onClick={handleConsolidate} 
+            <Button
+              variant="outline"
+              onClick={handleConsolidate}
               disabled={consolidating}
             >
               {consolidating ? "Consolidando..." : "Rodar Consolidação (Fase 3)"}
             </Button>
+
+            {(consolidating || consolidationSuccess || (error && consolidationStep > 0)) && (
+              <div className="mt-6 rounded-lg border p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-sm font-medium">
+                    {consolidating
+                      ? "Processando consolidação..."
+                      : error
+                        ? "Consolidação falhou"
+                        : "Consolidação concluída"}
+                  </h4>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    Tempo decorrido: {(elapsedMs / 1000).toFixed(1)}s
+                  </span>
+                </div>
+
+                <Progress
+                  value={
+                    consolidating
+                      ? ((consolidationStep + 1) / CONSOLIDATION_STEPS.length) * 100
+                      : error
+                        ? ((consolidationStep + 1) / CONSOLIDATION_STEPS.length) * 100
+                        : 100
+                  }
+                />
+
+                <ol className="space-y-1 text-sm">
+                  {CONSOLIDATION_STEPS.map((label, i) => {
+                    const done = !consolidating && !error ? true : i < consolidationStep;
+                    const current = consolidating && i === consolidationStep;
+                    return (
+                      <li
+                        key={label}
+                        className={`flex items-center gap-2 ${
+                          done
+                            ? "text-foreground"
+                            : current
+                              ? "text-primary font-medium"
+                              : "text-muted-foreground"
+                        }`}
+                      >
+                        <span className="inline-block w-5 text-center">
+                          {done ? "✓" : current ? "•" : "○"}
+                        </span>
+                        <span>
+                          {i + 1}. {label}
+                          {current && "..."}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ol>
+
+                {consolidating && (
+                  <p className="text-xs text-amber-600">
+                    Não feche ou recarregue esta página enquanto o processo está em andamento.
+                  </p>
+                )}
+                {consolidationSuccess && (
+                  <p className="text-sm font-medium text-green-600">{consolidationSuccess}</p>
+                )}
+              </div>
+            )}
 
             {consolidationReport && (
               <div className="mt-6 space-y-4">
@@ -355,6 +418,10 @@ function ImportPage() {
                   </div>
                 </dl>
               </div>
+            )}
+
+            {error && !consolidating && (
+              <p className="mt-4 text-sm text-destructive">Erro: {error}</p>
             )}
           </CardContent>
         </Card>
