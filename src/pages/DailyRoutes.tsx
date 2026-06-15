@@ -1,5 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useServerFn } from "@tanstack/react-start";
+import { Link } from "@tanstack/react-router";
+import { Home, Upload, Users, FlaskConical, Info, TrendingUp } from "lucide-react";
 import { 
   listDailyRoutes, 
   getRouteDetails, 
