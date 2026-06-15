@@ -70,10 +70,9 @@ export const Phase5RouteMap: React.FC<Phase5RouteMapProps> = ({ points, geometry
     let decodedPath: [number, number][] = [];
     if (geometry) {
         decodedPath = polyline.decode(geometry) as [number, number][];
-    } else {
-        // Fallback: draw straight lines between waypoints
-        decodedPath = validPoints.map(p => [p.lat, p.lng] as [number, number]);
     }
+    // Sem geometry => não desenhamos linha alguma. Mostrar apenas marcadores
+    // para deixar claro que a rota ainda não foi calculada via OSRM.
 
     return (
         <div className="h-[500px] w-full rounded-lg overflow-hidden border shadow-sm relative z-0">
@@ -138,13 +137,14 @@ export const Phase5RouteMap: React.FC<Phase5RouteMapProps> = ({ points, geometry
                     ) : null
                 ))}
 
-                <Polyline 
-                    positions={decodedPath} 
-                    color="#3b82f6" 
-                    weight={4} 
-                    opacity={0.6}
-                    dashArray={geometry ? "" : "10, 10"}
-                />
+                {geometry && decodedPath.length > 1 && (
+                    <Polyline
+                        positions={decodedPath}
+                        color="#3b82f6"
+                        weight={4}
+                        opacity={0.6}
+                    />
+                )}
             </MapContainer>
         </div>
     );

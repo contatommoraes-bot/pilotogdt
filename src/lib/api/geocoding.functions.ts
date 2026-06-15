@@ -409,28 +409,40 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
         }
       }
 
+      // IMPORTANTE: nunca alteramos normalized_address em UPDATE para evitar
+      // violar a unique constraint addresses_normalized_address_unique quando
+      // a recomputação coincide com outro endereço já existente.
+      const updatePayload: any = {
+        latitude: coords.lat,
+        longitude: coords.lng,
+        lat: coords.lat,
+        lng: coords.lng,
+        geocoding_status: status,
+        last_geocoded_at: new Date().toISOString(),
+        audit_query: coords.query_used,
+        geocoding_query: coords.query_used,
+        geocoding_city: coords.city_used,
+        nominatim_city: coords.nominatim_city,
+        geocoding_details: coords.nominatim_details,
+        full_geocode_address: coords.full_geocode_address,
+        last_error: status === 'GEO_SUSPEITA' ? `Cidade divergente: Excel=${excelCity} | Nominatim=${nomCity}` : null,
+      };
+
       const { error: updateErr } = await supabase
         .from("addresses")
-        .update({
-          latitude: coords.lat,
-          longitude: coords.lng,
-          lat: coords.lat, 
-          lng: coords.lng,
-          geocoding_status: status,
-          last_geocoded_at: new Date().toISOString(),
-          audit_query: coords.query_used,
-          geocoding_query: coords.query_used,
-          geocoding_city: coords.city_used,
-          nominatim_city: coords.nominatim_city,
-          geocoding_details: coords.nominatim_details,
-          full_geocode_address: coords.full_geocode_address,
-          normalized_address: coords.normalized_street ? `${coords.normalized_street}, ${addr.house_number || ''}, ${addr.neighborhood || ''}, ${coords.city_used || addr.city || ''}, ${addr.state || ''}`.replace(/,\s*,/g, ',').trim() : undefined,
-          last_error: status === 'GEO_SUSPEITA' ? `Cidade divergente: Excel=${excelCity} | Nominatim=${nomCity}` : null 
-        })
+        .update(updatePayload)
         .eq("id", data.addressId);
 
-
-      if (updateErr) throw updateErr;
+      if (updateErr) {
+        // Se ainda assim ocorrer violação de unicidade (qualquer fluxo legado),
+        // tratamos como sucesso parcial e logamos, em vez de derrubar o fluxo.
+        const msg = (updateErr as any)?.message || String(updateErr);
+        if (msg.includes("duplicate key") || msg.includes("addresses_normalized_address_unique")) {
+          console.warn("[processPendingGeocoding] Ignorando conflito de unicidade em addresses:", msg);
+        } else {
+          throw updateErr;
+        }
+      }
 
       // Global sync: update all operational_visits that use this address
       await supabase.from("operational_visits").update({
@@ -522,7 +534,14 @@ export const updateAddressGeocoding = createServerFn({ method: "POST" })
       geo_source: 'manual_correction_v5'
     }).eq("address_id", data.addressId);
 
-    if (error) throw error;
+    if (error) {
+      const msg = (error as any)?.message || String(error);
+      if (msg.includes("duplicate key") || msg.includes("addresses_normalized_address_unique")) {
+        console.warn("[updateAddressGeocoding] Ignorando conflito de unicidade em addresses:", msg);
+      } else {
+        throw error;
+      }
+    }
     return { success: true };
   });
 

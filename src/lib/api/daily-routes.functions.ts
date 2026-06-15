@@ -97,6 +97,22 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
         else if (hasBaseId && !hasBaseGeo) baseStatus = 'NO_GEO';
 
         const vStats = visitsByTech.get(tech.id) || { count: 0, pending: 0 };
+
+        // Status derivado quando ainda não há rota persistida:
+        //  - NO_VISITS: nenhuma visita no dia
+        //  - PENDING_GEO: visitas com GEO pendentes (bloqueia cálculo)
+        //  - READY_FOR_CALCULATION: base OK + visitas com GEO OK + sem rota
+        let derivedStatus: string;
+        if (route?.status) {
+          derivedStatus = route.status;
+        } else if (!hasVisits) {
+          derivedStatus = 'NO_VISITS';
+        } else if (vStats.pending > 0 || baseStatus !== 'OK') {
+          derivedStatus = 'PENDING_GEO';
+        } else {
+          derivedStatus = 'READY_FOR_CALCULATION';
+        }
+
         return {
           technician_id: tech.id,
           technician_name: tech.technician_name,
@@ -104,7 +120,7 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
           base_status: baseStatus,
           base_full_address: baseAddr?.full_address || null,
           route_id: route?.id || null,
-          status: route?.status || (hasVisits ? 'PENDING' : 'NO_VISITS'),
+          status: derivedStatus,
           has_geocoding_failures: route?.has_geocoding_failures || false,
           has_geocoding_warnings: route?.has_geocoding_warnings || false,
           total_km: route?.total_km || 0,
