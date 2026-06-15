@@ -11,7 +11,8 @@ import {
   reorderWaypoints,
   updateWaypointGeo,
   addManualStop,
-  reopenRoute
+  reopenRoute,
+  getTechnicianDayVisits
 } from '@/lib/api/daily-routes.functions';
 
 import { runPhase5Test } from '@/lib/api/phase5-test.functions';
