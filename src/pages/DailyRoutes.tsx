@@ -113,6 +113,8 @@ export default function DailyRoutesPage() {
   const updateGeoFn = useServerFn(updateAddressGeocoding);
   const reGeocodeFn = useServerFn(reGeocodeWithCity);
   const getDayVisitsFn = useServerFn(getTechnicianDayVisits);
+  const retryGeoPendingFn = useServerFn(retryGeocodePendingForTechnician);
+  const [retryingGeo, setRetryingGeo] = useState(false);
 
 
   const fetchRoutes = async () => {
