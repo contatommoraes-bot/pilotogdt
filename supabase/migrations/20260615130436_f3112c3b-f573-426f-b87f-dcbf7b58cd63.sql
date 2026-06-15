@@ -1,0 +1,14 @@
+ALTER FUNCTION public.fn_enforce_route_lock() SET search_path = public;
+ALTER FUNCTION public.fn_check_route_lock_on_waypoints() SET search_path = public;
+ALTER FUNCTION public.fn_fill_visit_snapshot() SET search_path = public;
+ALTER FUNCTION public.format_full_address_v2(p_endereco text, p_numero text, p_bairro text, p_cidade text, p_uf text, p_cep text) SET search_path = public;
+ALTER FUNCTION public.fn_fill_route_base_snapshot() SET search_path = public;
+ALTER FUNCTION public.backfill_address_coords_to_visits(p_address_id uuid, p_lat double precision, p_lng double precision) SET search_path = public;
+ALTER FUNCTION public.extract_door_number(raw_numero text) SET search_path = public;
+ALTER FUNCTION public.extract_neighborhood_from_number(raw_numero text) SET search_path = public;
+ALTER FUNCTION public.parse_excel_number(p_numero_raw text) SET search_path = public;
+ALTER FUNCTION public.execute_global_backfill() SET search_path = public;
+ALTER FUNCTION public.fn_backfill_visit_snapshots() SET search_path = public;
+ALTER FUNCTION public.fn_enforce_visit_snapshot_immutability() SET search_path = public;
+ALTER FUNCTION public.get_global_audit_stats() SET search_path = public;
+ALTER FUNCTION public.detect_city_from_address(p_full_address text) SET search_path = public;
