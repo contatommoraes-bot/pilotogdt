@@ -120,18 +120,19 @@ export const runPhase5Test = createServerFn({ method: "POST" })
       .eq("id", tech?.base_address_id || '')
       .maybeSingle();
 
+    const techLabel = `[id=${data.technicianId} | nome=${tech?.technician_name || 'desconhecido'} | base_address_id=${tech?.base_address_id || 'NULL'}]`;
     if (!tech?.base_address_id) {
-      throw new Error("Técnico sem endereço base cadastrado. Vá em Cadastro de Base e vincule um endereço a este técnico.");
+      throw new Error(`Técnico SEM base vinculada. ${techLabel}. Vá em Cadastro de Base e vincule um endereço a este técnico.`);
     }
     if (!baseAddrRaw) {
-      throw new Error(`Base do técnico aponta para endereço inexistente (ID: ${tech.base_address_id}). Atualize o cadastro.`);
+      throw new Error(`Base do técnico aponta para endereço inexistente. ${techLabel}.`);
     }
     if (baseAddrRaw.latitude == null || baseAddrRaw.longitude == null) {
-      throw new Error(`Base cadastrada mas SEM geolocalização (latitude/longitude vazios). Endereço: "${baseAddrRaw.full_address || tech.base_address_id}". Corrija no Cadastro de Base.`);
+      throw new Error(`Base SEM geolocalização (lat/lng vazios). ${techLabel}. Endereço: "${baseAddrRaw.full_address || ''}".`);
     }
     const validStatus = ['completed', 'manual'];
     if (!baseAddrRaw.geocoding_status || !validStatus.includes(baseAddrRaw.geocoding_status)) {
-      throw new Error(`Base com status de geocodificação inválido: "${baseAddrRaw.geocoding_status || 'vazio'}". Esperado: completed ou manual. Corrija/refaça a geocodificação da base no Cadastro de Base.`);
+      throw new Error(`Base com geocoding_status inválido: "${baseAddrRaw.geocoding_status || 'vazio'}" (esperado completed|manual). ${techLabel}.`);
     }
 
 
