@@ -90,6 +90,23 @@ export const getConsolidatedRoutes = createServerFn({ method: "GET" })
     const { data: rows, error } = await q;
     if (error) throw error;
 
+    // Fallback: count visits from route_waypoints (active VISIT waypoints)
+    // when routes.total_visits_found is null/0 but waypoints exist.
+    const routeIds = (rows || []).map((r: any) => r.id);
+    const wpCountByRoute = new Map<string, number>();
+    if (routeIds.length > 0) {
+      const { data: wps, error: wpErr } = await supabase
+        .from("route_waypoints")
+        .select("route_id, operational_visit_id, is_excluded")
+        .in("route_id", routeIds)
+        .eq("is_excluded", false)
+        .not("operational_visit_id", "is", null);
+      if (wpErr) throw wpErr;
+      for (const w of wps || []) {
+        wpCountByRoute.set(w.route_id, (wpCountByRoute.get(w.route_id) || 0) + 1);
+      }
+    }
+
     const byTech = new Map<string, TechnicianSummary>();
     let totalKm = 0;
     let approvedKm = 0;
@@ -128,14 +145,22 @@ export const getConsolidatedRoutes = createServerFn({ method: "GET" })
         byTech.set(techId, entry);
       }
 
+      const dbFound = Number(r.total_visits_found || 0);
+      const dbTotal = Number(r.total_operational_visits || 0);
+      const wpCount = wpCountByRoute.get(r.id) || 0;
+      // Fallback: when total_visits_found is null/0, use active waypoint count
+      const visitsFound = dbFound > 0 ? dbFound : wpCount;
+      // Total visits: prefer DB value; if 0 but waypoints exist, use waypoint count
+      const visitsTotalRow = dbTotal > 0 ? dbTotal : wpCount;
+
       entry.days.push({
         route_id: r.id,
         route_date: r.route_date,
         status: r.status,
         km,
         km_source: source,
-        total_visits: Number(r.total_operational_visits || 0),
-        total_visits_found: Number(r.total_visits_found || 0),
+        total_visits: visitsTotalRow,
+        total_visits_found: visitsFound,
         has_geocoding_failures: !!r.has_geocoding_failures,
         has_geocoding_warnings: !!r.has_geocoding_warnings,
       });
@@ -143,8 +168,8 @@ export const getConsolidatedRoutes = createServerFn({ method: "GET" })
       entry.routes_total += 1;
       entry.days_with_route += 1;
       entry.total_km += km;
-      entry.total_visits += Number(r.total_operational_visits || 0);
-      entry.total_visits_found += Number(r.total_visits_found || 0);
+      entry.total_visits += visitsTotalRow;
+      entry.total_visits_found += visitsFound;
       if (isLocked) {
         entry.routes_locked += 1;
         entry.approved_km += km;
@@ -158,7 +183,7 @@ export const getConsolidatedRoutes = createServerFn({ method: "GET" })
       if (r.has_geocoding_failures) { entry.routes_geo_failures += 1; routesGeoFail += 1; }
 
       totalKm += km;
-      visitsTotal += Number(r.total_operational_visits || 0);
+      visitsTotal += visitsTotalRow;
     }
 
     const list = Array.from(byTech.values()).map((t) => {
