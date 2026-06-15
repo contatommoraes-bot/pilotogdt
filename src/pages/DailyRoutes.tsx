@@ -515,13 +515,13 @@ export default function DailyRoutesPage() {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {[
               { label: 'Técnicos com visita', value: summary.techsWithVisits, color: 'text-slate-900' },
-              { label: 'Rotas calculadas', value: summary.calculated, color: 'text-blue-600' },
-              { label: 'Rotas aprovadas/bloqueadas', value: summary.locked, color: 'text-green-600' },
-              { label: 'Pendentes de GEO', value: summary.pendingGeo, color: 'text-amber-600' },
-              { label: 'KM total no dia', value: `${summary.totalKm.toFixed(2)} km`, color: 'text-slate-900' },
-              { label: 'Média KM/técnico', value: `${summary.avgKm.toFixed(2)} km`, color: 'text-slate-900' },
               { label: 'Total de visitas', value: summary.totalVisits, color: 'text-slate-900' },
               { label: 'Visitas com pendência GEO', value: summary.visitsPending, color: 'text-red-600' },
+              { label: 'Técnicos com pendência GEO', value: summary.techsPendingGeo, color: 'text-amber-600' },
+              { label: 'Rotas calculadas', value: summary.calculated, color: 'text-blue-600' },
+              { label: 'Rotas aprovadas/bloqueadas', value: summary.locked, color: 'text-green-600' },
+              { label: 'KM total no dia', value: `${summary.totalKm.toFixed(2)} km`, color: 'text-slate-900' },
+              { label: 'Média KM/técnico', value: `${summary.avgKm.toFixed(2)} km`, color: 'text-slate-900' },
             ].map((c) => (
               <div key={c.label} className="rounded-md border bg-white px-3 py-2">
                 <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{c.label}</div>
@@ -532,66 +532,6 @@ export default function DailyRoutesPage() {
         </CardContent>
       </Card>
 
-      {/* KM por Técnico */}
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base flex items-center gap-2">
-            <Navigation className="w-4 h-4" /> KM por Técnico
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="p-0">
-          {routes.filter(r => r.status !== 'NO_VISITS').length === 0 ? (
-            <div className="text-center py-6 text-sm text-muted-foreground">
-              Nenhum técnico com movimento nesta data.
-            </div>
-          ) : (
-            <ul className="divide-y">
-              {[...visibleRoutes]
-                .filter(r => r.status !== 'NO_VISITS')
-                .sort((a, b) => (Number(b.total_km) || 0) - (Number(a.total_km) || 0))
-                .map((r) => {
-                  const baseInvalid = r.base_status !== 'OK';
-                  return (
-                  <li
-                    key={r.technician_id}
-                    className={`flex items-center justify-between gap-3 border-l-4 px-4 py-2 hover:bg-slate-50 ${getRowStatusColor(r)} ${baseInvalid ? 'opacity-90' : 'cursor-pointer'}`}
-                    onClick={() => !baseInvalid && handleOpenRoute(r.route_id, r.technician_id)}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="font-medium text-sm truncate flex items-center gap-2">
-                        {r.technician_name}
-                        {getBaseBadge(r.base_status)}
-                      </div>
-                      <div className="text-xs text-muted-foreground">
-                        {(Number(r.total_km) || 0).toFixed(2)} km · {r.total_visits_found || 0}/{r.total_visits || 0} visitas
-                      </div>
-                      {baseInvalid && (
-                        <div className="mt-1 text-[11px] text-red-700 flex items-center gap-2 flex-wrap">
-                          <span>
-                            {r.base_status === 'NO_BASE'
-                              ? 'Este técnico possui visitas, mas ainda não tem base cadastrada.'
-                              : 'Base cadastrada, mas sem geolocalização válida.'}
-                          </span>
-                          <Link
-                            to="/technicians-base"
-                            onClick={(e) => e.stopPropagation()}
-                            className="underline text-blue-700 hover:text-blue-900"
-                          >
-                            Cadastrar base
-                          </Link>
-                        </div>
-                      )}
-                    </div>
-                    <div className="shrink-0 flex flex-col items-end gap-1">
-                      {getStatusBadge(r.status, r.has_geocoding_failures, r.has_geocoding_warnings)}
-                    </div>
-                  </li>
-                  );
-                })}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
 
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
