@@ -17,7 +17,7 @@ import {
 
 import { runPhase5Test } from '@/lib/api/phase5-test.functions';
 import { calculateRouteKM } from '@/lib/api/routing.functions';
-import { updateAddressGeocoding, reGeocodeWithCity } from '@/lib/api/geocoding.functions';
+import { updateAddressGeocoding, reGeocodeWithCity, retryGeocodePendingForTechnician } from '@/lib/api/geocoding.functions';
 import { Phase5RouteMap } from '@/components/routing/Phase5RouteMap';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
