@@ -676,43 +676,97 @@ export default function DailyRoutesPage() {
                   technician: tech?.technician_name,
                 });
               });
+              const isReadyForCalculation = pendingCount === 0 && visitsWithGeo.length > 0;
               return (
                 <>
-                  {/* Bloco explicativo: rota ainda não calculada */}
-                  <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 flex items-start gap-3">
-                    <AlertCircle className="w-5 h-5 mt-0.5 shrink-0" />
-                    <div className="flex-1 space-y-2">
-                      <div>
-                        <strong>Rota ainda não calculada.</strong>
-                        <p className="mt-1">
-                          Corrija as visitas sem GEO para liberar o cálculo da rota. Após o cálculo,
-                          as opções <em>Editar Rota</em>, <em>Adicionar Parada</em>, <em>Recalcular</em> e
-                          <em> Aprovar</em> ficarão disponíveis.
+                  {/* Bloco de status: pronto para cálculo OU pendência GEO */}
+                  {isReadyForCalculation ? (
+                    <div className="rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 flex items-start gap-3">
+                      <CheckCircle2 className="w-5 h-5 mt-0.5 shrink-0" />
+                      <div className="flex-1 space-y-2">
+                        <div>
+                          <strong>Pronta para cálculo.</strong>
+                          <p className="mt-1">
+                            Todas as visitas com GEO OK. Clique em <em>Calcular rota</em> para gerar o trajeto via OSRM,
+                            KM total, sequência e resumo para aprovação.
+                          </p>
+                        </div>
+                        <Button
+                          size="sm"
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                          disabled={recalculating}
+                          onClick={async () => {
+                            if (!selectedTechId) return;
+                            setRecalculating(true);
+                            const t = toast.loading("Calculando rota...");
+                            try {
+                              const result = await runProcessFn({ data: { technicianId: selectedTechId, date } }) as any;
+                              toast.dismiss(t);
+                              if (result && 'routeId' in result && result.routeId) {
+                                toast.success("Rota calculada.");
+                                await fetchRoutes();
+                                await handleOpenRoute(result.routeId, selectedTechId);
+                              } else {
+                                toast.error(result?.message || "Falha ao calcular rota.");
+                              }
+                            } catch (err: any) {
+                              toast.dismiss(t);
+                              toast.error("Erro: " + err.message);
+                            } finally {
+                              setRecalculating(false);
+                            }
+                          }}
+                        >
+                          {recalculating ? (
+                            <><Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> Calculando...</>
+                          ) : (
+                            <><Navigation className="w-3.5 h-3.5 mr-1" /> Calcular rota</>
+                          )}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 flex items-start gap-3">
+                      <AlertCircle className="w-5 h-5 mt-0.5 shrink-0" />
+                      <div className="flex-1 space-y-2">
+                        <div>
+                          <strong>Rota ainda não calculada.</strong>
+                          <p className="mt-1">
+                            Corrija as visitas sem GEO para liberar o cálculo da rota. Após o cálculo,
+                            as opções <em>Editar Rota</em>, <em>Adicionar Parada</em>, <em>Recalcular</em> e
+                            <em> Aprovar</em> ficarão disponíveis.
+                          </p>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled
+                          title="Indisponível enquanto houver visitas sem GEO."
+                          className="bg-white cursor-not-allowed"
+                        >
+                          <Navigation className="w-3.5 h-3.5 mr-1" /> Calcular rota
+                        </Button>
+                        <p className="text-[11px] text-amber-700">
+                          Indisponível enquanto houver visitas sem GEO.
                         </p>
                       </div>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled
-                        title="Indisponível enquanto houver visitas sem GEO."
-                        className="bg-white cursor-not-allowed"
-                      >
-                        <Navigation className="w-3.5 h-3.5 mr-1" /> Calcular rota
-                      </Button>
-                      <p className="text-[11px] text-amber-700">
-                        Indisponível enquanto houver visitas sem GEO.
-                      </p>
                     </div>
-                  </div>
+                  )}
 
                   <Card>
                     <CardHeader className="py-3 flex flex-row items-center justify-between">
                       <CardTitle className="text-sm font-medium flex items-center gap-2">
                         <Navigation className="w-4 h-4" /> Mapa — {tech?.technician_name}
                       </CardTitle>
-                      <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 text-xs">
-                        <AlertCircle className="w-3 h-3 mr-1" /> Rota não calculada
-                      </Badge>
+                      {isReadyForCalculation ? (
+                        <Badge variant="outline" className="text-emerald-700 border-emerald-300 bg-emerald-50 text-xs">
+                          <CheckCircle2 className="w-3 h-3 mr-1" /> Pronta para cálculo
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 text-xs">
+                          <AlertCircle className="w-3 h-3 mr-1" /> Rota não calculada
+                        </Badge>
+                      )}
                     </CardHeader>
                     <CardContent className="p-0 relative">
                       <Phase5RouteMap points={mapPoints} />
@@ -721,75 +775,83 @@ export default function DailyRoutesPage() {
                           Nenhuma visita com GEO válida para exibir ainda.
                         </div>
                       )}
-                    </CardContent>
-                  </Card>
-
-                  <Card>
-                    <CardHeader className="py-3">
-                      <CardTitle className="text-base flex items-center gap-2">
-                        <AlertCircle className="w-4 h-4 text-amber-600" />
-                        Visitas pendentes de GEO ({pendingCount})
-                      </CardTitle>
-                    </CardHeader>
-                    <CardContent className="space-y-3">
-                      <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                        Há visitas sem geolocalização. Corrija a GEO para calcular a rota completa.
-                      </div>
-                      {visitsWithGeo.length === 0 ? (
-                        <p className="text-sm text-muted-foreground">Nenhuma visita encontrada para este técnico nesta data.</p>
-                      ) : (
-                        <div className="divide-y border rounded-md">
-                          {visitsWithGeo.map(({ v, addr, hasGeo }: any) => (
-                            <div key={v.id} className="p-3 text-sm flex items-start justify-between gap-3">
-                              <div className="min-w-0">
-                                <div className="font-medium truncate">
-                                  {v.contract_number ? `Contrato ${v.contract_number}` : 'Visita'} · OS {v.work_order || 'S/N'}
-                                </div>
-                                <div className="text-xs text-muted-foreground truncate">
-                                  {v.destination_address || v.normalized_address || addr?.full_address || '---'}
-                                </div>
-                                {v.start_time && (
-                                  <div className="text-[11px] text-muted-foreground flex items-center gap-1 mt-1">
-                                    <Clock className="w-3 h-3" /> {v.start_time?.substring(0,5)}{v.end_time ? ` - ${v.end_time.substring(0,5)}` : ''}
-                                  </div>
-                                )}
-                              </div>
-                              <div className="shrink-0 flex items-center gap-2">
-                                {hasGeo ? (
-                                  <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50"><CheckCircle2 className="w-3 h-3 mr-1" />GEO OK</Badge>
-                                ) : (
-                                  <Badge variant="outline" className="text-red-700 border-red-300 bg-red-50"><XCircle className="w-3 h-3 mr-1" />Sem GEO</Badge>
-                                )}
-                                {!hasGeo && addr?.id && (
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    className="h-7 text-xs"
-                                    onClick={async () => {
-                                      const lat = prompt("Nova latitude:");
-                                      const lng = prompt("Nova longitude:");
-                                      const reason = prompt("Motivo da correção:") || "Correção manual";
-                                      if (!lat || !lng) return;
-                                      try {
-                                        await updateGeoFn({ data: { addressId: addr.id, latitude: parseFloat(lat), longitude: parseFloat(lng), reason } } as any);
-                                        toast.success("GEO corrigida.");
-                                        await loadFallbackVisits(selectedTechId!);
-                                        await fetchRoutes();
-                                      } catch (err: any) {
-                                        toast.error("Erro: " + err.message);
-                                      }
-                                    }}
-                                  >
-                                    <Edit2 className="w-3 h-3 mr-1" /> Corrigir GEO
-                                  </Button>
-                                )}
-                              </div>
-                            </div>
-                          ))}
+                      {isReadyForCalculation && (
+                        <div className="absolute inset-x-0 bottom-3 mx-3 rounded-md bg-white/95 border border-slate-200 px-3 py-2 text-[11px] text-slate-600 text-center shadow">
+                          Pré-visualização dos pontos. O trajeto (linha) só será desenhado após o cálculo via OSRM.
                         </div>
                       )}
                     </CardContent>
                   </Card>
+
+                  {/* Bloco de visitas pendentes — apenas quando há pendência GEO */}
+                  {!isReadyForCalculation && (
+                    <Card>
+                      <CardHeader className="py-3">
+                        <CardTitle className="text-base flex items-center gap-2">
+                          <AlertCircle className="w-4 h-4 text-amber-600" />
+                          Visitas pendentes de GEO ({pendingCount})
+                        </CardTitle>
+                      </CardHeader>
+                      <CardContent className="space-y-3">
+                        <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                          Há visitas sem geolocalização. Corrija a GEO para calcular a rota completa.
+                        </div>
+                        {visitsWithGeo.length === 0 ? (
+                          <p className="text-sm text-muted-foreground">Nenhuma visita encontrada para este técnico nesta data.</p>
+                        ) : (
+                          <div className="divide-y border rounded-md">
+                            {visitsWithGeo.map(({ v, addr, hasGeo }: any) => (
+                              <div key={v.id} className="p-3 text-sm flex items-start justify-between gap-3">
+                                <div className="min-w-0">
+                                  <div className="font-medium truncate">
+                                    {v.contract_number ? `Contrato ${v.contract_number}` : 'Visita'} · OS {v.work_order || 'S/N'}
+                                  </div>
+                                  <div className="text-xs text-muted-foreground truncate">
+                                    {v.destination_address || v.normalized_address || addr?.full_address || '---'}
+                                  </div>
+                                  {v.start_time && (
+                                    <div className="text-[11px] text-muted-foreground flex items-center gap-1 mt-1">
+                                      <Clock className="w-3 h-3" /> {v.start_time?.substring(0,5)}{v.end_time ? ` - ${v.end_time.substring(0,5)}` : ''}
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="shrink-0 flex items-center gap-2">
+                                  {hasGeo ? (
+                                    <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50"><CheckCircle2 className="w-3 h-3 mr-1" />GEO OK</Badge>
+                                  ) : (
+                                    <Badge variant="outline" className="text-red-700 border-red-300 bg-red-50"><XCircle className="w-3 h-3 mr-1" />Sem GEO</Badge>
+                                  )}
+                                  {!hasGeo && addr?.id && (
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      className="h-7 text-xs"
+                                      onClick={async () => {
+                                        const lat = prompt("Nova latitude:");
+                                        const lng = prompt("Nova longitude:");
+                                        const reason = prompt("Motivo da correção:") || "Correção manual";
+                                        if (!lat || !lng) return;
+                                        try {
+                                          await updateGeoFn({ data: { addressId: addr.id, latitude: parseFloat(lat), longitude: parseFloat(lng), reason, status: 'manual', isManual: true } } as any);
+                                          toast.success("GEO corrigida.");
+                                          await loadFallbackVisits(selectedTechId!);
+                                          await fetchRoutes();
+                                        } catch (err: any) {
+                                          toast.error("Erro: " + err.message);
+                                        }
+                                      }}
+                                    >
+                                      <Edit2 className="w-3 h-3 mr-1" /> Corrigir GEO
+                                    </Button>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </CardContent>
+                    </Card>
+                  )}
                 </>
               );
             })()
