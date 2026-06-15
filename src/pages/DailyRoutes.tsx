@@ -129,6 +129,16 @@ export default function DailyRoutesPage() {
 
   const handleOpenRoute = async (routeId: string | null, technicianId: string) => {
     if (!routeId) {
+      // Bloqueia técnicos sem base válida antes de chamar a função de processamento
+      const tech = routes.find(r => r.technician_id === technicianId);
+      if (tech && tech.base_status !== 'OK') {
+        toast.error(
+          tech.base_status === 'NO_BASE'
+            ? 'Este técnico possui visitas no dia, mas ainda não tem base cadastrada. Cadastre a base antes de calcular o deslocamento.'
+            : 'A base deste técnico está cadastrada, mas sem geolocalização válida. Atualize a base antes de calcular.'
+        );
+        return;
+      }
       // Processar rota se não existir
       const loadingToast = toast.loading("Processando rota pela primeira vez...");
       try {
