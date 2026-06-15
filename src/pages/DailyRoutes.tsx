@@ -678,6 +678,33 @@ export default function DailyRoutesPage() {
               });
               return (
                 <>
+                  {/* Bloco explicativo: rota ainda não calculada */}
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 flex items-start gap-3">
+                    <AlertCircle className="w-5 h-5 mt-0.5 shrink-0" />
+                    <div className="flex-1 space-y-2">
+                      <div>
+                        <strong>Rota ainda não calculada.</strong>
+                        <p className="mt-1">
+                          Corrija as visitas sem GEO para liberar o cálculo da rota. Após o cálculo,
+                          as opções <em>Editar Rota</em>, <em>Adicionar Parada</em>, <em>Recalcular</em> e
+                          <em> Aprovar</em> ficarão disponíveis.
+                        </p>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled
+                        title="Indisponível enquanto houver visitas sem GEO."
+                        className="bg-white cursor-not-allowed"
+                      >
+                        <Navigation className="w-3.5 h-3.5 mr-1" /> Calcular rota
+                      </Button>
+                      <p className="text-[11px] text-amber-700">
+                        Indisponível enquanto houver visitas sem GEO.
+                      </p>
+                    </div>
+                  </div>
+
                   <Card>
                     <CardHeader className="py-3 flex flex-row items-center justify-between">
                       <CardTitle className="text-sm font-medium flex items-center gap-2">
