@@ -96,6 +96,7 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
         if (hasBaseId && hasBaseGeo && validStatus) baseStatus = 'OK';
         else if (hasBaseId && !hasBaseGeo) baseStatus = 'NO_GEO';
 
+        const vStats = visitsByTech.get(tech.id) || { count: 0, pending: 0 };
         return {
           technician_id: tech.id,
           technician_name: tech.technician_name,
@@ -107,8 +108,10 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
           has_geocoding_failures: route?.has_geocoding_failures || false,
           has_geocoding_warnings: route?.has_geocoding_warnings || false,
           total_km: route?.total_km || 0,
-          total_visits: route?.total_operational_visits || 0,
+          total_visits: route?.total_operational_visits || vStats.count || 0,
           total_visits_found: route?.total_visits_found || 0,
+          visits_count: vStats.count,
+          visits_geo_pending: vStats.pending,
 
           updated_at: route?.updated_at || null,
           approved_at: route?.approved_at || null,
