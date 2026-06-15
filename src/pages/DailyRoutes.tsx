@@ -131,44 +131,70 @@ export default function DailyRoutesPage() {
     fetchRoutes();
   }, [date]);
 
+  const loadFallbackVisits = async (technicianId: string) => {
+    try {
+      const data = await getDayVisitsFn({ data: { technicianId, date } });
+      setFallbackVisits(data);
+    } catch (err: any) {
+      toast.error("Erro ao carregar visitas: " + err.message);
+    }
+  };
+
   const handleOpenRoute = async (routeId: string | null, technicianId: string) => {
-    if (!routeId) {
-      // Bloqueia técnicos sem base válida antes de chamar a função de processamento
-      const tech = routes.find(r => r.technician_id === technicianId);
-      if (tech && tech.base_status !== 'OK') {
-        toast.error(
-          tech.base_status === 'NO_BASE'
-            ? 'Este técnico possui visitas no dia, mas ainda não tem base cadastrada. Cadastre a base antes de calcular o deslocamento.'
-            : 'A base deste técnico está cadastrada, mas sem geolocalização válida. Atualize a base antes de calcular.'
-        );
-        return;
-      }
-      // Processar rota se não existir
-      const loadingToast = toast.loading("Processando rota pela primeira vez...");
+    setSelectedTechId(technicianId);
+    const tech = routes.find(r => r.technician_id === technicianId);
+
+    // Base inválida → bloqueia tudo
+    if (tech && tech.base_status !== 'OK') {
+      toast.error(
+        tech.base_status === 'NO_BASE'
+          ? 'Este técnico não possui base cadastrada. Cadastre a base antes de abrir o painel.'
+          : 'A base deste técnico está cadastrada, mas sem geolocalização válida. Atualize a base antes de continuar.'
+      );
+      setRouteDetails(null);
+      setFallbackVisits(null);
+      return;
+    }
+
+    // Se já existe rota, abre detalhes normalmente
+    if (routeId) {
+      setLoadingDetails(true);
+      setSelectedRoute(routeId);
+      setPendingReorder(false);
+      setFallbackVisits(null);
       try {
-        const result = await runProcessFn({ data: { technicianId, date } }) as any;
-        if (result && 'routeId' in result && result.routeId) {
-          await handleOpenRoute(result.routeId, technicianId);
-          fetchRoutes();
-        }
+        const details = await getDetailsFn({ data: { routeId } });
+        setRouteDetails(details);
       } catch (err: any) {
-        toast.error("Erro ao processar: " + err.message);
+        toast.error("Erro ao carregar detalhes: " + err.message);
       } finally {
-        toast.dismiss(loadingToast);
+        setLoadingDetails(false);
       }
       return;
     }
 
-    setLoadingDetails(true);
-    setSelectedRoute(routeId);
-    setPendingReorder(false);
+    // Sem rota: se houver visitas pendentes de GEO, exibir painel de visitas em vez de tentar processar
+    if (tech && (tech.visits_geo_pending || 0) > 0) {
+      setRouteDetails(null);
+      setSelectedRoute(null);
+      toast.info("Este técnico possui base cadastrada, mas há visitas do dia sem geolocalização válida. Corrija a GEO dos atendimentos antes de calcular a rota.");
+      await loadFallbackVisits(technicianId);
+      return;
+    }
+
+    // Sem rota e sem pendência GEO: processar pela primeira vez
+    const loadingToast = toast.loading("Processando rota pela primeira vez...");
     try {
-      const details = await getDetailsFn({ data: { routeId } });
-      setRouteDetails(details);
+      const result = await runProcessFn({ data: { technicianId, date } }) as any;
+      if (result && 'routeId' in result && result.routeId) {
+        await handleOpenRoute(result.routeId, technicianId);
+        fetchRoutes();
+      }
     } catch (err: any) {
-      toast.error("Erro ao carregar detalhes: " + err.message);
+      toast.error("Erro ao processar: " + err.message);
+      await loadFallbackVisits(technicianId);
     } finally {
-      setLoadingDetails(false);
+      toast.dismiss(loadingToast);
     }
   };
 
