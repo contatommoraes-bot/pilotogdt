@@ -56,16 +56,26 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
     const { data: routesOnDate, error: routesError } = await routesQuery;
     if (routesError) throw routesError;
 
-    // Buscar técnicos com visitas na data
+    // Buscar técnicos com visitas na data (com info para contagem de GEO)
     const { data: visitsOnDate } = await supabase
       .from('operational_visits')
-      .select('technician_id')
+      .select(`
+        id, technician_id, snapshot_latitude, snapshot_longitude,
+        addresses ( latitude, longitude, geocoding_status )
+      `)
       .eq('registration_date', data.date);
-    
-    const techIdsWithVisits = [...new Set(visitsOnDate?.map(v => v.technician_id) || [])];
-    
-    // Filtrar techs pelo ID se necessário ou se tiverem visitas/rotas
-    // (Poderia ser um filtro de cidade aqui se a coluna existisse)
+
+    const visitsByTech = new Map<string, { count: number; pending: number }>();
+    (visitsOnDate || []).forEach((v: any) => {
+      const cur = visitsByTech.get(v.technician_id) || { count: 0, pending: 0 };
+      cur.count += 1;
+      const addr: any = Array.isArray(v.addresses) ? v.addresses[0] : v.addresses;
+      const hasSnapshot = v.snapshot_latitude != null && v.snapshot_longitude != null;
+      const hasAddrGeo = addr && addr.latitude != null && addr.longitude != null && ['completed', 'manual'].includes(addr.geocoding_status || '');
+      if (!hasSnapshot && !hasAddrGeo) cur.pending += 1;
+      visitsByTech.set(v.technician_id, cur);
+    });
+    const techIdsWithVisits = Array.from(visitsByTech.keys());
 
     const results = techs
       .filter(t => {
