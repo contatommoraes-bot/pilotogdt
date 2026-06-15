@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Loader2, Search, MapPin, Plus, XCircle } from "lucide-react";
 import { setTechnicianBaseAddress, updateAddressGeocoding } from "@/lib/api/geocoding.functions";
+import { GlobalNavigation } from "@/components/GlobalNavigation";
 import { toast } from "sonner";
 
 export default function TechniciansBasePage() {
