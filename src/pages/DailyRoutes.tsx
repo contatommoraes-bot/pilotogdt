@@ -508,26 +508,48 @@ export default function DailyRoutesPage() {
             </div>
           ) : (
             <ul className="divide-y">
-              {[...routes]
+              {[...visibleRoutes]
                 .filter(r => r.status !== 'NO_VISITS')
                 .sort((a, b) => (Number(b.total_km) || 0) - (Number(a.total_km) || 0))
-                .map((r) => (
+                .map((r) => {
+                  const baseInvalid = r.base_status !== 'OK';
+                  return (
                   <li
                     key={r.technician_id}
-                    className={`flex items-center justify-between gap-3 border-l-4 px-4 py-2 cursor-pointer hover:bg-slate-50 ${getRowStatusColor(r)}`}
-                    onClick={() => handleOpenRoute(r.route_id, r.technician_id)}
+                    className={`flex items-center justify-between gap-3 border-l-4 px-4 py-2 hover:bg-slate-50 ${getRowStatusColor(r)} ${baseInvalid ? 'opacity-90' : 'cursor-pointer'}`}
+                    onClick={() => !baseInvalid && handleOpenRoute(r.route_id, r.technician_id)}
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="font-medium text-sm truncate">{r.technician_name}</div>
+                      <div className="font-medium text-sm truncate flex items-center gap-2">
+                        {r.technician_name}
+                        {getBaseBadge(r.base_status)}
+                      </div>
                       <div className="text-xs text-muted-foreground">
                         {(Number(r.total_km) || 0).toFixed(2)} km · {r.total_visits_found || 0}/{r.total_visits || 0} visitas
                       </div>
+                      {baseInvalid && (
+                        <div className="mt-1 text-[11px] text-red-700 flex items-center gap-2 flex-wrap">
+                          <span>
+                            {r.base_status === 'NO_BASE'
+                              ? 'Este técnico possui visitas, mas ainda não tem base cadastrada.'
+                              : 'Base cadastrada, mas sem geolocalização válida.'}
+                          </span>
+                          <Link
+                            to="/technicians-base"
+                            onClick={(e) => e.stopPropagation()}
+                            className="underline text-blue-700 hover:text-blue-900"
+                          >
+                            Cadastrar base
+                          </Link>
+                        </div>
+                      )}
                     </div>
-                    <div className="shrink-0">
+                    <div className="shrink-0 flex flex-col items-end gap-1">
                       {getStatusBadge(r.status, r.has_geocoding_failures, r.has_geocoding_warnings)}
                     </div>
                   </li>
-                ))}
+                  );
+                })}
             </ul>
           )}
         </CardContent>
