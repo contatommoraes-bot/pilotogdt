@@ -77,6 +77,8 @@ export default function DailyRoutesPage() {
   
   // Edit State
   const [isEditing, setIsEditing] = useState(false);
+  const [pendingReorder, setPendingReorder] = useState(false);
+  const [savingReorder, setSavingReorder] = useState(false);
   const [geoModalOpen, setGeoModalOpen] = useState(false);
   const [selectedWaypoint, setSelectedWaypoint] = useState<any>(null);
   const [newLat, setNewLat] = useState("");
