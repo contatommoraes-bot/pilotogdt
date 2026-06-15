@@ -375,6 +375,19 @@ export default function DailyRoutesPage() {
     }
   };
 
+  const getBaseBadge = (baseStatus?: string) => {
+    if (baseStatus === 'OK') return <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50"><CheckCircle2 className="w-3 h-3 mr-1" />Base OK</Badge>;
+    if (baseStatus === 'NO_GEO') return <Badge variant="outline" className="text-orange-700 border-orange-300 bg-orange-50"><AlertCircle className="w-3 h-3 mr-1" />Base sem GEO</Badge>;
+    return <Badge variant="outline" className="text-red-700 border-red-300 bg-red-50"><XCircle className="w-3 h-3 mr-1" />Sem base</Badge>;
+  };
+
+  const visibleRoutes = useMemo(() => {
+    if (baseFilter === 'ALL') return routes;
+    return routes.filter(r => r.base_status === baseFilter);
+  }, [routes, baseFilter]);
+
+
+
 
   const getGeoStatusLabel = (status: string, source?: string) => {
     if (source === 'manual' || status === 'manual') return { label: 'Manual', color: 'text-blue-600 bg-blue-50 border-blue-100' };
