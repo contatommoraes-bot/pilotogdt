@@ -445,23 +445,23 @@ export default function DailyRoutesPage() {
 
   // Resumo do dia (deriva de `routes`)
   const summary = useMemo(() => {
-    const withVisits = routes.filter(r => r.status !== 'NO_VISITS');
+    const withVisits = routes.filter(r => (r.visits_count || 0) > 0);
     const calculated = routes.filter(r => ['CALCULATED', 'LOCKED'].includes(r.status));
     const locked = routes.filter(r => r.status === 'LOCKED');
-    const pendingGeo = routes.filter(r => r.status === 'PENDING' || r.has_geocoding_failures);
+    const techsPendingGeo = routes.filter(r => (r.visits_geo_pending || 0) > 0);
     const totalKm = routes.reduce((acc, r) => acc + (Number(r.total_km) || 0), 0);
-    const totalVisits = routes.reduce((acc, r) => acc + (Number(r.total_visits) || 0), 0);
-    const totalVisitsFound = routes.reduce((acc, r) => acc + (Number(r.total_visits_found) || 0), 0);
+    const totalVisits = routes.reduce((acc, r) => acc + (Number(r.visits_count) || 0), 0);
+    const visitsPending = routes.reduce((acc, r) => acc + (Number(r.visits_geo_pending) || 0), 0);
     const avgKm = calculated.length > 0 ? totalKm / calculated.length : 0;
     return {
       techsWithVisits: withVisits.length,
       calculated: calculated.length,
       locked: locked.length,
-      pendingGeo: pendingGeo.length,
+      techsPendingGeo: techsPendingGeo.length,
       totalKm,
       avgKm,
       totalVisits,
-      visitsPending: Math.max(0, totalVisits - totalVisitsFound),
+      visitsPending,
     };
   }, [routes]);
 
