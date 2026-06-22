@@ -669,6 +669,45 @@ export type Database = {
           },
         ]
       }
+      user_profiles: {
+        Row: {
+          auth_user_id: string
+          created_at: string
+          created_by: string | null
+          email: string
+          full_name: string | null
+          id: string
+          last_login_at: string | null
+          role: Database["public"]["Enums"]["app_role"]
+          status: Database["public"]["Enums"]["user_status"]
+          updated_at: string
+        }
+        Insert: {
+          auth_user_id: string
+          created_at?: string
+          created_by?: string | null
+          email: string
+          full_name?: string | null
+          id?: string
+          last_login_at?: string | null
+          role?: Database["public"]["Enums"]["app_role"]
+          status?: Database["public"]["Enums"]["user_status"]
+          updated_at?: string
+        }
+        Update: {
+          auth_user_id?: string
+          created_at?: string
+          created_by?: string | null
+          email?: string
+          full_name?: string | null
+          id?: string
+          last_login_at?: string | null
+          role?: Database["public"]["Enums"]["app_role"]
+          status?: Database["public"]["Enums"]["user_status"]
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
@@ -706,6 +745,8 @@ export type Database = {
         Returns: string
       }
       get_global_audit_stats: { Args: never; Returns: Json }
+      is_active_operator: { Args: { _uid?: string }; Returns: boolean }
+      is_admin: { Args: { _uid?: string }; Returns: boolean }
       parse_excel_number: {
         Args: { p_numero_raw: string }
         Returns: {
@@ -715,12 +756,14 @@ export type Database = {
       }
     }
     Enums: {
+      app_role: "admin" | "supervisor"
       geocode_status_enum: "pending" | "success" | "failed" | "manual"
       route_status_enum:
         | "DRAFT"
         | "READY_FOR_CALCULATION"
         | "CALCULATED"
         | "LOCKED"
+      user_status: "active" | "pending" | "disabled"
       visit_source_rule_enum: "wo_grouping" | "composite_grouping"
       waypoint_type: "BASE_START" | "VISIT" | "BASE_END" | "MANUAL_STOP"
     }
@@ -850,6 +893,7 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
+      app_role: ["admin", "supervisor"],
       geocode_status_enum: ["pending", "success", "failed", "manual"],
       route_status_enum: [
         "DRAFT",
@@ -857,6 +901,7 @@ export const Constants = {
         "CALCULATED",
         "LOCKED",
       ],
+      user_status: ["active", "pending", "disabled"],
       visit_source_rule_enum: ["wo_grouping", "composite_grouping"],
       waypoint_type: ["BASE_START", "VISIT", "BASE_END", "MANUAL_STOP"],
     },
