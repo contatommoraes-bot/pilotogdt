@@ -82,7 +82,7 @@ function InviteCard() {
 
   const mut = useMutation({
     mutationFn: (data: { email: string; full_name?: string; role: AppRole }) =>
-      invite({ data }),
+      invite({ data: { ...data, redirect_to: window.location.origin + "/set-password" } }),
     onSuccess: () => {
       toast.success("Convite enviado por e-mail.");
       setEmail("");
