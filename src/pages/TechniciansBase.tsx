@@ -107,10 +107,32 @@ export default function TechniciansBasePage() {
       if (result.reused) {
         toast.info("Endereço já existia no cadastro. O sistema reutilizou o registro existente.");
       }
-      await handleLinkAddress(result.id);
+      // Vincula a base
+      await setBaseAddressFn({ data: { technicianId: selectedTech.id, addressId: result.id } });
+      toast.success("Endereço vinculado como base. Tentando geocodificar...");
+
+      // Tenta geocodificar automaticamente
+      let geoOk = false;
+      try {
+        const geoRes: any = await processGeocodingFn({ data: { addressId: result.id } });
+        geoOk = !!geoRes?.success;
+      } catch (geoErr: any) {
+        console.warn("Falha na geocodificação automática:", geoErr?.message || geoErr);
+      }
+
       setNewAddress("");
+      await fetchTechnicians();
+
+      if (geoOk) {
+        toast.success("Base OK — GEO encontrada automaticamente.");
+        setSelectedTech(null);
+      } else {
+        toast.warning("Endereço vinculado, mas sem GEO. Informe latitude/longitude para concluir a base.");
+        // Abre imediatamente o painel de correção manual para o endereço recém-vinculado
+        setEditingAddress({ id: result.id, full_address: newAddress });
+        setManualCoords({ lat: "", lng: "", reason: "Cadastro inicial da base" });
+      }
     } catch (err: any) {
-      // Captura erros de duplicate key (caso ainda escapem) e mostra mensagem amigável
       const msg = err?.message || String(err);
       if (msg.includes("duplicate key") || msg.includes("addresses_normalized_address_unique")) {
         toast.info("Endereço já existia no cadastro. O sistema reutilizou o registro existente.");
