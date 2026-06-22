@@ -39,15 +39,22 @@ export default function UserManagementPage() {
   const navigate = useNavigate();
   const { data: me, isLoading: meLoading } = useCurrentProfile();
 
-  if (!meLoading && (!me || me.role !== "admin" || me.status !== "active")) {
-    // Redirect non-admins to the daily routes page.
-    setTimeout(() => navigate({ to: "/routes" }), 0);
+  const isAdmin = me?.role === "admin" && me?.status === "active";
+
+  useEffect(() => {
+    if (!meLoading && !isAdmin) {
+      navigate({ to: "/routes" });
+    }
+  }, [meLoading, isAdmin, navigate]);
+
+  if (!meLoading && !isAdmin) {
     return (
       <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
         Acesso não autorizado.
       </div>
     );
   }
+
 
   return (
     <div className="min-h-screen bg-background">
