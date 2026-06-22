@@ -82,7 +82,7 @@ function InviteCard() {
 
   const mut = useMutation({
     mutationFn: (data: { email: string; full_name?: string; role: AppRole }) =>
-      invite({ data }),
+      invite({ data: { ...data, redirect_to: window.location.origin + "/set-password" } }),
     onSuccess: () => {
       toast.success("Convite enviado por e-mail.");
       setEmail("");
@@ -149,11 +149,15 @@ function UserList() {
   const list = useServerFn(listUsers);
   const update = useServerFn(updateUserProfile);
   const reset = useServerFn(sendPasswordReset);
+  const invite = useServerFn(inviteUser);
 
   const { data, isLoading } = useQuery({
     queryKey: ["users-list"],
     queryFn: () => list(),
   });
+
+  const redirectTo =
+    typeof window !== "undefined" ? window.location.origin + "/set-password" : undefined;
 
   const updateMut = useMutation({
     mutationFn: (d: { id: string; role?: AppRole; status?: UserStatus }) => update({ data: d }),
@@ -165,10 +169,23 @@ function UserList() {
   });
 
   const resetMut = useMutation({
-    mutationFn: (email: string) =>
-      reset({ data: { email, redirect_to: window.location.origin + "/auth" } }),
-    onSuccess: () => toast.success("E-mail de redefinição enviado para o usuário."),
-    onError: (e: Error) => toast.error(e.message),
+    mutationFn: (email: string) => reset({ data: { email, redirect_to: redirectTo } }),
+    onSuccess: (_d, email) => toast.success(`E-mail de redefinição enviado para ${email}.`),
+    onError: (e: Error) => toast.error(e.message || "Falha ao enviar e-mail."),
+  });
+
+  const resendMut = useMutation({
+    mutationFn: (u: UserProfileRow) =>
+      invite({
+        data: {
+          email: u.email,
+          full_name: u.full_name ?? undefined,
+          role: u.role,
+          redirect_to: redirectTo,
+        },
+      }),
+    onSuccess: (_d, u) => toast.success(`Convite reenviado para ${u.email}.`),
+    onError: (e: Error) => toast.error(e.message || "Falha ao reenviar convite."),
   });
 
   return (
@@ -194,65 +211,79 @@ function UserList() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {(data ?? []).map((u: UserProfileRow) => (
-                  <TableRow key={u.id}>
-                    <TableCell>{u.full_name || "—"}</TableCell>
-                    <TableCell>{u.email}</TableCell>
-                    <TableCell>
-                      <Select
-                        value={u.role}
-                        onValueChange={(v) => updateMut.mutate({ id: u.id, role: v as AppRole })}
-                      >
-                        <SelectTrigger className="h-8 w-32"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="supervisor">Supervisor</SelectItem>
-                          <SelectItem value="admin">Admin</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </TableCell>
-                    <TableCell>
-                      <StatusBadge status={u.status} />
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap text-xs">
-                      {new Date(u.created_at).toLocaleString("pt-BR")}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap text-xs">
-                      {u.last_login_at
-                        ? new Date(u.last_login_at).toLocaleString("pt-BR")
-                        : "Nunca acessou"}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-1">
-                        {u.status !== "active" && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => updateMut.mutate({ id: u.id, status: "active" })}
-                          >
-                            Ativar
-                          </Button>
-                        )}
-                        {u.status !== "disabled" && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => updateMut.mutate({ id: u.id, status: "disabled" })}
-                          >
-                            Desativar
-                          </Button>
-                        )}
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={resetMut.isPending}
-                          onClick={() => resetMut.mutate(u.email)}
+                {(data ?? []).map((u: UserProfileRow) => {
+                  const neverLoggedIn = !u.last_login_at;
+                  return (
+                    <TableRow key={u.id}>
+                      <TableCell>{u.full_name || "—"}</TableCell>
+                      <TableCell>{u.email}</TableCell>
+                      <TableCell>
+                        <Select
+                          value={u.role}
+                          onValueChange={(v) => updateMut.mutate({ id: u.id, role: v as AppRole })}
                         >
-                          Reset de senha
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                          <SelectTrigger className="h-8 w-32"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="supervisor">Supervisor</SelectItem>
+                            <SelectItem value="admin">Admin</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </TableCell>
+                      <TableCell>
+                        <StatusBadge status={u.status} />
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-xs">
+                        {new Date(u.created_at).toLocaleString("pt-BR")}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-xs">
+                        {u.last_login_at
+                          ? new Date(u.last_login_at).toLocaleString("pt-BR")
+                          : <span className="text-amber-600">Convite enviado / Nunca acessou</span>}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-wrap gap-1">
+                          {u.status !== "active" && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => updateMut.mutate({ id: u.id, status: "active" })}
+                            >
+                              Ativar
+                            </Button>
+                          )}
+                          {u.status !== "disabled" && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => updateMut.mutate({ id: u.id, status: "disabled" })}
+                            >
+                              Desativar
+                            </Button>
+                          )}
+                          {neverLoggedIn ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={resendMut.isPending}
+                              onClick={() => resendMut.mutate(u)}
+                            >
+                              Reenviar convite
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={resetMut.isPending}
+                              onClick={() => resetMut.mutate(u.email)}
+                            >
+                              Reset de senha
+                            </Button>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
                 {(data ?? []).length === 0 && (
                   <TableRow>
                     <TableCell colSpan={7} className="text-center text-sm text-muted-foreground">
