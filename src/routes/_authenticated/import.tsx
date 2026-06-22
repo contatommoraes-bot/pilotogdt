@@ -16,6 +16,7 @@ import {
 } from "@/lib/api/import-attendances.functions";
 import {
   consolidateAttendances,
+  previewConsolidation,
   type ConsolidationReport,
 } from "@/lib/api/consolidation.functions";
 
@@ -97,11 +98,13 @@ function ImportPage() {
   const navigate = useNavigate();
   const importFn = useServerFn(importAttendances);
   const consolidateFn = useServerFn(consolidateAttendances);
+  const previewFn = useServerFn(previewConsolidation);
   const [file, setFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
   const [consolidating, setConsolidating] = useState(false);
   const [report, setReport] = useState<ImportReport | null>(null);
   const [consolidationReport, setConsolidationReport] = useState<ConsolidationReport | null>(null);
+  const [preview, setPreview] = useState<{ newRawCount: number; alreadyConsolidatedCount: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [consolidationStep, setConsolidationStep] = useState(0);
@@ -109,6 +112,12 @@ function ImportPage() {
   const [consolidationSuccess, setConsolidationSuccess] = useState<string | null>(null);
   const stepTimerRef = useRef<number | null>(null);
   const elapsedTimerRef = useRef<number | null>(null);
+
+  // Carrega contadores de preview ao montar e após import/consolidação
+  async function refreshPreview() {
+    try { setPreview(await previewFn()); } catch {}
+  }
+  useEffect(() => { refreshPreview(); /* eslint-disable-next-line */ }, []);
 
   const CONSOLIDATION_STEPS = [
     "Preparando consolidação",
