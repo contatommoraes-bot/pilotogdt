@@ -210,6 +210,7 @@ function ImportPage() {
         combinedWarnings.push(`${result.invalidRowsDiscarded} linha(s) descartada(s) por dados estruturais obrigatórios faltando (técnico, endereço, data ou COD).`);
       }
       setWarnings(combinedWarnings);
+      await refreshPreview();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -255,6 +256,7 @@ function ImportPage() {
         elapsedTimerRef.current = null;
       }
       setConsolidating(false);
+      await refreshPreview();
     }
   }
 
