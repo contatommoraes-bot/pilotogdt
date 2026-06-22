@@ -137,7 +137,7 @@ export const updateUserProfile = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await assertAdmin(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const patch: Record<string, unknown> = {};
+    const patch: { role?: AppRole; status?: UserStatus; full_name?: string } = {};
     if (data.role) patch.role = data.role;
     if (data.status) patch.status = data.status;
     if (typeof data.full_name === "string") patch.full_name = data.full_name;
