@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Loader2, Search, MapPin, Plus, XCircle } from "lucide-react";
-import { setTechnicianBaseAddress, updateAddressGeocoding, findOrCreateAddress } from "@/lib/api/geocoding.functions";
+import { setTechnicianBaseAddress, updateAddressGeocoding, findOrCreateAddress, processPendingGeocoding } from "@/lib/api/geocoding.functions";
 import { GlobalNavigation } from "@/components/GlobalNavigation";
 import { toast } from "sonner";
 
@@ -15,6 +15,7 @@ export default function TechniciansBasePage() {
   const setBaseAddressFn = useServerFn(setTechnicianBaseAddress);
   const updateGeocodingFn = useServerFn(updateAddressGeocoding);
   const findOrCreateAddressFn = useServerFn(findOrCreateAddress);
+  const processGeocodingFn = useServerFn(processPendingGeocoding);
   const [loading, setLoading] = useState(true);
   const [techs, setTechs] = useState<any[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
@@ -106,10 +107,32 @@ export default function TechniciansBasePage() {
       if (result.reused) {
         toast.info("Endereço já existia no cadastro. O sistema reutilizou o registro existente.");
       }
-      await handleLinkAddress(result.id);
+      // Vincula a base
+      await setBaseAddressFn({ data: { technicianId: selectedTech.id, addressId: result.id } });
+      toast.success("Endereço vinculado como base. Tentando geocodificar...");
+
+      // Tenta geocodificar automaticamente
+      let geoOk = false;
+      try {
+        const geoRes: any = await processGeocodingFn({ data: { addressId: result.id } });
+        geoOk = !!geoRes?.success;
+      } catch (geoErr: any) {
+        console.warn("Falha na geocodificação automática:", geoErr?.message || geoErr);
+      }
+
       setNewAddress("");
+      await fetchTechnicians();
+
+      if (geoOk) {
+        toast.success("Base OK — GEO encontrada automaticamente.");
+        setSelectedTech(null);
+      } else {
+        toast.warning("Endereço vinculado, mas sem GEO. Informe latitude/longitude para concluir a base.");
+        // Abre imediatamente o painel de correção manual para o endereço recém-vinculado
+        setEditingAddress({ id: result.id, full_address: newAddress });
+        setManualCoords({ lat: "", lng: "", reason: "Cadastro inicial da base" });
+      }
     } catch (err: any) {
-      // Captura erros de duplicate key (caso ainda escapem) e mostra mensagem amigável
       const msg = err?.message || String(err);
       if (msg.includes("duplicate key") || msg.includes("addresses_normalized_address_unique")) {
         toast.info("Endereço já existia no cadastro. O sistema reutilizou o registro existente.");
@@ -367,7 +390,7 @@ export default function TechniciansBasePage() {
                   disabled={!newAddress || creatingAddress}
                 >
                   {creatingAddress ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}
-                  Cadastrar e Vincular como Base
+                  Cadastrar, vincular e tentar geocodificar
                 </Button>
               </div>
             </CardContent>

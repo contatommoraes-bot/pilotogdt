@@ -16,6 +16,7 @@ import {
 } from "@/lib/api/import-attendances.functions";
 import {
   consolidateAttendances,
+  previewConsolidation,
   type ConsolidationReport,
 } from "@/lib/api/consolidation.functions";
 
@@ -97,11 +98,13 @@ function ImportPage() {
   const navigate = useNavigate();
   const importFn = useServerFn(importAttendances);
   const consolidateFn = useServerFn(consolidateAttendances);
+  const previewFn = useServerFn(previewConsolidation);
   const [file, setFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
   const [consolidating, setConsolidating] = useState(false);
   const [report, setReport] = useState<ImportReport | null>(null);
   const [consolidationReport, setConsolidationReport] = useState<ConsolidationReport | null>(null);
+  const [preview, setPreview] = useState<{ newRawCount: number; alreadyConsolidatedCount: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [consolidationStep, setConsolidationStep] = useState(0);
@@ -109,6 +112,12 @@ function ImportPage() {
   const [consolidationSuccess, setConsolidationSuccess] = useState<string | null>(null);
   const stepTimerRef = useRef<number | null>(null);
   const elapsedTimerRef = useRef<number | null>(null);
+
+  // Carrega contadores de preview ao montar e após import/consolidação
+  async function refreshPreview() {
+    try { setPreview(await previewFn()); } catch {}
+  }
+  useEffect(() => { refreshPreview(); /* eslint-disable-next-line */ }, []);
 
   const CONSOLIDATION_STEPS = [
     "Preparando consolidação",
@@ -201,6 +210,7 @@ function ImportPage() {
         combinedWarnings.push(`${result.invalidRowsDiscarded} linha(s) descartada(s) por dados estruturais obrigatórios faltando (técnico, endereço, data ou COD).`);
       }
       setWarnings(combinedWarnings);
+      await refreshPreview();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -246,6 +256,7 @@ function ImportPage() {
         elapsedTimerRef.current = null;
       }
       setConsolidating(false);
+      await refreshPreview();
     }
   }
 
@@ -328,13 +339,31 @@ function ImportPage() {
             </CardDescription>
           </CardHeader>
           <CardContent>
+            {preview && (
+              <div className="mb-4 rounded-md border bg-muted/30 p-3 text-sm">
+                <p>
+                  <span className="font-semibold">{preview.newRawCount}</span> registro(s) novo(s) serão consolidados.
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {preview.alreadyConsolidatedCount} registro(s) já consolidado(s) serão ignorado(s) — duplicidades descartadas na importação não são reprocessadas.
+                </p>
+                <p className="mt-1 text-xs text-amber-600">
+                  A etapa de geocodificação pode demorar por limite do provedor (Nominatim/OSM).
+                </p>
+              </div>
+            )}
             <Button
               variant="outline"
               onClick={handleConsolidate}
-              disabled={consolidating}
+              disabled={consolidating || (preview?.newRawCount === 0)}
             >
-              {consolidating ? "Consolidando..." : "Rodar Consolidação (Fase 3)"}
+              {consolidating
+                ? "Consolidando..."
+                : preview?.newRawCount === 0
+                  ? "Nada a consolidar"
+                  : `Rodar Consolidação${preview ? ` (${preview.newRawCount} novos)` : ""}`}
             </Button>
+
 
             {(consolidating || consolidationSuccess || (error && consolidationStep > 0)) && (
               <div className="mt-6 rounded-lg border p-4 space-y-3">
@@ -403,7 +432,8 @@ function ImportPage() {
               <div className="mt-6 space-y-4">
                 <h4 className="text-sm font-medium">Relatório da Consolidação:</h4>
                 <dl className="grid grid-cols-2 gap-4 text-sm">
-                  <Stat label="Registros brutos processados" value={consolidationReport.totalRawProcessed} />
+                  <Stat label="Registros novos processados" value={consolidationReport.totalRawProcessed} highlight />
+                  <Stat label="Ignorados (já consolidados)" value={consolidationReport.alreadyConsolidatedSkipped} />
                   <Stat label="Visitas criadas (novas)" value={consolidationReport.totalVisitsCreated} highlight />
                   <Stat label="Visitas reutilizadas (idempotência)" value={consolidationReport.totalVisitsReused} />
                   <Stat label="Endereços criados" value={consolidationReport.addressesCreated} />

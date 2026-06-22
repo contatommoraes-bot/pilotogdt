@@ -11,7 +11,22 @@ export type ConsolidationReport = {
   linksUpdated: number;
   totalAnomalies: number;
   durationMs: number;
+  alreadyConsolidatedSkipped: number;
 };
+
+export const previewConsolidation = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { supabase } = context;
+    const [pending, done] = await Promise.all([
+      supabase.from("raw_attendances").select("id", { count: "exact", head: true }).is("operational_visit_id", null),
+      supabase.from("raw_attendances").select("id", { count: "exact", head: true }).not("operational_visit_id", "is", null),
+    ]);
+    return {
+      newRawCount: pending.count || 0,
+      alreadyConsolidatedCount: done.count || 0,
+    };
+  });
 
 export const consolidateAttendances = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -28,6 +43,12 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
 
     if (fetchErr) throw new Error(`Erro ao buscar dados brutos: ${fetchErr.message}`);
     
+    // Conta raw_attendances já consolidados (informativo — não reprocessados)
+    const { count: skippedCount } = await supabase
+      .from("raw_attendances")
+      .select("id", { count: "exact", head: true })
+      .not("operational_visit_id", "is", null);
+
     const report: ConsolidationReport = {
       totalRawProcessed: rawData?.length || 0,
       totalVisitsCreated: 0,
@@ -37,6 +58,7 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
       linksUpdated: 0,
       totalAnomalies: 0,
       durationMs: 0,
+      alreadyConsolidatedSkipped: skippedCount || 0,
     };
 
     if (!rawData || rawData.length === 0) {
