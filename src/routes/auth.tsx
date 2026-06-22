@@ -26,6 +26,8 @@ function AuthPage() {
     });
   }, [navigate]);
 
+  const touchLogin = useServerFn(touchLastLogin);
+
   async function handleSignIn(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -33,7 +35,8 @@ function AuthPage() {
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     setLoading(false);
     if (error) return setError(error.message);
-    navigate({ to: "/import" });
+    try { await touchLogin(); } catch { /* non-blocking */ }
+    navigate({ to: "/routes" });
   }
 
   return (
