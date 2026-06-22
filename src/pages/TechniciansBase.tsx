@@ -390,7 +390,7 @@ export default function TechniciansBasePage() {
                   disabled={!newAddress || creatingAddress}
                 >
                   {creatingAddress ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}
-                  Cadastrar e Vincular como Base
+                  Cadastrar, vincular e tentar geocodificar
                 </Button>
               </div>
             </CardContent>
