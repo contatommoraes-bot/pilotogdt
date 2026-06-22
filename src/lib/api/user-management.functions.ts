@@ -71,7 +71,7 @@ export const listUsers = createServerFn({ method: "GET" })
 /** Admin: invite a new user via email. */
 export const inviteUser = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { email: string; full_name?: string; role: AppRole }) => {
+  .inputValidator((d: { email: string; full_name?: string; role: AppRole; redirect_to?: string }) => {
     if (!d?.email || !/^.+@.+\..+$/.test(d.email)) throw new Error("E-mail inválido");
     if (d.role !== "admin" && d.role !== "supervisor") throw new Error("Perfil inválido");
     return d;
@@ -84,6 +84,7 @@ export const inviteUser = createServerFn({ method: "POST" })
     const { data: invited, error: inviteErr } =
       await supabaseAdmin.auth.admin.inviteUserByEmail(data.email, {
         data: { full_name: data.full_name ?? null },
+        redirectTo: data.redirect_to,
       });
 
     let authUserId: string | null = invited?.user?.id ?? null;
