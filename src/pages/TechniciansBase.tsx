@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Loader2, Search, MapPin, Plus, XCircle } from "lucide-react";
-import { setTechnicianBaseAddress, updateAddressGeocoding, findOrCreateAddress } from "@/lib/api/geocoding.functions";
+import { setTechnicianBaseAddress, updateAddressGeocoding, findOrCreateAddress, processPendingGeocoding } from "@/lib/api/geocoding.functions";
 import { GlobalNavigation } from "@/components/GlobalNavigation";
 import { toast } from "sonner";
 
@@ -15,6 +15,7 @@ export default function TechniciansBasePage() {
   const setBaseAddressFn = useServerFn(setTechnicianBaseAddress);
   const updateGeocodingFn = useServerFn(updateAddressGeocoding);
   const findOrCreateAddressFn = useServerFn(findOrCreateAddress);
+  const processGeocodingFn = useServerFn(processPendingGeocoding);
   const [loading, setLoading] = useState(true);
   const [techs, setTechs] = useState<any[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
