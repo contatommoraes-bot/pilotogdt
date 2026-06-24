@@ -532,7 +532,7 @@ export default function DailyRoutesPage() {
               { label: 'KM total no dia', value: `${summary.totalKm.toFixed(2)} km`, color: 'text-slate-900' },
               { label: 'Média KM/técnico', value: `${summary.avgKm.toFixed(2)} km`, color: 'text-slate-900' },
             ].map((c) => (
-              <div key={c.label} className="rounded-md border bg-white px-3 py-2">
+              <div key={c.label} className="rounded-md border border-border bg-card px-3 py-2">
                 <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{c.label}</div>
                 <div className={`text-xl font-semibold ${c.color}`}>{c.value}</div>
               </div>
