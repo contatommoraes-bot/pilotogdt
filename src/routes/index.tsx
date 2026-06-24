@@ -5,7 +5,6 @@ import {
   Users,
   BarChart3,
   Shield,
-  FlaskConical,
   LogIn,
   ArrowRight,
 } from "lucide-react";
