@@ -9,7 +9,7 @@ import {
   LogIn,
   ArrowRight,
 } from "lucide-react";
-import { GlobalNavigation } from "@/components/GlobalNavigation";
+import { AppShell } from "@/components/AppShell";
 import { useCurrentProfile } from "@/hooks/use-current-profile";
 import { supabase } from "@/integrations/supabase/client";
 import { useEffect, useState } from "react";
