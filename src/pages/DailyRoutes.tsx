@@ -1108,9 +1108,10 @@ export default function DailyRoutesPage() {
                   </CardContent>
                 </Card>
 
-                <Card className="h-fit">
-                  <CardHeader className="py-3">
-                    <CardTitle className="text-sm font-medium">Resumo e Aprovação</CardTitle>
+                <Card className="h-fit rounded-2xl border-border/60 shadow-sm">
+                  <CardHeader className="py-3 border-b border-border/60">
+                    <CardTitle className="text-[14px] font-semibold">Resumo e Aprovação</CardTitle>
+
                   </CardHeader>
                   <CardContent className="space-y-4">
                     <div className="space-y-2">
