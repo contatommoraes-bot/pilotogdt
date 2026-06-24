@@ -92,8 +92,7 @@ function Index() {
   const tiles = TILES.filter((t) => !t.adminOnly || isAdmin);
 
   return (
-    <div className="min-h-screen bg-background font-sans">
-      <GlobalNavigation />
+    <AppShell>
       <main className="container mx-auto px-6 py-8">
         <header className="mb-8">
           <p
@@ -134,9 +133,10 @@ function Index() {
           ))}
         </section>
       </main>
-    </div>
+    </AppShell>
   );
 }
+
 
 function Landing() {
   return (
