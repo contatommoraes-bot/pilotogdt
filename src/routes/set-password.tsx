@@ -65,7 +65,7 @@ function SetPasswordPage() {
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <CardTitle>Definir senha de acesso ao GDT v2</CardTitle>
+          <CardTitle>Definir senha de acesso ao GDT</CardTitle>
           <CardDescription>
             Crie sua senha para acessar o sistema. Use no mínimo 8 caracteres.
           </CardDescription>

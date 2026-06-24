@@ -52,7 +52,7 @@ export function AppSidebar() {
             G
           </div>
           <span className="truncate text-sm font-semibold tracking-tight text-foreground group-data-[collapsible=icon]:hidden">
-            GDT v2
+            GDT
           </span>
         </div>
       </SidebarHeader>
