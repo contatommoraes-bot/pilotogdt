@@ -30,36 +30,39 @@ export function GlobalNavigation() {
   }
 
   return (
-    <nav className="sticky top-0 z-40 w-full border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-      <div className="container mx-auto flex flex-wrap items-center gap-1 px-4 py-2">
-        <span className="mr-3 text-sm font-semibold tracking-tight">GDT v2</span>
-        <div className="flex flex-wrap items-center gap-1">
+    <nav className="sticky top-0 z-40 w-full border-b border-border/60 bg-background/90 backdrop-blur-md supports-[backdrop-filter]:bg-background/75">
+      <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-2 px-6 py-3">
+        <div className="mr-4 flex items-center gap-2">
+          <div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground text-[11px] font-bold tracking-tight">G</div>
+          <span className="text-sm font-semibold tracking-tight text-foreground">GDT v2</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-0.5">
           {items.map(({ to, label, icon: Icon }) => {
             const active = pathname === to;
             return (
-              <Button
+              <Link
                 key={to}
-                asChild
-                size="sm"
-                variant={active ? "default" : "ghost"}
-                className="h-8"
+                to={to}
+                className={
+                  active
+                    ? "inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-[13px] font-medium text-primary-foreground shadow-sm transition"
+                    : "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition"
+                }
               >
-                <Link to={to}>
-                  <Icon className="mr-1 h-3.5 w-3.5" />
-                  {label}
-                </Link>
-              </Button>
+                <Icon className="h-3.5 w-3.5" />
+                {label}
+              </Link>
             );
           })}
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-3">
           {profile && (
             <span className="hidden text-xs text-muted-foreground sm:inline">
-              {profile.full_name || profile.email} ·{" "}
-              <span className="uppercase">{profile.role}</span>
+              {profile.full_name || profile.email}
+              <span className="ml-1.5 rounded-full bg-muted px-2 py-0.5 text-[10px] uppercase tracking-wide text-foreground/70">{profile.role}</span>
             </span>
           )}
-          <Button size="sm" variant="outline" className="h-8" onClick={handleSignOut}>
+          <Button size="sm" variant="outline" className="h-8 rounded-full" onClick={handleSignOut}>
             <LogOut className="mr-1 h-3.5 w-3.5" /> Sair
           </Button>
         </div>
