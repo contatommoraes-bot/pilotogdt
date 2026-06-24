@@ -88,14 +88,14 @@
   --chart-3: #002d5b;
   --chart-4: #501e01;
   --chart-5: #ce825b;
-  --sidebar: #001836;
-  --sidebar-foreground: #f1f0f5;
-  --sidebar-primary: #115cb9;
+  --sidebar: #f1efed;
+  --sidebar-foreground: #111827;
+  --sidebar-primary: #003b71;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #002d5b;
-  --sidebar-accent-foreground: #ffffff;
-  --sidebar-border: #002d5b;
-  --sidebar-ring: #659dfe;
+  --sidebar-accent: #ffffff;
+  --sidebar-accent-foreground: #111827;
+  --sidebar-border: #e2dfdc;
+  --sidebar-ring: #003b71;
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
