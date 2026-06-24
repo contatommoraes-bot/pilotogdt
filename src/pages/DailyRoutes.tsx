@@ -1361,7 +1361,6 @@ export default function DailyRoutesPage() {
           )}
         </div>
       </div>
-      </SidebarInset>
-    </SidebarProvider>
+    </AppShell>
   );
 }
