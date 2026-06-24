@@ -150,12 +150,17 @@ export default function TechniciansBasePage() {
   );
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-background font-sans">
       <GlobalNavigation />
-      <div className="container mx-auto py-10 px-4 space-y-8">
-      <header className="space-y-2">
-        <h1 className="text-3xl font-bold tracking-tight">Cadastro de Base Operacional</h1>
-        <p className="text-muted-foreground">
+      <div className="container mx-auto py-8 px-6 space-y-6">
+      <header>
+        <p className="text-[12px] font-bold uppercase tracking-[0.05em] text-muted-foreground">
+          Cadastros
+        </p>
+        <h1 className="mt-1 text-[24px] font-semibold leading-8 text-foreground">
+          Cadastro de Base Operacional
+        </h1>
+        <p className="mt-1 text-[14px] leading-5 text-muted-foreground">
           Vincule um endereço base aos técnicos para cálculo de rotas e auditoria.
         </p>
       </header>
