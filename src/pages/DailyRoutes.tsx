@@ -2,7 +2,9 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useServerFn } from "@tanstack/react-start";
 import { Link } from "@tanstack/react-router";
 import { Home, Upload, Users, FlaskConical, Info, TrendingUp } from "lucide-react";
-import { GlobalNavigation } from "@/components/GlobalNavigation";
+import { AppSidebar } from "@/components/AppSidebar";
+import { SidebarProvider, SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { 
   listDailyRoutes, 
   getRouteDetails, 
@@ -477,182 +479,208 @@ export default function DailyRoutesPage() {
     return 'border-l-slate-200';
   };
 
+  const selectedTech = useMemo(
+    () => routes.find((r) => r.technician_id === selectedTechId) || null,
+    [routes, selectedTechId]
+  );
+
   return (
-    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_var(--accent)_0%,_var(--background)_45%)] font-sans">
-      <GlobalNavigation />
-      <div className="mx-auto max-w-[1400px] py-10 px-6 space-y-7">
-      <header className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-primary/70">
-            Operação
-          </p>
-          <h1 className="mt-2 text-[30px] font-semibold leading-9 tracking-tight text-foreground">Rotas do Dia</h1>
-          <p className="mt-1.5 text-[14px] leading-5 text-muted-foreground max-w-xl">
-            Gestão operacional de deslocamentos e auditoria de KM por técnico.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            type="date"
-            className="h-10 w-auto rounded-lg border-border bg-card shadow-sm"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-          />
-          <Button variant="outline" size="icon" className="h-10 w-10 rounded-lg shadow-sm" onClick={fetchRoutes} disabled={loading}>
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          </Button>
-        </div>
-      </header>
-
-      {/* Bloco informativo */}
-      <div className="flex items-start gap-3 rounded-xl border border-primary/10 bg-card/80 px-4 py-3 text-sm text-foreground/80 shadow-sm">
-        <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-          <Info className="w-3.5 h-3.5" />
-        </div>
-        <span>
-          Use esta tela para validar a rota diária do técnico, corrigir geolocalização se necessário,
-          recalcular o KM e aprovar a rota.
-        </span>
-      </div>
-
-      {/* Resumo do Dia */}
-      <Card className="rounded-2xl border-border/60 shadow-sm">
-        <CardHeader className="pb-3">
-          <CardTitle className="text-[15px] font-semibold flex items-center gap-2 text-foreground">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
-              <TrendingUp className="w-3.5 h-3.5" />
-            </span>
-            Resumo do Dia — {format(new Date(date + 'T00:00:00'), "dd 'de' MMMM 'de' yyyy", { locale: ptBR })}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            {[
-              { label: 'Técnicos com visita', value: summary.techsWithVisits, accent: 'bg-slate-400' },
-              { label: 'Total de visitas', value: summary.totalVisits, accent: 'bg-slate-400' },
-              { label: 'Visitas com pendência GEO', value: summary.visitsPending, color: 'text-red-600', accent: 'bg-red-500' },
-              { label: 'Técnicos com pendência GEO', value: summary.techsPendingGeo, color: 'text-amber-600', accent: 'bg-amber-500' },
-              { label: 'Rotas calculadas', value: summary.calculated, color: 'text-blue-600', accent: 'bg-blue-500' },
-              { label: 'Rotas aprovadas/bloqueadas', value: summary.locked, color: 'text-green-600', accent: 'bg-green-500' },
-              { label: 'KM total no dia', value: `${summary.totalKm.toFixed(2)} km`, accent: 'bg-primary' },
-              { label: 'Média KM/técnico', value: `${summary.avgKm.toFixed(2)} km`, accent: 'bg-primary' },
-            ].map((c: any) => (
-              <div key={c.label} className="group relative overflow-hidden rounded-xl border border-border/60 bg-card px-4 py-3 shadow-[0_1px_2px_rgba(0,24,54,0.04)] transition hover:shadow-md hover:border-border">
-                <div className={`absolute left-0 top-0 h-full w-[3px] ${c.accent}`} />
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{c.label}</div>
-                <div className={`mt-1 text-2xl font-semibold tracking-tight ${c.color || 'text-foreground'}`}>{c.value}</div>
-              </div>
-            ))}
+    <SidebarProvider>
+      <AppSidebar />
+      <SidebarInset className="bg-[radial-gradient(ellipse_at_top,_var(--accent)_0%,_var(--background)_45%)] font-sans">
+        <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border/60 bg-background/85 px-4 backdrop-blur-md">
+          <SidebarTrigger />
+          <div className="ml-auto flex items-center gap-2">
+            <Input
+              type="date"
+              className="h-9 w-auto rounded-lg border-border bg-card shadow-sm"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+            />
+            <Button
+              variant="outline"
+              size="icon"
+              className="h-9 w-9 rounded-lg shadow-sm"
+              onClick={fetchRoutes}
+              disabled={loading}
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            </Button>
           </div>
-        </CardContent>
-      </Card>
+        </header>
 
+        <div className="mx-auto w-full max-w-[1500px] py-8 px-6 space-y-6">
+          <header className="flex flex-col gap-1">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-primary/70">
+              Operação
+            </p>
+            <h1 className="text-[28px] font-semibold leading-9 tracking-tight text-foreground">
+              Rotas do Dia
+            </h1>
+            <p className="text-[14px] leading-5 text-muted-foreground max-w-xl">
+              Gestão operacional de deslocamentos e auditoria de KM por técnico.
+            </p>
+          </header>
 
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Lista de Rotas */}
-        <Card className="lg:col-span-1 h-fit rounded-2xl border-border/60 shadow-sm">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-[15px] font-semibold flex items-center gap-2">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <Filter className="w-3.5 h-3.5" />
-              </span>
-              Filtros e Técnicos
-            </CardTitle>
-            <div className="flex flex-wrap gap-1.5 pt-3">
-              {([
-                { id: 'ALL', label: 'Todos' },
-                { id: 'OK', label: 'Com base válida' },
-                { id: 'NO_BASE', label: 'Sem base' },
-                { id: 'NO_GEO', label: 'Base sem GEO' },
-              ] as const).map(f => (
-                <button
-                  key={f.id}
-                  onClick={() => setBaseFilter(f.id)}
-                  className={
-                    baseFilter === f.id
-                      ? "rounded-full bg-primary px-3 py-1 text-[11px] font-medium text-primary-foreground shadow-sm"
-                      : "rounded-full border border-border bg-card px-3 py-1 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition"
-                  }
-                >
-                  {f.label}
-                </button>
-              ))}
+          {/* Bloco informativo */}
+          <div className="flex items-start gap-3 rounded-xl border border-primary/10 bg-card/80 px-4 py-3 text-sm text-foreground/80 shadow-sm">
+            <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+              <Info className="w-3.5 h-3.5" />
             </div>
-          </CardHeader>
-          <CardContent className="p-0">
-            <div className="max-h-[700px] overflow-y-auto">
-              <Table>
-                <TableHeader className="bg-muted/50">
-                  <TableRow>
-                    <TableHead className="text-[10px] uppercase tracking-wider font-semibold text-muted-foreground">Técnico</TableHead>
-                    <TableHead className="text-[10px] uppercase tracking-wider font-semibold text-muted-foreground">Status</TableHead>
-                    <TableHead className="text-right"></TableHead>
-                  </TableRow>
-                </TableHeader>
+            <span>
+              Use esta tela para validar a rota diária do técnico, corrigir geolocalização se necessário,
+              recalcular o KM e aprovar a rota.
+            </span>
+          </div>
 
-                <TableBody>
-                  {visibleRoutes.length === 0 && !loading && (
-                    <TableRow>
-                      <TableCell colSpan={3} className="text-center py-10 text-muted-foreground">
-                        Nenhum técnico para este filtro nesta data.
-                      </TableCell>
-                    </TableRow>
+          {/* Resumo do Dia */}
+          <Card className="rounded-2xl border-border/60 shadow-sm">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-[15px] font-semibold flex items-center gap-2 text-foreground">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <TrendingUp className="w-3.5 h-3.5" />
+                </span>
+                Resumo do Dia — {format(new Date(date + 'T00:00:00'), "dd 'de' MMMM 'de' yyyy", { locale: ptBR })}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                {[
+                  { label: 'Técnicos com visita', value: summary.techsWithVisits, accent: 'bg-slate-400' },
+                  { label: 'Total de visitas', value: summary.totalVisits, accent: 'bg-slate-400' },
+                  { label: 'Visitas com pendência GEO', value: summary.visitsPending, color: 'text-red-600', accent: 'bg-red-500' },
+                  { label: 'Técnicos com pendência GEO', value: summary.techsPendingGeo, color: 'text-amber-600', accent: 'bg-amber-500' },
+                  { label: 'Rotas calculadas', value: summary.calculated, color: 'text-blue-600', accent: 'bg-blue-500' },
+                  { label: 'Rotas aprovadas/bloqueadas', value: summary.locked, color: 'text-green-600', accent: 'bg-green-500' },
+                  { label: 'KM total no dia', value: `${summary.totalKm.toFixed(2)} km`, accent: 'bg-primary' },
+                  { label: 'Média KM/técnico', value: `${summary.avgKm.toFixed(2)} km`, accent: 'bg-primary' },
+                ].map((c: any) => (
+                  <div key={c.label} className="group relative overflow-hidden rounded-xl border border-border/60 bg-card px-4 py-3 shadow-[0_1px_2px_rgba(0,24,54,0.04)] transition hover:shadow-md hover:border-border">
+                    <div className={`absolute left-0 top-0 h-full w-[3px] ${c.accent}`} />
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{c.label}</div>
+                    <div className={`mt-1 text-2xl font-semibold tracking-tight ${c.color || 'text-foreground'}`}>{c.value}</div>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Seletor de Técnico */}
+          <Card className="rounded-2xl border-border/60 shadow-sm">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-[15px] font-semibold flex items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <Filter className="w-3.5 h-3.5" />
+                </span>
+                Técnico
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex flex-wrap gap-1.5">
+                {([
+                  { id: 'ALL', label: 'Todos' },
+                  { id: 'OK', label: 'Com base válida' },
+                  { id: 'NO_BASE', label: 'Sem base' },
+                  { id: 'NO_GEO', label: 'Base sem GEO' },
+                ] as const).map((f) => (
+                  <button
+                    key={f.id}
+                    onClick={() => setBaseFilter(f.id)}
+                    className={
+                      baseFilter === f.id
+                        ? 'rounded-full bg-primary px-3 py-1 text-[11px] font-medium text-primary-foreground shadow-sm'
+                        : 'rounded-full border border-border bg-card px-3 py-1 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition'
+                    }
+                  >
+                    {f.label}
+                  </button>
+                ))}
+                <span className="ml-auto text-[11px] text-muted-foreground self-center">
+                  {visibleRoutes.length} técnico(s)
+                </span>
+              </div>
+
+              <Select
+                value={selectedTechId ?? undefined}
+                onValueChange={(val) => {
+                  const r = routes.find((x) => x.technician_id === val);
+                  if (!r) return;
+                  handleOpenRoute(r.route_id, r.technician_id);
+                }}
+              >
+                <SelectTrigger className="h-11 rounded-lg">
+                  <SelectValue placeholder="Selecione um técnico para ver mapa, sequência e ações" />
+                </SelectTrigger>
+                <SelectContent className="max-h-[420px]">
+                  {visibleRoutes.length === 0 && (
+                    <div className="px-3 py-6 text-center text-xs text-muted-foreground">
+                      Nenhum técnico para este filtro.
+                    </div>
                   )}
                   {visibleRoutes.map((r) => {
                     const baseInvalid = r.base_status !== 'OK';
                     return (
-                    <TableRow
-                      key={r.technician_id}
-                      className={`hover:bg-slate-50 ${selectedRoute === r.route_id ? 'bg-blue-50 border-l-4 border-l-blue-500' : ''} ${baseInvalid ? '' : 'cursor-pointer'}`}
-                      onClick={() => !baseInvalid && handleOpenRoute(r.route_id, r.technician_id)}
-                    >
-                      <TableCell>
-                        <div className="font-medium text-sm flex items-center gap-2 flex-wrap">
-                          {r.technician_name}
-                          {getBaseBadge(r.base_status)}
-                          {getVisitsBadge(r.visits_count, r.visits_geo_pending)}
+                      <SelectItem
+                        key={r.technician_id}
+                        value={r.technician_id}
+                        disabled={baseInvalid}
+                      >
+                        <div className="flex flex-col gap-0.5">
+                          <span className="font-medium text-sm">{r.technician_name}</span>
+                          <span className="text-[10px] text-muted-foreground">
+                            {r.base_status === 'OK'
+                              ? 'Base OK'
+                              : r.base_status === 'NO_GEO'
+                              ? 'Base sem GEO'
+                              : 'Sem base'}
+                            {(r.visits_count || 0) > 0 && (
+                              <>
+                                {' · '}
+                                {(r.visits_geo_pending || 0) > 0
+                                  ? `GEO pendente ${r.visits_geo_pending}/${r.visits_count}`
+                                  : `GEO OK (${r.visits_count})`}
+                              </>
+                            )}
+                          </span>
                         </div>
-                        <div className="text-[10px] text-muted-foreground flex items-center gap-1">
-                          <MapPin className="w-3 h-3" /> {r.base_full_address || 'Base não cadastrada'}
-                        </div>
-                        {baseInvalid && (
-                          <div className="mt-1 text-[11px] text-red-700">
-                            {r.base_status === 'NO_BASE'
-                              ? 'Sem base cadastrada.'
-                              : 'Base sem GEO.'}{' '}
-                            <Link
-                              to="/technicians-base"
-                              onClick={(e) => e.stopPropagation()}
-                              className="underline text-blue-700 hover:text-blue-900"
-                            >
-                              Cadastrar base
-                            </Link>
-                          </div>
-                        )}
-                        {!baseInvalid && (r.visits_geo_pending || 0) > 0 && (
-                          <div className="mt-1 text-[11px] text-amber-700">
-                            Há visitas sem GEO. Abra o técnico para corrigir antes de calcular a rota.
-                          </div>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        {getStatusBadge(r.status, r.has_geocoding_failures, r.has_geocoding_warnings)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {baseInvalid ? <XCircle className="w-4 h-4 text-red-400" /> : <ChevronRight className="w-4 h-4 text-slate-400" />}
-                      </TableCell>
-                    </TableRow>
+                      </SelectItem>
                     );
                   })}
-                </TableBody>
-              </Table>
-            </div>
-          </CardContent>
-        </Card>
+                </SelectContent>
+              </Select>
 
-        {/* Detalhe da Rota */}
-        <div className="lg:col-span-2 space-y-6">
+              {selectedTech && (
+                <div className="rounded-xl border border-border/60 bg-muted/30 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium text-foreground">{selectedTech.technician_name}</span>
+                    {getBaseBadge(selectedTech.base_status)}
+                    {getVisitsBadge(selectedTech.visits_count, selectedTech.visits_geo_pending)}
+                    {getStatusBadge(selectedTech.status, selectedTech.has_geocoding_failures, selectedTech.has_geocoding_warnings)}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground flex items-center gap-1">
+                    <MapPin className="w-3 h-3" /> {selectedTech.base_full_address || 'Base não cadastrada'}
+                  </div>
+                  {selectedTech.base_status !== 'OK' && (
+                    <div className="text-[11px] text-red-700">
+                      {selectedTech.base_status === 'NO_BASE' ? 'Sem base cadastrada.' : 'Base sem GEO.'}{' '}
+                      <Link to="/technicians-base" className="underline text-blue-700 hover:text-blue-900">
+                        Cadastrar base
+                      </Link>
+                    </div>
+                  )}
+                  {selectedTech.base_status === 'OK' && (selectedTech.visits_geo_pending || 0) > 0 && (
+                    <div className="text-[11px] text-amber-700">
+                      Há visitas sem GEO. Corrija antes de calcular a rota.
+                    </div>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Detalhe da Rota */}
+          <div className="space-y-6">
+
           {!routeDetails && !fallbackVisits ? (
             <Card className="h-[400px] flex items-center justify-center rounded-2xl border-2 border-dashed border-border/60 bg-card/40 shadow-sm">
               <div className="text-center space-y-3">
@@ -934,8 +962,10 @@ export default function DailyRoutesPage() {
                 );
               })()}
 
-              {/* Mapa */}
-              <Card className="overflow-hidden rounded-2xl border-border/60 shadow-sm">
+              {/* Mapa + Sequência lado a lado */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <Card className="lg:col-span-8 overflow-hidden rounded-2xl border-border/60 shadow-sm">
+
                 <CardHeader className="py-3 px-4 flex flex-row items-center justify-between border-b border-border/60 bg-muted/30">
                   <CardTitle className="text-[14px] font-semibold flex items-center gap-2">
                     <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -981,9 +1011,9 @@ export default function DailyRoutesPage() {
                 </CardContent>
               </Card>
 
-              {/* Lista de Pontos e Resumo */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <Card className="md:col-span-2 rounded-2xl border-border/60 shadow-sm">
+              {/* Sequência da Rota — lateral ao mapa */}
+              <Card className="lg:col-span-4 rounded-2xl border-border/60 shadow-sm">
+
                   <CardHeader className="py-3 border-b border-border/60">
                     <CardTitle className="text-[14px] font-semibold">Sequência da Rota</CardTitle>
 
@@ -1107,8 +1137,11 @@ export default function DailyRoutesPage() {
                     </div>
                   </CardContent>
                 </Card>
+              </div>
 
-                <Card className="h-fit rounded-2xl border-border/60 shadow-sm">
+              {/* Resumo e Aprovação — full width */}
+              <Card className="rounded-2xl border-border/60 shadow-sm">
+
                   <CardHeader className="py-3 border-b border-border/60">
                     <CardTitle className="text-[14px] font-semibold">Resumo e Aprovação</CardTitle>
 
@@ -1223,7 +1256,7 @@ export default function DailyRoutesPage() {
                     </div>
                   </CardContent>
                 </Card>
-              </div>
+
 
               {/* Modais de Edição */}
               <Dialog open={geoModalOpen} onOpenChange={setGeoModalOpen}>
@@ -1330,7 +1363,7 @@ export default function DailyRoutesPage() {
           )}
         </div>
       </div>
-    </div>
-    </div>
+      </SidebarInset>
+    </SidebarProvider>
   );
 }
