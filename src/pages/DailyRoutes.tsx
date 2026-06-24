@@ -478,13 +478,18 @@ export default function DailyRoutesPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-background font-sans">
       <GlobalNavigation />
-      <div className="container mx-auto py-6 px-4 space-y-6">
-      <header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="container mx-auto py-8 px-6 space-y-6">
+      <header className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Rotas do Dia</h1>
-          <p className="text-muted-foreground">Gestão operacional de deslocamentos e auditoria de KM.</p>
+          <p className="text-[12px] font-bold uppercase tracking-[0.05em] text-muted-foreground">
+            Operação
+          </p>
+          <h1 className="mt-1 text-[24px] font-semibold leading-8 text-foreground">Rotas do Dia</h1>
+          <p className="mt-1 text-[14px] leading-5 text-muted-foreground">
+            Gestão operacional de deslocamentos e auditoria de KM.
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Input
