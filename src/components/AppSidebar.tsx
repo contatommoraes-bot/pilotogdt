@@ -28,7 +28,6 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/routes", label: "Rotas do Dia", icon: Map },
   { to: "/technicians-base", label: "Cadastro de Base", icon: Users },
   { to: "/consolidated-routes", label: "Consolidado", icon: BarChart3 },
-  { to: "/consolidated-routes", label: "Consolidado", icon: BarChart3 },
   { to: "/users", label: "Gestão de Usuários", icon: Shield, adminOnly: true },
 ];
 
