@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Progress } from "@/components/ui/progress";
 import * as XLSX from "xlsx";
 import { supabase } from "@/integrations/supabase/client";
-import { GlobalNavigation } from "@/components/GlobalNavigation";
+import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -266,9 +266,7 @@ function ImportPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background font-sans">
-      <GlobalNavigation />
-
+    <AppShell>
       <main className="mx-auto max-w-4xl space-y-6 px-6 py-8">
         <header>
           <p className="text-[12px] font-bold uppercase tracking-[0.05em] text-muted-foreground">
@@ -464,7 +462,7 @@ function ImportPage() {
           </CardContent>
         </Card>
       </main>
-    </div>
+    </AppShell>
   );
 }
 

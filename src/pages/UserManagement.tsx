@@ -3,7 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { GlobalNavigation } from "@/components/GlobalNavigation";
+import { AppShell } from "@/components/AppShell";
 import { useCurrentProfile } from "@/hooks/use-current-profile";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -57,8 +57,7 @@ export default function UserManagementPage() {
 
 
   return (
-    <div className="min-h-screen bg-background font-sans">
-      <GlobalNavigation />
+    <AppShell>
       <main className="container mx-auto px-6 py-8 space-y-6">
         <header>
           <p className="text-[12px] font-bold uppercase tracking-[0.05em] text-muted-foreground">
@@ -74,7 +73,7 @@ export default function UserManagementPage() {
         <InviteCard />
         <UserList />
       </main>
-    </div>
+    </AppShell>
   );
 }
 

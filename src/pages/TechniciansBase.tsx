@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Loader2, Search, MapPin, Plus, XCircle } from "lucide-react";
 import { setTechnicianBaseAddress, updateAddressGeocoding, findOrCreateAddress, processPendingGeocoding } from "@/lib/api/geocoding.functions";
-import { GlobalNavigation } from "@/components/GlobalNavigation";
+import { AppShell } from "@/components/AppShell";
 import { toast } from "sonner";
 
 export default function TechniciansBasePage() {
@@ -150,8 +150,7 @@ export default function TechniciansBasePage() {
   );
 
   return (
-    <div className="min-h-screen bg-background font-sans">
-      <GlobalNavigation />
+    <AppShell>
       <div className="container mx-auto py-8 px-6 space-y-6">
       <header>
         <p className="text-[12px] font-bold uppercase tracking-[0.05em] text-muted-foreground">
@@ -403,6 +402,6 @@ export default function TechniciansBasePage() {
         )}
       </div>
     </div>
-    </div>
+    </AppShell>
   );
 }

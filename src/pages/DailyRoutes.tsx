@@ -2,8 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useServerFn } from "@tanstack/react-start";
 import { Link } from "@tanstack/react-router";
 import { Home, Upload, Users, FlaskConical, Info, TrendingUp } from "lucide-react";
-import { AppSidebar } from "@/components/AppSidebar";
-import { SidebarProvider, SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
+import { AppShell } from "@/components/AppShell";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { 
   listDailyRoutes, 
@@ -485,29 +484,28 @@ export default function DailyRoutesPage() {
   );
 
   return (
-    <SidebarProvider>
-      <AppSidebar />
-      <SidebarInset className="bg-[radial-gradient(ellipse_at_top,_var(--accent)_0%,_var(--background)_45%)] font-sans">
-        <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border/60 bg-background/85 px-4 backdrop-blur-md">
-          <SidebarTrigger />
-          <div className="ml-auto flex items-center gap-2">
-            <Input
-              type="date"
-              className="h-9 w-auto rounded-lg border-border bg-card shadow-sm"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-            />
-            <Button
-              variant="outline"
-              size="icon"
-              className="h-9 w-9 rounded-lg shadow-sm"
-              onClick={fetchRoutes}
-              disabled={loading}
-            >
-              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            </Button>
-          </div>
-        </header>
+    <AppShell
+      insetClassName="bg-[radial-gradient(ellipse_at_top,_var(--accent)_0%,_var(--background)_45%)] font-sans"
+      headerActions={
+        <>
+          <Input
+            type="date"
+            className="h-9 w-auto rounded-lg border-border bg-card shadow-sm"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+          />
+          <Button
+            variant="outline"
+            size="icon"
+            className="h-9 w-9 rounded-lg shadow-sm"
+            onClick={fetchRoutes}
+            disabled={loading}
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          </Button>
+        </>
+      }
+    >
 
         <div className="mx-auto w-full max-w-[1500px] py-8 px-6 space-y-6">
           <header className="flex flex-col gap-1">
@@ -1363,7 +1361,6 @@ export default function DailyRoutesPage() {
           )}
         </div>
       </div>
-      </SidebarInset>
-    </SidebarProvider>
+    </AppShell>
   );
 }

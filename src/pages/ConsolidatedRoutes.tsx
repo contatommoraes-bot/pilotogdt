@@ -3,7 +3,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { Link } from "@tanstack/react-router";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
-import { GlobalNavigation } from "@/components/GlobalNavigation";
+import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -85,8 +85,7 @@ export default function ConsolidatedRoutesPage() {
   const totals = report?.totals;
 
   return (
-    <div className="min-h-screen bg-background font-sans">
-      <GlobalNavigation />
+    <AppShell>
       <main className="container mx-auto space-y-6 px-6 py-8">
         <header className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
           <div>
@@ -218,7 +217,7 @@ export default function ConsolidatedRoutesPage() {
           </CardContent>
         </Card>
       </main>
-    </div>
+    </AppShell>
   );
 }
 

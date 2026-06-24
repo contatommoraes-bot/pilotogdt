@@ -1,5 +1,5 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { Home, Upload, Map, Users, FlaskConical, BarChart3, LogOut, Shield } from "lucide-react";
+import { Home, Upload, Map, Users, BarChart3, LogOut, Shield } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -28,7 +28,6 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/routes", label: "Rotas do Dia", icon: Map },
   { to: "/technicians-base", label: "Cadastro de Base", icon: Users },
   { to: "/consolidated-routes", label: "Consolidado", icon: BarChart3 },
-  { to: "/phase5-test", label: "Teste Fase 5", icon: FlaskConical, adminOnly: true },
   { to: "/users", label: "Gestão de Usuários", icon: Shield, adminOnly: true },
 ];
 
