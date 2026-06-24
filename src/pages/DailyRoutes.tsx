@@ -935,20 +935,23 @@ export default function DailyRoutesPage() {
               })()}
 
               {/* Mapa */}
-              <Card>
-                <CardHeader className="py-3 flex flex-row items-center justify-between">
-                  <CardTitle className="text-sm font-medium flex items-center gap-2">
-                    <Navigation className="w-4 h-4" /> Mapa da Rota - {routeDetails.route.technicians.technician_name}
+              <Card className="overflow-hidden rounded-2xl border-border/60 shadow-sm">
+                <CardHeader className="py-3 px-4 flex flex-row items-center justify-between border-b border-border/60 bg-muted/30">
+                  <CardTitle className="text-[14px] font-semibold flex items-center gap-2">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                      <Navigation className="w-3.5 h-3.5" />
+                    </span>
+                    Mapa da Rota — {routeDetails.route.technicians.technician_name}
                   </CardTitle>
                   <div className="flex items-center gap-2">
-                     <Badge variant="secondary" className="text-xs">
+                     <Badge className="rounded-full bg-primary text-primary-foreground text-[11px] px-2.5 py-0.5 shadow-sm">
                        {routeDetails.route.total_km?.toFixed(2) || 0} KM
                      </Badge>
                      {routeDetails.route.status !== 'LOCKED' && (
                        <Button 
                          size="sm" 
                          variant="outline" 
-                         className="h-8 text-xs" 
+                         className="h-8 rounded-full text-xs" 
                          onClick={handleRecalculate}
                          disabled={recalculating}
                        >
@@ -980,9 +983,10 @@ export default function DailyRoutesPage() {
 
               {/* Lista de Pontos e Resumo */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <Card className="md:col-span-2">
-                  <CardHeader className="py-3">
-                    <CardTitle className="text-sm font-medium">Sequência da Rota</CardTitle>
+                <Card className="md:col-span-2 rounded-2xl border-border/60 shadow-sm">
+                  <CardHeader className="py-3 border-b border-border/60">
+                    <CardTitle className="text-[14px] font-semibold">Sequência da Rota</CardTitle>
+
                   </CardHeader>
                   <CardContent className="p-0">
                     <div className="max-h-[500px] overflow-y-auto">
