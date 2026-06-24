@@ -402,6 +402,6 @@ export default function TechniciansBasePage() {
         )}
       </div>
     </div>
-    </div>
+    </AppShell>
   );
 }
