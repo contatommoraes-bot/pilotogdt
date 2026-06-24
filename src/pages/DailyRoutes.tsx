@@ -1256,7 +1256,7 @@ export default function DailyRoutesPage() {
                     </div>
                   </CardContent>
                 </Card>
-              </div>
+
 
               {/* Modais de Edição */}
               <Dialog open={geoModalOpen} onOpenChange={setGeoModalOpen}>
