@@ -1358,7 +1358,7 @@ export default function DailyRoutesPage() {
           )}
         </div>
       </div>
-    </div>
-    </div>
+      </SidebarInset>
+    </SidebarProvider>
   );
 }
