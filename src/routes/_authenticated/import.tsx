@@ -266,11 +266,19 @@ function ImportPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-background font-sans">
       <GlobalNavigation />
 
       <main className="mx-auto max-w-4xl space-y-6 px-6 py-8">
-        <h1 className="text-2xl font-bold tracking-tight">Importação</h1>
+        <header>
+          <p className="text-[12px] font-bold uppercase tracking-[0.05em] text-muted-foreground">
+            Entrada de Dados
+          </p>
+          <h1 className="mt-1 text-[24px] font-semibold leading-8 text-foreground">Importação</h1>
+          <p className="mt-1 text-[14px] leading-5 text-muted-foreground">
+            Carregue planilhas Connect/TOA e consolide os atendimentos do dia.
+          </p>
+        </header>
         <Card>
           <CardHeader>
             <CardTitle>Importar planilha Connect/TOA</CardTitle>
