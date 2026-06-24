@@ -34,7 +34,7 @@ export function GlobalNavigation() {
       <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-2 px-6 py-3">
         <div className="mr-4 flex items-center gap-2">
           <div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground text-[11px] font-bold tracking-tight">G</div>
-          <span className="text-sm font-semibold tracking-tight text-foreground">GDT v2</span>
+          <span className="text-sm font-semibold tracking-tight text-foreground">GDT</span>
         </div>
         <div className="flex flex-wrap items-center gap-0.5">
           {items.map(({ to, label, icon: Icon }) => {

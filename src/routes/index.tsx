@@ -16,7 +16,7 @@ import { useEffect, useState } from "react";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "GDT v2 — Menu Principal" },
+      { title: "GDT — Menu Principal" },
       { name: "description", content: "Sistema de auditoria de deslocamento operacional." },
     ],
   }),
@@ -101,7 +101,7 @@ function Index() {
             Menu Principal
           </p>
           <h1 className="mt-1 text-[24px] font-semibold leading-8 text-foreground">
-            Bem-vindo ao GDT v2
+            Bem-vindo ao GDT
             {profile?.full_name ? `, ${profile.full_name.split(" ")[0]}` : ""}
           </h1>
           <p className="mt-1 text-[14px] leading-5 text-muted-foreground">
@@ -142,7 +142,7 @@ function Landing() {
     <div className="flex min-h-screen items-center justify-center bg-background px-4 font-sans">
       <div className="max-w-md rounded-lg border border-border bg-card p-8 text-center shadow-[0px_2px_4px_rgba(0,0,0,0.05)]">
         <p className="text-[12px] font-bold uppercase tracking-[0.05em] text-muted-foreground">
-          GDT v2
+          GDT
         </p>
         <h1 className="mt-2 text-[24px] font-semibold leading-8 text-foreground">
           Auditoria de Deslocamento
