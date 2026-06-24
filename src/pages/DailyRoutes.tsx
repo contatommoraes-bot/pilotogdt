@@ -962,8 +962,10 @@ export default function DailyRoutesPage() {
                 );
               })()}
 
-              {/* Mapa */}
-              <Card className="overflow-hidden rounded-2xl border-border/60 shadow-sm">
+              {/* Mapa + Sequência lado a lado */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <Card className="lg:col-span-8 overflow-hidden rounded-2xl border-border/60 shadow-sm">
+
                 <CardHeader className="py-3 px-4 flex flex-row items-center justify-between border-b border-border/60 bg-muted/30">
                   <CardTitle className="text-[14px] font-semibold flex items-center gap-2">
                     <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
