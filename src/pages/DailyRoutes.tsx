@@ -1011,9 +1011,9 @@ export default function DailyRoutesPage() {
                 </CardContent>
               </Card>
 
-              {/* Lista de Pontos e Resumo */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <Card className="md:col-span-2 rounded-2xl border-border/60 shadow-sm">
+              {/* Sequência da Rota — lateral ao mapa */}
+              <Card className="lg:col-span-4 rounded-2xl border-border/60 shadow-sm">
+
                   <CardHeader className="py-3 border-b border-border/60">
                     <CardTitle className="text-[14px] font-semibold">Sequência da Rota</CardTitle>
 
