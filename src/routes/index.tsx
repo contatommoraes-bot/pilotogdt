@@ -64,13 +64,6 @@ const TILES: Tile[] = [
     icon: Shield,
     adminOnly: true,
   },
-  {
-    to: "/phase5-test",
-    label: "Teste Fase 5",
-    description: "Ambiente de validação interna.",
-    icon: FlaskConical,
-    adminOnly: true,
-  },
 ];
 
 function Index() {
