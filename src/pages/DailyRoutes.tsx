@@ -2,7 +2,9 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useServerFn } from "@tanstack/react-start";
 import { Link } from "@tanstack/react-router";
 import { Home, Upload, Users, FlaskConical, Info, TrendingUp } from "lucide-react";
-import { GlobalNavigation } from "@/components/GlobalNavigation";
+import { AppSidebar } from "@/components/AppSidebar";
+import { SidebarProvider, SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { 
   listDailyRoutes, 
   getRouteDetails, 
