@@ -150,8 +150,7 @@ export default function TechniciansBasePage() {
   );
 
   return (
-    <div className="min-h-screen bg-background font-sans">
-      <GlobalNavigation />
+    <AppShell>
       <div className="container mx-auto py-8 px-6 space-y-6">
       <header>
         <p className="text-[12px] font-bold uppercase tracking-[0.05em] text-muted-foreground">
