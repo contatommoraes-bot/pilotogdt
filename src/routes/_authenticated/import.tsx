@@ -462,7 +462,7 @@ function ImportPage() {
           </CardContent>
         </Card>
       </main>
-    </div>
+    </AppShell>
   );
 }
 
