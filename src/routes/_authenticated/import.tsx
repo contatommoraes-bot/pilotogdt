@@ -266,9 +266,7 @@ function ImportPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background font-sans">
-      <GlobalNavigation />
-
+    <AppShell>
       <main className="mx-auto max-w-4xl space-y-6 px-6 py-8">
         <header>
           <p className="text-[12px] font-bold uppercase tracking-[0.05em] text-muted-foreground">
