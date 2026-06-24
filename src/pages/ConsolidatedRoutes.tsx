@@ -85,8 +85,7 @@ export default function ConsolidatedRoutesPage() {
   const totals = report?.totals;
 
   return (
-    <div className="min-h-screen bg-background font-sans">
-      <GlobalNavigation />
+    <AppShell>
       <main className="container mx-auto space-y-6 px-6 py-8">
         <header className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
           <div>
