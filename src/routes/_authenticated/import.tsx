@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Progress } from "@/components/ui/progress";
 import * as XLSX from "xlsx";
 import { supabase } from "@/integrations/supabase/client";
-import { GlobalNavigation } from "@/components/GlobalNavigation";
+import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
