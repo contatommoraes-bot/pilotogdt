@@ -57,12 +57,17 @@ export default function UserManagementPage() {
 
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-background font-sans">
       <GlobalNavigation />
-      <main className="container mx-auto px-4 py-6 space-y-6">
+      <main className="container mx-auto px-6 py-8 space-y-6">
         <header>
-          <h1 className="text-2xl font-bold">Gestão de Usuários</h1>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-[12px] font-bold uppercase tracking-[0.05em] text-muted-foreground">
+            Administração
+          </p>
+          <h1 className="mt-1 text-[24px] font-semibold leading-8 text-foreground">
+            Gestão de Usuários
+          </h1>
+          <p className="mt-1 text-[14px] leading-5 text-muted-foreground">
             Convide, ative/desative e gerencie supervisores do GDT v2.
           </p>
         </header>

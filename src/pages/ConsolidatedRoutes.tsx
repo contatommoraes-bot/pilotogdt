@@ -85,18 +85,23 @@ export default function ConsolidatedRoutesPage() {
   const totals = report?.totals;
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-background font-sans">
       <GlobalNavigation />
-      <main className="container mx-auto space-y-6 px-4 py-6">
-        <header className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+      <main className="container mx-auto space-y-6 px-6 py-8">
+        <header className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight">Consolidado de Deslocamento</h1>
+            <p className="text-[12px] font-bold uppercase tracking-[0.05em] text-muted-foreground">
+              Resultado Operacional
+            </p>
+            <div className="mt-1 flex items-center gap-2">
+              <h1 className="text-[24px] font-semibold leading-8 text-foreground">
+                Consolidado de Deslocamento
+              </h1>
               <Badge variant="outline" className="border-amber-400 text-amber-600">
                 <FlaskConical className="mr-1 h-3 w-3" /> Experimental
               </Badge>
             </div>
-            <p className="text-sm text-muted-foreground">
+            <p className="mt-1 text-[14px] leading-5 text-muted-foreground">
               Visão consolidada de KM calculado/aprovado por técnico no período selecionado.
             </p>
           </div>
