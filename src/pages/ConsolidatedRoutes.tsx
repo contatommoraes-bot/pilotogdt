@@ -217,7 +217,7 @@ export default function ConsolidatedRoutesPage() {
           </CardContent>
         </Card>
       </main>
-    </div>
+    </AppShell>
   );
 }
 
