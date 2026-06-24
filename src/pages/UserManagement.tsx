@@ -67,7 +67,7 @@ export default function UserManagementPage() {
             Gestão de Usuários
           </h1>
           <p className="mt-1 text-[14px] leading-5 text-muted-foreground">
-            Convide, ative/desative e gerencie supervisores do GDT v2.
+            Convide, ative/desative e gerencie supervisores do GDT.
           </p>
         </header>
         <InviteCard />
