@@ -654,12 +654,15 @@ export default function DailyRoutesPage() {
         {/* Detalhe da Rota */}
         <div className="lg:col-span-2 space-y-6">
           {!routeDetails && !fallbackVisits ? (
-            <Card className="h-[400px] flex items-center justify-center border-dashed">
-              <div className="text-center space-y-2">
-                <Navigation className="w-12 h-12 text-slate-200 mx-auto" />
-                <p className="text-muted-foreground">Selecione um técnico para visualizar os detalhes da rota.</p>
+            <Card className="h-[400px] flex items-center justify-center rounded-2xl border-2 border-dashed border-border/60 bg-card/40 shadow-sm">
+              <div className="text-center space-y-3">
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/5">
+                  <Navigation className="w-7 h-7 text-primary/40" />
+                </div>
+                <p className="text-sm text-muted-foreground max-w-xs">Selecione um técnico na lista ao lado para visualizar os detalhes da rota.</p>
               </div>
             </Card>
+
           ) : !routeDetails && fallbackVisits ? (
             (() => {
               const tech = fallbackVisits.technician;
