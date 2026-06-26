@@ -1361,17 +1361,60 @@ export default function DailyRoutesPage() {
                       <select 
                         className="w-full border rounded p-2 text-sm"
                         value={stopType}
-                        onChange={(e) => setStopType(e.target.value)}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setStopType(v);
+                          if (v === 'RETORNO_A_BASE') {
+                            setStopAddress(RETURN_BASE_ADDRESS);
+                            setStopLat(RETURN_BASE_LAT);
+                            setStopLng(RETURN_BASE_LNG);
+                          }
+                        }}
                       >
                         <option value="APOIO_A_OUTRO_TECNICO">APOIO A OUTRO TÉCNICO</option>
                         <option value="RETORNO_A_BASE">RETORNO A BASE</option>
                         <option value="BUSCA_DE_MATERIAL">BUSCA DE MATERIAL</option>
+                        <option value="ALMOCO">ALMOÇO</option>
+                        <option value="REUNIAO">REUNIÃO</option>
+                        <option value="APOIO_OPERACIONAL">APOIO OPERACIONAL</option>
                         <option value="ATIVIDADE_DESATRIBUIDA">ATIVIDADE DESATRIBUÍDA</option>
                         <option value="ATIVIDADE_FORA_TOA">ATIVIDADE FORA TOA</option>
                         <option value="CORREÇÃO_DE_GEO">CORREÇÃO DE GEO</option>
                         <option value="OUTROS">OUTROS</option>
                       </select>
+                      {stopType === 'RETORNO_A_BASE' && (
+                        <p className="text-[11px] text-blue-700 bg-blue-50 border border-blue-100 rounded px-2 py-1 mt-1">
+                          Endereço preenchido automaticamente para Retorno à Base. Você pode ajustar se necessário.
+                        </p>
+                      )}
                     </div>
+
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold uppercase text-muted-foreground">Inserir após</label>
+                      <select
+                        className="w-full border rounded p-2 text-sm"
+                        value={stopInsertAfter}
+                        onChange={(e) => setStopInsertAfter(e.target.value)}
+                      >
+                        {(routeDetails?.waypoints || [])
+                          .filter((w: any) => w.waypoint_type !== 'BASE_END')
+                          .map((w: any) => {
+                            const visit = w.operational_visits;
+                            let label = '';
+                            if (w.waypoint_type === 'BASE_START') label = `${w.sequence_number}. Base Início`;
+                            else if (w.waypoint_type === 'MANUAL_STOP') label = `${w.sequence_number}. Parada — ${(visit?.stop_reason || 'MANUAL').replace(/_/g, ' ')}`;
+                            else label = `${w.sequence_number}. Contrato ${visit?.contract_number || 'S/N'}${visit?.start_time ? ' — ' + visit.start_time.substring(0,5) : ''}`;
+                            return (
+                              <option key={w.id} value={w.id}>{label}</option>
+                            );
+                          })}
+                        <option value="__BEFORE_BASE_END__">Antes da Base Fim (final da rota)</option>
+                      </select>
+                      <p className="text-[11px] text-muted-foreground">
+                        A Base Início e a Base Fim permanecem fixas. A parada manual é inserida entre elas.
+                      </p>
+                    </div>
+
                     <div className="space-y-1">
                       <label className="text-xs font-bold uppercase text-muted-foreground">Endereço</label>
                       <Input value={stopAddress} onChange={(e) => setStopAddress(e.target.value)} placeholder="Endereço aproximado" />
