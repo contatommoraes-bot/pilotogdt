@@ -930,9 +930,13 @@ export default function DailyRoutesPage() {
                             size="sm"
                             variant="outline"
                             className="h-8 text-xs shrink-0 border-amber-300 bg-white hover:bg-amber-100"
-                            disabled={retryingGeo || pendingCount === 0}
+                            disabled={retryingGeo || pendingCount === 0 || !canRetryGeo}
+                            title={!canRetryGeo ? READ_ONLY_MESSAGE : undefined}
                             onClick={async () => {
                               if (!selectedTechId) return;
+                              if (denyIfReadOnly()) return;
+                              if (!canRetryGeo) { toast.error("Sem permissão para geocodificar."); return; }
+
                               setRetryingGeo(true);
                               const t = toast.loading("Tentando geocodificar pendentes...");
                               try {
