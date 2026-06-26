@@ -93,7 +93,7 @@ function InviteCard() {
       toast.success("Convite enviado por e-mail.");
       setEmail("");
       setName("");
-      setRole("supervisor");
+      setRole("supervisao");
       qc.invalidateQueries({ queryKey: ["users-list"] });
     },
     onError: (e: Error) => toast.error(e.message),
