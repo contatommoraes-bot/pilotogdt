@@ -155,6 +155,8 @@ export default function TechniciansBasePage() {
 
   async function handleLinkAddress(addressId: string) {
     if (!selectedTech) return;
+    if (!canEditBase) { toast.error(READ_ONLY_MESSAGE); return; }
+
     try {
       await setBaseAddressFn({ data: { technicianId: selectedTech.id, addressId } });
       toast.success("Endereço vinculado como base.");
@@ -168,6 +170,8 @@ export default function TechniciansBasePage() {
 
   async function handleCreateAndLink() {
     if (!selectedTech) return;
+    if (!canEditBase) { toast.error(READ_ONLY_MESSAGE); return; }
+
     const fullAddress = buildManualAddress();
     if (!fullAddress) {
       toast.error("Preencha ao menos logradouro e cidade.");
@@ -212,6 +216,8 @@ export default function TechniciansBasePage() {
       toast.error("Vincule um endereço base primeiro.");
       return;
     }
+    if (!canEditBase) { toast.error(READ_ONLY_MESSAGE); return; }
+
     const lat = parseFloat(manualCoords.lat);
     const lng = parseFloat(manualCoords.lng);
     if (Number.isNaN(lat) || Number.isNaN(lng)) {
