@@ -350,7 +350,9 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { addressId: string }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanAct(supabase, userId, "retry_geocode");
+
 
     const { data: addr, error: fetchErr } = await supabase
       .from("addresses")
@@ -484,7 +486,9 @@ export const updateAddressGeocoding = createServerFn({ method: "POST" })
     reason?: string;
   }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanAct(supabase, userId, "fix_geo");
+
 
     const { data: current } = await supabase
       .from("addresses")
