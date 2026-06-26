@@ -249,10 +249,29 @@ export default function DailyRoutesPage() {
   };
 
   const handleAddStop = async () => {
+    if (routeDetails?.route?.status === 'LOCKED') {
+      toast.error("Rota bloqueada. Reabra a rota antes de adicionar paradas.");
+      return;
+    }
     if (!stopAddress || !stopLat || !stopLng) {
       toast.error("Preencha endereço e coordenadas");
       return;
     }
+    // Calcular sequenceNumber alvo a partir do waypoint escolhido pelo supervisor
+    const waypoints = routeDetails?.waypoints || [];
+    const baseEnd = waypoints.find((w: any) => w.waypoint_type === 'BASE_END');
+    let targetSeq: number;
+    if (stopInsertAfter === "__BEFORE_BASE_END__") {
+      targetSeq = baseEnd ? baseEnd.sequence_number : waypoints.length + 1;
+    } else {
+      const ref = waypoints.find((w: any) => w.id === stopInsertAfter);
+      if (!ref) {
+        toast.error("Posição de inserção inválida.");
+        return;
+      }
+      targetSeq = (ref.sequence_number || 0) + 1;
+    }
+
     const loadingToast = toast.loading("Adicionando parada...");
     try {
       await addStopFn({
@@ -265,11 +284,18 @@ export default function DailyRoutesPage() {
           latitude: parseFloat(stopLat),
           longitude: parseFloat(stopLng),
           notes: stopNotes,
-          sequenceNumber: routeDetails.waypoints.length + 1
+          sequenceNumber: targetSeq
         }
       });
-      toast.success("Parada adicionada!");
+      toast.success("Parada adicionada. Recalcule o KM com a nova sequência.");
       setStopModalOpen(false);
+      // reset state
+      setStopType("APOIO_A_OUTRO_TECNICO");
+      setStopAddress("");
+      setStopLat("");
+      setStopLng("");
+      setStopNotes("");
+      setStopInsertAfter("__BEFORE_BASE_END__");
       handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
     } catch (err: any) {
       toast.error("Erro: " + err.message);
