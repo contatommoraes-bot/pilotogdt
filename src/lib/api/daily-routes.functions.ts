@@ -385,8 +385,10 @@ export const updateWaypointGeo = createServerFn({ method: "POST" })
     visitId?: string;
   }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanAct(supabase, userId, "fix_geo");
     const { data: userData } = await supabase.auth.getUser();
+
 
     // Log temporário para debug conforme solicitado
     console.log("[updateWaypointGeo] Dados recebidos:", {
@@ -408,6 +410,10 @@ export const updateWaypointGeo = createServerFn({ method: "POST" })
     if (!data.routeId || !uuidRegex.test(data.routeId)) {
       throw new Error("ID de rota inválido (UUID esperado)");
     }
+
+    await assertCanOperateRoute(supabase, userId, data.routeId);
+
+
 
     // 1. Buscar GEO atual para histórico
     const { data: oldAddr } = await supabase
@@ -495,9 +501,13 @@ export const addManualStop = createServerFn({ method: "POST" })
     sequenceNumber: number;
   }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanAct(supabase, userId, "add_manual_stop");
+    await assertCanOperateRoute(supabase, userId, data.routeId);
+    await assertCanSeeTechnician(supabase, userId, data.technicianId);
 
     // 0. Validar rota: não permitir adicionar parada em rota LOCKED
+
     const { data: route, error: routeErr } = await supabase
       .from('routes')
       .select('id, status')
@@ -617,8 +627,11 @@ export const reopenRoute = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { routeId: string; reason: string }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanAct(supabase, userId, "reopen_route");
+    await assertCanOperateRoute(supabase, userId, data.routeId);
     const { data: userData } = await supabase.auth.getUser();
+
 
     const { error } = await supabase
       .from('routes')
