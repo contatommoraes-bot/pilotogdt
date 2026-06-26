@@ -824,6 +824,10 @@ export type Database = {
         Args: { p_address_id: string; p_lat: number; p_lng: number }
         Returns: undefined
       }
+      can_perform_action: {
+        Args: { _action: string; _uid?: string }
+        Returns: boolean
+      }
       can_see_technician: {
         Args: { _tech_id: string; _uid: string }
         Returns: boolean
@@ -860,6 +864,7 @@ export type Database = {
       is_active_operator: { Args: { _uid?: string }; Returns: boolean }
       is_admin: { Args: { _uid?: string }; Returns: boolean }
       is_management: { Args: { _uid?: string }; Returns: boolean }
+      my_visible_technician_ids: { Args: never; Returns: string[] }
       parse_excel_number: {
         Args: { p_numero_raw: string }
         Returns: {
