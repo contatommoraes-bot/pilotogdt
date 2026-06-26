@@ -84,7 +84,7 @@ function InviteCard() {
   const invite = useServerFn(inviteUser);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
-  const [role, setRole] = useState<AppRole>("supervisor");
+  const [role, setRole] = useState<AppRole>("supervisao");
 
   const mut = useMutation({
     mutationFn: (data: { email: string; full_name?: string; role: AppRole }) =>
