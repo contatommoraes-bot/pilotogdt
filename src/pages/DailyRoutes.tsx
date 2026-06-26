@@ -333,7 +333,11 @@ export default function DailyRoutesPage() {
       return;
     }
 
-    const swapIndex = direction === 'up' ? index - 1 : index + 1;
+    // Pular waypoints excluídos ao trocar de posição
+    let swapIndex = direction === 'up' ? index - 1 : index + 1;
+    while (swapIndex >= 0 && swapIndex < currentWps.length && currentWps[swapIndex]?.is_excluded) {
+      swapIndex = direction === 'up' ? swapIndex - 1 : swapIndex + 1;
+    }
     if (swapIndex < 0 || swapIndex >= currentWps.length) return;
     const swapTarget = currentWps[swapIndex];
     // Não permitir cruzar com uma base
@@ -1027,26 +1031,29 @@ export default function DailyRoutesPage() {
                 </CardHeader>
                 <CardContent className="p-0">
                   <Phase5RouteMap 
-                    points={routeDetails.waypoints.map((wp: any) => {
-                      const isVisit = wp.waypoint_type === 'VISIT';
-                      const isManual = wp.waypoint_type === 'MANUAL_STOP';
-                      const isBaseStart = wp.waypoint_type === 'BASE_START';
-                      let label = isBaseStart ? 'Início Base' : 'Fim Base';
-                      if (isVisit) label = `OS: ${wp.operational_visits?.work_order || 'Visita'}`;
-                      if (isManual) label = `Parada: ${wp.operational_visits?.stop_reason || 'Manual'}`;
-                      return {
-                        lat: wp.snapshot_latitude,
-                        lng: wp.snapshot_longitude,
-                        label,
-                        sequence_number: wp.sequence_number,
-                        status: (isVisit || isManual) ? (wp.operational_visits?.addresses?.geocoding_status || 'manual') : (routeDetails.route.technicians?.addresses?.geocoding_status || 'completed'),
-                        type: (isVisit || isManual) ? 'visit' : 'base',
-                        original_address: (isVisit || isManual) ? wp.operational_visits?.destination_address : 'Endereço Base',
-                        technician: routeDetails.route.technicians.technician_name
-                      };
-                    })}
+                    points={routeDetails.waypoints
+                      .filter((wp: any) => !wp.is_excluded)
+                      .map((wp: any, idx: number) => {
+                        const isVisit = wp.waypoint_type === 'VISIT';
+                        const isManual = wp.waypoint_type === 'MANUAL_STOP';
+                        const isBaseStart = wp.waypoint_type === 'BASE_START';
+                        let label = isBaseStart ? 'Início Base' : 'Fim Base';
+                        if (isVisit) label = `OS: ${wp.operational_visits?.work_order || 'Visita'}`;
+                        if (isManual) label = `Parada: ${wp.operational_visits?.stop_reason || 'Manual'}`;
+                        return {
+                          lat: wp.snapshot_latitude,
+                          lng: wp.snapshot_longitude,
+                          label,
+                          sequence_number: idx + 1,
+                          status: (isVisit || isManual) ? (wp.operational_visits?.addresses?.geocoding_status || 'manual') : (routeDetails.route.technicians?.addresses?.geocoding_status || 'completed'),
+                          type: (isVisit || isManual) ? 'visit' : 'base',
+                          original_address: (isVisit || isManual) ? wp.operational_visits?.destination_address : 'Endereço Base',
+                          technician: routeDetails.route.technicians.technician_name
+                        };
+                      })}
                     geometry={routeDetails.route.route_geometry} 
                   />
+
                 </CardContent>
               </Card>
 
@@ -1058,131 +1065,177 @@ export default function DailyRoutesPage() {
 
                   </CardHeader>
                   <CardContent className="p-0">
-                    <div className="max-h-[500px] overflow-y-auto">
-                      <div className="divide-y">
-                        {routeDetails.waypoints.map((wp: any) => {
-                          const isVisit = wp.waypoint_type === 'VISIT';
-                          const isManual = wp.waypoint_type === 'MANUAL_STOP';
-                          const visit = wp.operational_visits;
-                          
-                          // Reconstrução do endereço
-                          const addressParts = [
-                            visit?.street_name || visit?.destination_address,
-                            visit?.house_number,
-                            visit?.neighborhood,
-                            visit?.city,
-                            visit?.state,
-                            visit?.postal_code
-                          ].filter(Boolean);
-                          
-                          const fullAddress = (isVisit || isManual)
-                            ? (addressParts.length > 1 ? addressParts.join(', ') : (visit?.normalized_address || visit?.destination_address))
-                            : (routeDetails.route.technicians?.addresses?.full_address || 'Endereço da Base');
+                    {(() => {
+                      const activeWps = routeDetails.waypoints.filter((w: any) => !w.is_excluded);
+                      const excludedWps = routeDetails.waypoints.filter((w: any) => w.is_excluded);
+                      return (
+                        <>
+                          <div className="max-h-[500px] overflow-y-auto">
+                            <div className="divide-y">
+                              {activeWps.map((wp: any, displayIdx: number) => {
+                                const isVisit = wp.waypoint_type === 'VISIT';
+                                const isManual = wp.waypoint_type === 'MANUAL_STOP';
+                                const visit = wp.operational_visits;
+                                const displayNum = displayIdx + 1;
 
-                          const startTime = visit?.start_time ? visit.start_time.substring(0, 5) : null;
-                          const endTime = visit?.end_time ? visit.end_time.substring(0, 5) : null;
-                          const timeRange = startTime && endTime ? `${startTime} - ${endTime}` : (startTime || '---');
+                                const addressParts = [
+                                  visit?.street_name || visit?.destination_address,
+                                  visit?.house_number,
+                                  visit?.neighborhood,
+                                  visit?.city,
+                                  visit?.state,
+                                  visit?.postal_code
+                                ].filter(Boolean);
 
-                          return (
-                            <div key={wp.id} className={`p-3 space-y-1 ${wp.is_excluded ? 'opacity-50 bg-slate-50' : ''} ${isManual ? 'bg-blue-50/40' : ''}`}>
-                              {/* Linha Principal */}
-                              <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-3">
-                                  <span className="font-bold text-sm min-w-[20px]">{wp.sequence_number}</span>
-                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                                    <span className="text-xs font-semibold uppercase">
-                                      {isVisit 
-                                        ? `Contrato: ${visit?.contract_number || 'S/N'}` 
-                                        : isManual
-                                          ? `PARADA: ${(visit?.stop_reason || 'MANUAL').replace(/_/g, ' ')}`
-                                          : (wp.waypoint_type === 'BASE_START' ? 'BASE INÍCIO' : 'BASE FIM')}
-                                    </span>
-                                    {isManual && (
-                                      <Badge variant="outline" className="text-[10px] border-blue-200 text-blue-700 bg-white">Manual</Badge>
-                                    )}
-                                    {isVisit && (
-                                      <span className="text-xs text-muted-foreground flex items-center gap-1">
-                                        <Clock className="w-3 h-3" /> {timeRange}
-                                      </span>
-                                    )}
-                                    <div className="flex items-center gap-1.5">
-                                      {(() => {
-                                        const geoStatus = isVisit ? (visit?.addresses?.geocoding_status || 'unknown') : 'completed';
-                                        const geoSource = wp.geo_source;
-                                        const { label, color } = getGeoStatusLabel(geoStatus, geoSource);
-                                        return (
-                                          <div className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-medium ${color}`}>
-                                            {getGeoStatusIcon(geoStatus, geoSource)}
-                                            {label}
-                                          </div>
-                                        );
-                                      })()}
-                                    </div>
-                                  </div>
-                                </div>
+                                const fullAddress = (isVisit || isManual)
+                                  ? (addressParts.length > 1 ? addressParts.join(', ') : (visit?.normalized_address || visit?.destination_address))
+                                  : (routeDetails.route.technicians?.addresses?.full_address || 'Endereço da Base');
 
-                                {/* Ações */}
-                                <div className="flex items-center gap-1">
-                                  {isEditing && routeDetails.route.status !== 'LOCKED' && (
-                                    <>
-                                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleMove(wp.id, 'up')} disabled={wp.sequence_number === 1}>
-                                        <ArrowUp className="w-4 h-4" />
-                                      </Button>
-                                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleMove(wp.id, 'down')} disabled={wp.sequence_number === routeDetails.waypoints.length}>
-                                        <ArrowDown className="w-4 h-4" />
-                                      </Button>
-                                      {isVisit && (
-                                        <>
-                                          <Button variant="ghost" size="icon" className="h-8 w-8 text-blue-500" onClick={() => {
-                                            setSelectedWaypoint(wp);
-                                            setNewLat(wp.snapshot_latitude?.toString() || "");
-                                            setNewLng(wp.snapshot_longitude?.toString() || "");
-                                            setGeoModalOpen(true);
-                                          }}>
-                                            <Edit2 className="w-4 h-4" />
-                                          </Button>
-                                          {!wp.is_excluded && (
-                                            <Button variant="ghost" size="icon" className="h-8 w-8 text-red-500" onClick={async () => {
-                                                if(confirm("Deseja excluir este ponto da rota?")) {
-                                                    await excludeWpFn({ data: { waypointId: wp.id, reason: "Exclusão manual supervisor" } });
-                                                    handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
-                                                }
-                                            }}>
-                                              <Trash2 className="w-4 h-4" />
-                                            </Button>
+                                const startTime = visit?.start_time ? visit.start_time.substring(0, 5) : null;
+                                const endTime = visit?.end_time ? visit.end_time.substring(0, 5) : null;
+                                const timeRange = startTime && endTime ? `${startTime} - ${endTime}` : (startTime || '---');
+
+                                return (
+                                  <div key={wp.id} className={`p-3 space-y-1 ${isManual ? 'bg-blue-50/40' : ''}`}>
+                                    <div className="flex items-center justify-between">
+                                      <div className="flex items-center gap-3">
+                                        <span className="font-bold text-sm min-w-[20px]">{displayNum}</span>
+                                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                                          <span className="text-xs font-semibold uppercase">
+                                            {isVisit
+                                              ? `Contrato: ${visit?.contract_number || 'S/N'}`
+                                              : isManual
+                                                ? `PARADA: ${(visit?.stop_reason || 'MANUAL').replace(/_/g, ' ')}`
+                                                : (wp.waypoint_type === 'BASE_START' ? 'BASE INÍCIO' : 'BASE FIM')}
+                                          </span>
+                                          {isManual && (
+                                            <Badge variant="outline" className="text-[10px] border-blue-200 text-blue-700 bg-white">Manual</Badge>
                                           )}
-                                        </>
-                                      )}
-                                    </>
-                                  )}
-                                </div>
-                              </div>
+                                          {isVisit && (
+                                            <span className="text-xs text-muted-foreground flex items-center gap-1">
+                                              <Clock className="w-3 h-3" /> {timeRange}
+                                            </span>
+                                          )}
+                                          <div className="flex items-center gap-1.5">
+                                            {(() => {
+                                              const geoStatus = isVisit ? (visit?.addresses?.geocoding_status || 'unknown') : 'completed';
+                                              const geoSource = wp.geo_source;
+                                              const { label, color } = getGeoStatusLabel(geoStatus, geoSource);
+                                              return (
+                                                <div className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-medium ${color}`}>
+                                                  {getGeoStatusIcon(geoStatus, geoSource)}
+                                                  {label}
+                                                </div>
+                                              );
+                                            })()}
+                                          </div>
+                                        </div>
+                                      </div>
 
-                              {/* Linha Secundária: Endereço */}
-                              <div className="text-[11px] text-slate-600 leading-tight">
-                                <span className="font-medium">Endereço:</span> {fullAddress}
-                              </div>
+                                      <div className="flex items-center gap-1">
+                                        {isEditing && routeDetails.route.status !== 'LOCKED' && (
+                                          <>
+                                            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleMove(wp.id, 'up')} disabled={displayNum === 1}>
+                                              <ArrowUp className="w-4 h-4" />
+                                            </Button>
+                                            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleMove(wp.id, 'down')} disabled={displayNum === activeWps.length}>
+                                              <ArrowDown className="w-4 h-4" />
+                                            </Button>
+                                            {(isVisit || isManual) && (
+                                              <>
+                                                {isVisit && (
+                                                  <Button variant="ghost" size="icon" className="h-8 w-8 text-blue-500" onClick={() => {
+                                                    setSelectedWaypoint(wp);
+                                                    setNewLat(wp.snapshot_latitude?.toString() || "");
+                                                    setNewLng(wp.snapshot_longitude?.toString() || "");
+                                                    setGeoModalOpen(true);
+                                                  }}>
+                                                    <Edit2 className="w-4 h-4" />
+                                                  </Button>
+                                                )}
+                                                <Button variant="ghost" size="icon" className="h-8 w-8 text-red-500" onClick={async () => {
+                                                  if (confirm("Deseja excluir este ponto da rota? Será necessário recalcular a quilometragem.")) {
+                                                    try {
+                                                      await excludeWpFn({ data: { waypointId: wp.id, reason: "Exclusão manual supervisor" } });
+                                                      toast.success("Ponto excluído. Clique em Recalcular para atualizar o KM.");
+                                                      handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
+                                                    } catch (e: any) {
+                                                      toast.error(e?.message || "Falha ao excluir ponto.");
+                                                    }
+                                                  }
+                                                }}>
+                                                  <Trash2 className="w-4 h-4" />
+                                                </Button>
+                                              </>
+                                            )}
+                                          </>
+                                        )}
+                                      </div>
+                                    </div>
 
-                              {/* Linha Adicional: Código de Baixa */}
-                              {isVisit && visit?.cod_summary && (
-                                <div className="text-[11px] text-slate-500">
-                                  <span className="font-medium">Código de baixa:</span> {visit.cod_summary}
-                                </div>
-                              )}
-                              
-                              {!isVisit && (
-                                <div className="text-[10px] text-muted-foreground italic">
-                                  Lat: {wp.snapshot_latitude?.toFixed(5)}, Lng: {wp.snapshot_longitude?.toFixed(5)}
-                                </div>
-                              )}
+                                    <div className="text-[11px] text-slate-600 leading-tight">
+                                      <span className="font-medium">Endereço:</span> {fullAddress}
+                                    </div>
+
+                                    {isVisit && visit?.cod_summary && (
+                                      <div className="text-[11px] text-slate-500">
+                                        <span className="font-medium">Código de baixa:</span> {visit.cod_summary}
+                                      </div>
+                                    )}
+
+                                    {!isVisit && !isManual && (
+                                      <div className="text-[10px] text-muted-foreground italic">
+                                        Lat: {wp.snapshot_latitude?.toFixed(5)}, Lng: {wp.snapshot_longitude?.toFixed(5)}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
                             </div>
-                          );
-                        })}
-                      </div>
-                    </div>
+                          </div>
+
+                          {excludedWps.length > 0 && (
+                            <details className="border-t bg-slate-50/60">
+                              <summary className="cursor-pointer px-3 py-2 text-[11px] font-semibold text-slate-600 uppercase tracking-wide hover:bg-slate-100">
+                                Itens removidos da rota ({excludedWps.length}) — não entram no cálculo
+                              </summary>
+                              <div className="divide-y">
+                                {excludedWps.map((wp: any) => {
+                                  const visit = wp.operational_visits;
+                                  const isVisit = wp.waypoint_type === 'VISIT';
+                                  const isManual = wp.waypoint_type === 'MANUAL_STOP';
+                                  const label = isVisit
+                                    ? `Contrato: ${visit?.contract_number || 'S/N'}`
+                                    : isManual
+                                      ? `Parada: ${(visit?.stop_reason || 'MANUAL').replace(/_/g, ' ')}`
+                                      : wp.waypoint_type;
+                                  return (
+                                    <div key={wp.id} className="p-3 opacity-60">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <div className="text-xs font-medium text-slate-700 line-through">{label}</div>
+                                        <Badge variant="outline" className="text-[10px] border-red-200 text-red-600 bg-white">Excluído</Badge>
+                                      </div>
+                                      <div className="text-[11px] text-slate-500 mt-0.5 line-through">
+                                        {visit?.destination_address || visit?.normalized_address || '---'}
+                                      </div>
+                                      {wp.exclusion_reason && (
+                                        <div className="text-[10px] text-slate-500 mt-0.5">
+                                          <span className="font-semibold">Motivo:</span> {wp.exclusion_reason}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </details>
+                          )}
+                        </>
+                      );
+                    })()}
                   </CardContent>
                 </Card>
               </div>
+
 
               {/* Resumo e Aprovação — full width */}
               <Card className="rounded-2xl border-border/60 shadow-sm">
