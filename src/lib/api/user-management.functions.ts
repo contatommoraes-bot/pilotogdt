@@ -1,7 +1,30 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
-export type AppRole = "admin" | "supervisor";
+export type AppRole =
+  | "admin"
+  | "gerencia"
+  | "coordenacao"
+  | "supervisao"
+  | "consulta"
+  | "supervisor"; // legado
+
+export const APP_ROLES: AppRole[] = [
+  "admin",
+  "gerencia",
+  "coordenacao",
+  "supervisao",
+  "consulta",
+];
+
+export const ROLE_LABELS: Record<AppRole, string> = {
+  admin: "Administrador",
+  gerencia: "Gerência",
+  coordenacao: "Coordenação",
+  supervisao: "Supervisão",
+  consulta: "Consulta",
+  supervisor: "Supervisor (legado)",
+};
 export type UserStatus = "active" | "pending" | "disabled";
 
 export interface UserProfileRow {
@@ -73,7 +96,7 @@ export const inviteUser = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: { email: string; full_name?: string; role: AppRole; redirect_to?: string }) => {
     if (!d?.email || !/^.+@.+\..+$/.test(d.email)) throw new Error("E-mail inválido");
-    if (d.role !== "admin" && d.role !== "supervisor") throw new Error("Perfil inválido");
+    if (!APP_ROLES.includes(d.role) && d.role !== "supervisor") throw new Error("Perfil inválido");
     return d;
   })
   .handler(async ({ data, context }) => {

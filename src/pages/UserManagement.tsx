@@ -30,6 +30,8 @@ import {
   inviteUser,
   sendPasswordReset,
   updateUserProfile,
+  APP_ROLES,
+  ROLE_LABELS,
   type AppRole,
   type UserProfileRow,
   type UserStatus,
@@ -82,7 +84,7 @@ function InviteCard() {
   const invite = useServerFn(inviteUser);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
-  const [role, setRole] = useState<AppRole>("supervisor");
+  const [role, setRole] = useState<AppRole>("supervisao");
 
   const mut = useMutation({
     mutationFn: (data: { email: string; full_name?: string; role: AppRole }) =>
@@ -91,7 +93,7 @@ function InviteCard() {
       toast.success("Convite enviado por e-mail.");
       setEmail("");
       setName("");
-      setRole("supervisor");
+      setRole("supervisao");
       qc.invalidateQueries({ queryKey: ["users-list"] });
     },
     onError: (e: Error) => toast.error(e.message),
@@ -132,8 +134,9 @@ function InviteCard() {
             <Select value={role} onValueChange={(v) => setRole(v as AppRole)}>
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="supervisor">Supervisor</SelectItem>
-                <SelectItem value="admin">Admin</SelectItem>
+                {APP_ROLES.map((r) => (
+                  <SelectItem key={r} value={r}>{ROLE_LABELS[r]}</SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
@@ -226,10 +229,14 @@ function UserList() {
                           value={u.role}
                           onValueChange={(v) => updateMut.mutate({ id: u.id, role: v as AppRole })}
                         >
-                          <SelectTrigger className="h-8 w-32"><SelectValue /></SelectTrigger>
+                          <SelectTrigger className="h-8 w-40"><SelectValue /></SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="supervisor">Supervisor</SelectItem>
-                            <SelectItem value="admin">Admin</SelectItem>
+                            {u.role === "supervisor" && (
+                              <SelectItem value="supervisor">Supervisor (legado)</SelectItem>
+                            )}
+                            {APP_ROLES.map((r) => (
+                              <SelectItem key={r} value={r}>{ROLE_LABELS[r]}</SelectItem>
+                            ))}
                           </SelectContent>
                         </Select>
                       </TableCell>
