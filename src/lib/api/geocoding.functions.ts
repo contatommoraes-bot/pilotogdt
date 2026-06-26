@@ -1,5 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { assertCanAct, assertCanSeeTechnician } from "./_authz";
+
 
 /**
  * Área operacional esperada (Belém/Ananindeua/Marituba)
@@ -348,7 +350,9 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { addressId: string }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanAct(supabase, userId, "retry_geocode");
+
 
     const { data: addr, error: fetchErr } = await supabase
       .from("addresses")
@@ -482,7 +486,9 @@ export const updateAddressGeocoding = createServerFn({ method: "POST" })
     reason?: string;
   }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanAct(supabase, userId, "fix_geo");
+
 
     const { data: current } = await supabase
       .from("addresses")
@@ -549,8 +555,11 @@ export const setTechnicianBaseAddress = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { technicianId: string; addressId: string }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanAct(supabase, userId, "manage_base");
+    await assertCanSeeTechnician(supabase, userId, data.technicianId);
     const { error } = await supabase
+
       .from("technicians")
       .update({ base_address_id: data.addressId })
       .eq("id", data.technicianId);
@@ -595,7 +604,11 @@ export const retryGeocodePendingForTechnician = createServerFn({ method: "POST" 
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { technicianId: string; date: string }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanAct(supabase, userId, "retry_geocode");
+    await assertCanSeeTechnician(supabase, userId, data.technicianId);
+
+
 
     const { data: visits, error } = await supabase
       .from("operational_visits")

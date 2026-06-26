@@ -19,6 +19,9 @@ import {
   previewConsolidation,
   type ConsolidationReport,
 } from "@/lib/api/consolidation.functions";
+import { useCurrentProfile } from "@/hooks/use-current-profile";
+import { isReadOnly, can, READ_ONLY_MESSAGE } from "@/lib/permissions";
+
 
 export const Route = createFileRoute("/_authenticated/import")({
   ssr: false,
@@ -95,10 +98,18 @@ function cellToString(v: unknown, kind: "date" | "time" | "text"): string | null
 }
 
 function ImportPage() {
+
+
+
   const navigate = useNavigate();
   const importFn = useServerFn(importAttendances);
   const consolidateFn = useServerFn(consolidateAttendances);
   const previewFn = useServerFn(previewConsolidation);
+  const { data: profile } = useCurrentProfile();
+  const readOnly = isReadOnly(profile);
+  const canImport = can(profile, "import");
+  const canConsolidate = can(profile, "consolidate");
+
   const [file, setFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
   const [consolidating, setConsolidating] = useState(false);
@@ -277,7 +288,18 @@ function ImportPage() {
             Carregue planilhas Connect/TOA e consolide os atendimentos do dia.
           </p>
         </header>
+        {readOnly && (
+          <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            {READ_ONLY_MESSAGE}
+          </div>
+        )}
+        {!readOnly && (!canImport || !canConsolidate) && (
+          <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            Seu perfil tem acesso parcial à importação. Algumas ações podem estar indisponíveis.
+          </div>
+        )}
         <Card>
+
           <CardHeader>
             <CardTitle>Importar planilha Connect/TOA</CardTitle>
             <CardDescription>
@@ -296,9 +318,10 @@ function ImportPage() {
                   onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                 />
               </div>
-              <Button type="submit" disabled={!file || loading}>
+              <Button type="submit" disabled={!file || loading || !canImport} title={!canImport ? READ_ONLY_MESSAGE : undefined}>
                 {loading ? "Importando..." : "Importar"}
               </Button>
+
             </form>
             {error && <p className="mt-4 text-sm text-destructive">{error}</p>}
           </CardContent>
@@ -361,8 +384,10 @@ function ImportPage() {
             <Button
               variant="outline"
               onClick={handleConsolidate}
-              disabled={consolidating || (preview?.newRawCount === 0)}
+              disabled={consolidating || (preview?.newRawCount === 0) || !canConsolidate}
+              title={!canConsolidate ? READ_ONLY_MESSAGE : undefined}
             >
+
               {consolidating
                 ? "Consolidando..."
                 : preview?.newRawCount === 0

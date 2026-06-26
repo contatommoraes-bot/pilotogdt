@@ -2,6 +2,13 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { internalCalculateRouteKM } from "./routing.functions";
 import { getOrCreateAddress } from "./geocoding.functions";
+import {
+  assertCanAct,
+  assertCanOperateRoute,
+  assertCanSeeTechnician,
+  getVisibleTechnicianIds,
+} from "./_authz";
+
 
 function normalizeAddress(s: string): string {
   return (s || "")
@@ -18,9 +25,12 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { date: string; supervisorId?: string; technicianId?: string; city?: string; routeStatus?: string; geoStatus?: string }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
-    
-    // Buscar todos os técnicos
+    const { supabase, userId } = context;
+
+    // Escopo: admin/gerência veem todos; demais somente vinculados
+    const visible = await getVisibleTechnicianIds(supabase, userId);
+
+    // Buscar técnicos respeitando escopo
     let techQuery = supabase
       .from('technicians')
       .select(`
@@ -34,11 +44,17 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
       .order('technician_name');
 
     if (data.technicianId) {
+      if (visible && !visible.has(data.technicianId)) return [];
       techQuery = techQuery.eq('id', data.technicianId);
+    } else if (visible) {
+      const ids = Array.from(visible);
+      if (ids.length === 0) return [];
+      techQuery = techQuery.in('id', ids);
     }
 
     const { data: techs, error: techError } = await techQuery;
     if (techError) throw techError;
+
 
     // Buscar rotas na data
     let routesQuery = supabase
@@ -142,12 +158,15 @@ export const getTechnicianDayVisits = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { technicianId: string; date: string }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanSeeTechnician(supabase, userId, data.technicianId);
     const { data: tech } = await supabase
       .from('technicians')
       .select(`id, technician_name, base_address_id, addresses!technicians_base_address_id_fkey(full_address, latitude, longitude, geocoding_status)`)
       .eq('id', data.technicianId)
       .single();
+
+
 
     const { data: visits, error } = await supabase
       .from('operational_visits')
@@ -168,7 +187,10 @@ export const getRouteDetails = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { routeId: string }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanOperateRoute(supabase, userId, data.routeId);
+
+
 
     const { data: route, error: routeErr } = await supabase
       .from('routes')
@@ -237,8 +259,12 @@ export const approveRoute = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { routeId: string }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanAct(supabase, userId, "approve_route");
+    await assertCanOperateRoute(supabase, userId, data.routeId);
     const { data: userData } = await supabase.auth.getUser();
+
+
     
     const { data: route } = await supabase.from('routes').select('calculated_distance_meters, calculated_duration_seconds').eq('id', data.routeId).single();
 
@@ -265,7 +291,10 @@ export const excludeWaypoint = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { waypointId: string; reason: string }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanAct(supabase, userId, "exclude_waypoint");
+
+
 
     // 1. Buscar waypoint + status da rota (bloquear se LOCKED ou se for BASE)
     const { data: wp } = await supabase
@@ -275,8 +304,10 @@ export const excludeWaypoint = createServerFn({ method: "POST" })
       .single();
 
     if (!wp) throw new Error('Waypoint não encontrado.');
+    if (wp.route_id) await assertCanOperateRoute(supabase, userId, wp.route_id);
     const routeStatus = (wp as any).routes?.status;
     if (routeStatus === 'LOCKED') {
+
       throw new Error('Rota bloqueada. Reabra a rota antes de excluir paradas.');
     }
     if (wp.waypoint_type === 'BASE_START' || wp.waypoint_type === 'BASE_END') {
@@ -317,7 +348,11 @@ export const reorderWaypoints = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { routeId: string; waypoints: { id: string, sequence_number: number }[] }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanAct(supabase, userId, "edit_sequence");
+    await assertCanOperateRoute(supabase, userId, data.routeId);
+
+
     
     for (const wp of data.waypoints) {
       await supabase
@@ -350,8 +385,10 @@ export const updateWaypointGeo = createServerFn({ method: "POST" })
     visitId?: string;
   }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanAct(supabase, userId, "fix_geo");
     const { data: userData } = await supabase.auth.getUser();
+
 
     // Log temporário para debug conforme solicitado
     console.log("[updateWaypointGeo] Dados recebidos:", {
@@ -373,6 +410,10 @@ export const updateWaypointGeo = createServerFn({ method: "POST" })
     if (!data.routeId || !uuidRegex.test(data.routeId)) {
       throw new Error("ID de rota inválido (UUID esperado)");
     }
+
+    await assertCanOperateRoute(supabase, userId, data.routeId);
+
+
 
     // 1. Buscar GEO atual para histórico
     const { data: oldAddr } = await supabase
@@ -460,9 +501,13 @@ export const addManualStop = createServerFn({ method: "POST" })
     sequenceNumber: number;
   }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanAct(supabase, userId, "add_manual_stop");
+    await assertCanOperateRoute(supabase, userId, data.routeId);
+    await assertCanSeeTechnician(supabase, userId, data.technicianId);
 
     // 0. Validar rota: não permitir adicionar parada em rota LOCKED
+
     const { data: route, error: routeErr } = await supabase
       .from('routes')
       .select('id, status')
@@ -582,8 +627,11 @@ export const reopenRoute = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { routeId: string; reason: string }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanAct(supabase, userId, "reopen_route");
+    await assertCanOperateRoute(supabase, userId, data.routeId);
     const { data: userData } = await supabase.auth.getUser();
+
 
     const { error } = await supabase
       .from('routes')

@@ -21,6 +21,9 @@ import { calculateRouteKM } from '@/lib/api/routing.functions';
 import { updateAddressGeocoding, reGeocodeWithCity, retryGeocodePendingForTechnician } from '@/lib/api/geocoding.functions';
 import { ExternalGeoAssistButton } from '@/components/routing/ExternalGeoAssistButton';
 import { Phase5RouteMap } from '@/components/routing/Phase5RouteMap';
+import { useCurrentProfile } from '@/hooks/use-current-profile';
+import { can, isReadOnly, READ_ONLY_MESSAGE, REOPEN_BLOCKED_MESSAGE } from '@/lib/permissions';
+
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -125,6 +128,29 @@ export default function DailyRoutesPage() {
   const retryGeoPendingFn = useServerFn(retryGeocodePendingForTechnician);
   const [retryingGeo, setRetryingGeo] = useState(false);
 
+  // Permissões por perfil (Fase 2). Server-side também valida.
+  const { data: profile } = useCurrentProfile();
+  const readOnly = isReadOnly(profile);
+  const canApprove = can(profile, "approve_route");
+  const canReopen = can(profile, "reopen_route");
+  const canFixGeo = can(profile, "fix_geo");
+  const canCalculate = can(profile, "calculate_route");
+  const canAddStop = can(profile, "add_manual_stop");
+  const canExcludeWp = can(profile, "exclude_waypoint");
+  const canEditSeq = can(profile, "edit_sequence");
+  const canRetryGeo = can(profile, "retry_geocode");
+  const canEditAny = canEditSeq || canFixGeo || canAddStop || canExcludeWp;
+
+  function denyIfReadOnly(action?: string): boolean {
+    if (readOnly) {
+      toast.error(READ_ONLY_MESSAGE);
+      return true;
+    }
+    return false;
+  }
+
+
+
 
   const fetchRoutes = async () => {
     setLoading(true);
@@ -210,10 +236,13 @@ export default function DailyRoutesPage() {
   };
 
   const handleUpdateGeo = async () => {
+    if (denyIfReadOnly()) return;
+    if (!canFixGeo) { toast.error("Seu perfil não pode corrigir GEO."); return; }
     if (!selectedWaypoint || !newLat || !newLng || !correctionReason) {
       toast.error("Preencha todos os campos");
       return;
     }
+
 
     const addressId = selectedWaypoint.operational_visits?.address_id || selectedWaypoint.address_id;
     
@@ -249,10 +278,13 @@ export default function DailyRoutesPage() {
   };
 
   const handleAddStop = async () => {
+    if (denyIfReadOnly()) return;
+    if (!canAddStop) { toast.error("Seu perfil não pode adicionar paradas."); return; }
     if (routeDetails?.route?.status === 'LOCKED') {
       toast.error("Rota bloqueada. Reabra a rota antes de adicionar paradas.");
       return;
     }
+
     if (!stopAddress || !stopLat || !stopLng) {
       toast.error("Preencha endereço e coordenadas");
       return;
@@ -305,10 +337,13 @@ export default function DailyRoutesPage() {
   };
 
   const handleReopen = async () => {
+    if (denyIfReadOnly()) return;
+    if (!canReopen) { toast.error(REOPEN_BLOCKED_MESSAGE); return; }
     if (!reopenReason) {
       toast.error("Informe o motivo da reabertura");
       return;
     }
+
     try {
       await reopenFn({ data: { routeId: selectedRoute, reason: reopenReason } });
       toast.success("Rota reaberta!");
@@ -354,7 +389,10 @@ export default function DailyRoutesPage() {
   };
 
   const handleSaveReorder = async () => {
+    if (denyIfReadOnly()) return;
+    if (!canEditSeq) { toast.error("Seu perfil não pode editar a sequência."); return; }
     if (!selectedRoute || !routeDetails?.waypoints) return;
+
     setSavingReorder(true);
     const loadingToast = toast.loading("Salvando nova sequência...");
     try {
@@ -387,7 +425,10 @@ export default function DailyRoutesPage() {
 
 
   const handleRecalculate = async () => {
+    if (denyIfReadOnly()) return;
+    if (!canCalculate) { toast.error("Seu perfil não pode calcular/recalcular rotas."); return; }
     if (!selectedRoute) return;
+
     setRecalculating(true);
     const loadingToast = toast.loading("Recalculando KM via OSRM...");
     
@@ -419,7 +460,10 @@ export default function DailyRoutesPage() {
   };
 
   const handleApprove = async () => {
+    if (denyIfReadOnly()) return;
+    if (!canApprove) { toast.error("Seu perfil não pode aprovar rotas."); return; }
     if (!selectedRoute) return;
+
     try {
       await approveFn({ data: { routeId: selectedRoute } });
       toast.success("Rota aprovada e bloqueada!");
@@ -781,10 +825,14 @@ export default function DailyRoutesPage() {
                         <Button
                           size="sm"
                           className="bg-emerald-600 hover:bg-emerald-700 text-white"
-                          disabled={recalculating}
+                          disabled={recalculating || !canCalculate}
+                          title={!canCalculate ? READ_ONLY_MESSAGE : undefined}
                           onClick={async () => {
                             if (!selectedTechId) return;
+                            if (denyIfReadOnly()) return;
+                            if (!canCalculate) { toast.error("Seu perfil não pode calcular rotas."); return; }
                             setRecalculating(true);
+
                             const t = toast.loading("Calculando rota...");
                             try {
                               const result = await runProcessFn({ data: { technicianId: selectedTechId, date } }) as any;
@@ -886,9 +934,13 @@ export default function DailyRoutesPage() {
                             size="sm"
                             variant="outline"
                             className="h-8 text-xs shrink-0 border-amber-300 bg-white hover:bg-amber-100"
-                            disabled={retryingGeo || pendingCount === 0}
+                            disabled={retryingGeo || pendingCount === 0 || !canRetryGeo}
+                            title={!canRetryGeo ? READ_ONLY_MESSAGE : undefined}
                             onClick={async () => {
                               if (!selectedTechId) return;
+                              if (denyIfReadOnly()) return;
+                              if (!canRetryGeo) { toast.error("Sem permissão para geocodificar."); return; }
+
                               setRetryingGeo(true);
                               const t = toast.loading("Tentando geocodificar pendentes...");
                               try {
@@ -1143,7 +1195,7 @@ export default function DailyRoutesPage() {
                                             </Button>
                                             {(isVisit || isManual) && (
                                               <>
-                                                {isVisit && (
+                                                {isVisit && canFixGeo && (
                                                   <Button variant="ghost" size="icon" className="h-8 w-8 text-blue-500" onClick={() => {
                                                     setSelectedWaypoint(wp);
                                                     setNewLat(wp.snapshot_latitude?.toString() || "");
@@ -1153,20 +1205,24 @@ export default function DailyRoutesPage() {
                                                     <Edit2 className="w-4 h-4" />
                                                   </Button>
                                                 )}
-                                                <Button variant="ghost" size="icon" className="h-8 w-8 text-red-500" onClick={async () => {
-                                                  if (confirm("Deseja excluir este ponto da rota? Será necessário recalcular a quilometragem.")) {
-                                                    try {
-                                                      await excludeWpFn({ data: { waypointId: wp.id, reason: "Exclusão manual supervisor" } });
-                                                      toast.success("Ponto excluído. Clique em Recalcular para atualizar o KM.");
-                                                      handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
-                                                    } catch (e: any) {
-                                                      toast.error(e?.message || "Falha ao excluir ponto.");
+                                                {canExcludeWp && (
+                                                  <Button variant="ghost" size="icon" className="h-8 w-8 text-red-500" onClick={async () => {
+                                                    if (denyIfReadOnly()) return;
+                                                    if (confirm("Deseja excluir este ponto da rota? Será necessário recalcular a quilometragem.")) {
+                                                      try {
+                                                        await excludeWpFn({ data: { waypointId: wp.id, reason: "Exclusão manual supervisor" } });
+                                                        toast.success("Ponto excluído. Clique em Recalcular para atualizar o KM.");
+                                                        handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
+                                                      } catch (e: any) {
+                                                        toast.error(e?.message || "Falha ao excluir ponto.");
+                                                      }
                                                     }
-                                                  }
-                                                }}>
-                                                  <Trash2 className="w-4 h-4" />
-                                                </Button>
+                                                  }}>
+                                                    <Trash2 className="w-4 h-4" />
+                                                  </Button>
+                                                )}
                                               </>
+
                                             )}
                                           </>
                                         )}
@@ -1291,9 +1347,19 @@ export default function DailyRoutesPage() {
                           <CheckCircle className="w-6 h-6 text-green-500 mx-auto" />
                           <p className="text-xs font-bold text-slate-700 uppercase">Rota Bloqueada</p>
                           <p className="text-[10px] text-muted-foreground">Aprovada em {format(new Date(routeDetails.route.approved_at), 'dd/MM HH:mm')}</p>
-                          <Button variant="link" size="sm" className="text-blue-600 h-auto p-0" onClick={() => setReopenModalOpen(true)}>
-                            Reabrir Rota
-                          </Button>
+                          {canReopen ? (
+                            <Button variant="link" size="sm" className="text-blue-600 h-auto p-0" onClick={() => setReopenModalOpen(true)}>
+                              Reabrir Rota
+                            </Button>
+                          ) : (
+                            <p className="text-[10px] text-muted-foreground italic">
+                              {readOnly ? READ_ONLY_MESSAGE : REOPEN_BLOCKED_MESSAGE}
+                            </p>
+                          )}
+                        </div>
+                      ) : readOnly ? (
+                        <div className="rounded border bg-slate-50 p-3 text-center text-xs text-muted-foreground">
+                          {READ_ONLY_MESSAGE}
                         </div>
                       ) : (
                         <>
@@ -1307,9 +1373,11 @@ export default function DailyRoutesPage() {
                                     toast.error("Rota bloqueada. Reabra a rota antes de adicionar paradas.");
                                     return;
                                   }
+                                  if (!canAddStop) { toast.error("Sem permissão para adicionar paradas."); return; }
                                   setStopModalOpen(true);
                                 }}
-                                disabled={routeDetails?.route?.status === 'LOCKED'}
+                                disabled={routeDetails?.route?.status === 'LOCKED' || !canAddStop}
+                                title={!canAddStop ? "Seu perfil não pode adicionar paradas." : undefined}
                               >
                                 <PlusCircle className="w-4 h-4" /> Adicionar Parada
                               </Button>
@@ -1322,7 +1390,7 @@ export default function DailyRoutesPage() {
                                     setIsEditing(false);
                                   }
                                 }}
-                                disabled={savingReorder}
+                                disabled={savingReorder || (pendingReorder && !canEditSeq)}
                               >
                                 <Save className="w-4 h-4" />
                                 {savingReorder
@@ -1343,16 +1411,23 @@ export default function DailyRoutesPage() {
 
                           ) : (
                             <>
-                              <Button 
-                                className="w-full bg-green-600 hover:bg-green-700" 
+                              <Button
+                                className="w-full bg-green-600 hover:bg-green-700"
                                 onClick={handleApprove}
-                                disabled={routeDetails.route.status === 'READY_FOR_CALCULATION'}
+                                disabled={routeDetails.route.status === 'READY_FOR_CALCULATION' || !canApprove}
+                                title={!canApprove ? "Seu perfil não pode aprovar rotas." : undefined}
                               >
-                                {routeDetails.route.status === 'READY_FOR_CALCULATION' 
-                                  ? "Recalcule antes de aprovar" 
+                                {routeDetails.route.status === 'READY_FOR_CALCULATION'
+                                  ? "Recalcule antes de aprovar"
                                   : "Aprovar Rota"}
                               </Button>
-                              <Button className="w-full" variant="outline" onClick={() => setIsEditing(true)}>
+                              <Button
+                                className="w-full"
+                                variant="outline"
+                                onClick={() => setIsEditing(true)}
+                                disabled={!canEditAny}
+                                title={!canEditAny ? "Seu perfil não pode editar a rota." : undefined}
+                              >
                                 Editar Rota
                               </Button>
                             </>
@@ -1362,6 +1437,7 @@ export default function DailyRoutesPage() {
                           </p>
                         </>
                       )}
+
                     </div>
                   </CardContent>
                 </Card>

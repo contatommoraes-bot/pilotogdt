@@ -21,11 +21,12 @@ type NavItem = {
   icon: typeof Home;
   adminOnly?: boolean;
   managementOnly?: boolean;
+  hideForConsulta?: boolean;
 };
 
 const NAV_ITEMS: NavItem[] = [
   { to: "/", label: "Menu Principal", icon: Home, adminOnly: true },
-  { to: "/import", label: "Importação", icon: Upload },
+  { to: "/import", label: "Importação", icon: Upload, hideForConsulta: true },
   { to: "/routes", label: "Rotas do Dia", icon: Map },
   { to: "/technicians-base", label: "Cadastro de Base", icon: Users },
   { to: "/consolidated-routes", label: "Consolidado", icon: BarChart3 },
@@ -37,16 +38,18 @@ export function AppSidebar() {
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { data: profile } = useCurrentProfile();
-  const isAdmin = profile?.role === "admin" && profile?.status === "active";
-  const isManagement =
-    profile?.status === "active" &&
-    ["admin", "gerencia", "coordenacao"].includes(String(profile?.role));
+  const role = profile?.status === "active" ? String(profile?.role) : null;
+  const isAdmin = role === "admin";
+  const isManagement = role !== null && ["admin", "gerencia", "coordenacao"].includes(role);
+  const isConsulta = role === "consulta";
 
   const items = NAV_ITEMS.filter((i) => {
     if (i.adminOnly && !isAdmin) return false;
     if (i.managementOnly && !isManagement) return false;
+    if (i.hideForConsulta && isConsulta) return false;
     return true;
   });
+
 
   async function handleSignOut() {
     await supabase.auth.signOut();

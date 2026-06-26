@@ -1,6 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { assertCanAct, assertCanOperateRoute } from "./_authz";
 import crypto from "crypto";
+
 
 /**
  * Interface para retorno do OSRM
@@ -237,5 +239,8 @@ export const calculateRouteKM = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { routeId: string }) => data)
   .handler(async ({ data, context }) => {
+    await assertCanAct(context.supabase, context.userId, "calculate_route");
+    await assertCanOperateRoute(context.supabase, context.userId, data.routeId);
     return internalCalculateRouteKM(context.supabase, data.routeId);
   });
+

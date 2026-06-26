@@ -17,6 +17,9 @@ import { AppShell } from "@/components/AppShell";
 import { BaseLocationMap } from "@/components/BaseLocationMap";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { useCurrentProfile } from "@/hooks/use-current-profile";
+import { can, isReadOnly, READ_ONLY_MESSAGE } from "@/lib/permissions";
+
 
 type Address = {
   full_address: string | null;
@@ -63,7 +66,12 @@ export default function TechniciansBasePage() {
   const findOrCreateAddressFn = useServerFn(findOrCreateAddress);
   const processGeocodingFn = useServerFn(processPendingGeocoding);
 
+  const { data: profile } = useCurrentProfile();
+  const readOnly = isReadOnly(profile);
+  const canEditBase = can(profile, "manage_base");
+
   const [loading, setLoading] = useState(true);
+
   const [techs, setTechs] = useState<Tech[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -147,6 +155,8 @@ export default function TechniciansBasePage() {
 
   async function handleLinkAddress(addressId: string) {
     if (!selectedTech) return;
+    if (!canEditBase) { toast.error(READ_ONLY_MESSAGE); return; }
+
     try {
       await setBaseAddressFn({ data: { technicianId: selectedTech.id, addressId } });
       toast.success("Endereço vinculado como base.");
@@ -160,6 +170,8 @@ export default function TechniciansBasePage() {
 
   async function handleCreateAndLink() {
     if (!selectedTech) return;
+    if (!canEditBase) { toast.error(READ_ONLY_MESSAGE); return; }
+
     const fullAddress = buildManualAddress();
     if (!fullAddress) {
       toast.error("Preencha ao menos logradouro e cidade.");
@@ -204,6 +216,8 @@ export default function TechniciansBasePage() {
       toast.error("Vincule um endereço base primeiro.");
       return;
     }
+    if (!canEditBase) { toast.error(READ_ONLY_MESSAGE); return; }
+
     const lat = parseFloat(manualCoords.lat);
     const lng = parseFloat(manualCoords.lng);
     if (Number.isNaN(lat) || Number.isNaN(lng)) {
@@ -257,6 +271,14 @@ export default function TechniciansBasePage() {
             Vincule um endereço base aos técnicos e ajuste a coordenada quando necessário.
           </p>
         </header>
+
+        {readOnly && (
+          <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            {READ_ONLY_MESSAGE}
+          </div>
+        )}
+
+
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Coluna esquerda — Técnicos */}
@@ -442,10 +464,13 @@ export default function TechniciansBasePage() {
                                   size="sm"
                                   variant="outline"
                                   className="h-7 text-xs"
+                                  disabled={!canEditBase}
+                                  title={!canEditBase ? READ_ONLY_MESSAGE : undefined}
                                   onClick={() => handleLinkAddress(addr.id)}
                                 >
                                   Vincular
                                 </Button>
+
                               </div>
                             ))}
                           </div>
@@ -524,8 +549,10 @@ export default function TechniciansBasePage() {
                       <Button
                         className="w-full"
                         onClick={handleCreateAndLink}
-                        disabled={creatingAddress}
+                        disabled={creatingAddress || !canEditBase}
+                        title={!canEditBase ? READ_ONLY_MESSAGE : undefined}
                       >
+
                         {creatingAddress ? (
                           <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                         ) : (
@@ -639,9 +666,10 @@ export default function TechniciansBasePage() {
                             />
                           </div>
                           <div className="flex gap-2">
-                            <Button size="sm" className="flex-1 h-8" onClick={handleSaveManualGeo}>
+                            <Button size="sm" className="flex-1 h-8" onClick={handleSaveManualGeo} disabled={!canEditBase} title={!canEditBase ? READ_ONLY_MESSAGE : undefined}>
                               Salvar GEO manual
                             </Button>
+
                             <Button
                               size="sm"
                               variant="ghost"
