@@ -259,8 +259,12 @@ export const approveRoute = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { routeId: string }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanAct(supabase, userId, "approve_route");
+    await assertCanOperateRoute(supabase, userId, data.routeId);
     const { data: userData } = await supabase.auth.getUser();
+
+
     
     const { data: route } = await supabase.from('routes').select('calculated_distance_meters, calculated_duration_seconds').eq('id', data.routeId).single();
 
@@ -287,7 +291,10 @@ export const excludeWaypoint = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { waypointId: string; reason: string }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanAct(supabase, userId, "exclude_waypoint");
+
+
 
     // 1. Buscar waypoint + status da rota (bloquear se LOCKED ou se for BASE)
     const { data: wp } = await supabase
@@ -297,8 +304,10 @@ export const excludeWaypoint = createServerFn({ method: "POST" })
       .single();
 
     if (!wp) throw new Error('Waypoint não encontrado.');
+    if (wp.route_id) await assertCanOperateRoute(supabase, userId, wp.route_id);
     const routeStatus = (wp as any).routes?.status;
     if (routeStatus === 'LOCKED') {
+
       throw new Error('Rota bloqueada. Reabra a rota antes de excluir paradas.');
     }
     if (wp.waypoint_type === 'BASE_START' || wp.waypoint_type === 'BASE_END') {
@@ -339,7 +348,11 @@ export const reorderWaypoints = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { routeId: string; waypoints: { id: string, sequence_number: number }[] }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanAct(supabase, userId, "edit_sequence");
+    await assertCanOperateRoute(supabase, userId, data.routeId);
+
+
     
     for (const wp of data.waypoints) {
       await supabase
