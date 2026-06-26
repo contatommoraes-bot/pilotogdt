@@ -1,7 +1,30 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
-export type AppRole = "admin" | "supervisor";
+export type AppRole =
+  | "admin"
+  | "gerencia"
+  | "coordenacao"
+  | "supervisao"
+  | "consulta"
+  | "supervisor"; // legado
+
+export const APP_ROLES: AppRole[] = [
+  "admin",
+  "gerencia",
+  "coordenacao",
+  "supervisao",
+  "consulta",
+];
+
+export const ROLE_LABELS: Record<AppRole, string> = {
+  admin: "Administrador",
+  gerencia: "Gerência",
+  coordenacao: "Coordenação",
+  supervisao: "Supervisão",
+  consulta: "Consulta",
+  supervisor: "Supervisor (legado)",
+};
 export type UserStatus = "active" | "pending" | "disabled";
 
 export interface UserProfileRow {
