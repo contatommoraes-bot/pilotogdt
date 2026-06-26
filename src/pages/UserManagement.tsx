@@ -229,10 +229,14 @@ function UserList() {
                           value={u.role}
                           onValueChange={(v) => updateMut.mutate({ id: u.id, role: v as AppRole })}
                         >
-                          <SelectTrigger className="h-8 w-32"><SelectValue /></SelectTrigger>
+                          <SelectTrigger className="h-8 w-40"><SelectValue /></SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="supervisor">Supervisor</SelectItem>
-                            <SelectItem value="admin">Admin</SelectItem>
+                            {u.role === "supervisor" && (
+                              <SelectItem value="supervisor">Supervisor (legado)</SelectItem>
+                            )}
+                            {APP_ROLES.map((r) => (
+                              <SelectItem key={r} value={r}>{ROLE_LABELS[r]}</SelectItem>
+                            ))}
                           </SelectContent>
                         </Select>
                       </TableCell>
