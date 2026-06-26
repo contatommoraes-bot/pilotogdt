@@ -825,10 +825,14 @@ export default function DailyRoutesPage() {
                         <Button
                           size="sm"
                           className="bg-emerald-600 hover:bg-emerald-700 text-white"
-                          disabled={recalculating}
+                          disabled={recalculating || !canCalculate}
+                          title={!canCalculate ? READ_ONLY_MESSAGE : undefined}
                           onClick={async () => {
                             if (!selectedTechId) return;
+                            if (denyIfReadOnly()) return;
+                            if (!canCalculate) { toast.error("Seu perfil não pode calcular rotas."); return; }
                             setRecalculating(true);
+
                             const t = toast.loading("Calculando rota...");
                             try {
                               const result = await runProcessFn({ data: { technicianId: selectedTechId, date } }) as any;
