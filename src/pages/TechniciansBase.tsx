@@ -17,6 +17,9 @@ import { AppShell } from "@/components/AppShell";
 import { BaseLocationMap } from "@/components/BaseLocationMap";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { useCurrentProfile } from "@/hooks/use-current-profile";
+import { can, isReadOnly, READ_ONLY_MESSAGE } from "@/lib/permissions";
+
 
 type Address = {
   full_address: string | null;
@@ -63,7 +66,12 @@ export default function TechniciansBasePage() {
   const findOrCreateAddressFn = useServerFn(findOrCreateAddress);
   const processGeocodingFn = useServerFn(processPendingGeocoding);
 
+  const { data: profile } = useCurrentProfile();
+  const readOnly = isReadOnly(profile);
+  const canEditBase = can(profile, "edit_base");
+
   const [loading, setLoading] = useState(true);
+
   const [techs, setTechs] = useState<Tech[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
