@@ -21,6 +21,9 @@ import { calculateRouteKM } from '@/lib/api/routing.functions';
 import { updateAddressGeocoding, reGeocodeWithCity, retryGeocodePendingForTechnician } from '@/lib/api/geocoding.functions';
 import { ExternalGeoAssistButton } from '@/components/routing/ExternalGeoAssistButton';
 import { Phase5RouteMap } from '@/components/routing/Phase5RouteMap';
+import { useCurrentProfile } from '@/hooks/use-current-profile';
+import { can, isReadOnly, READ_ONLY_MESSAGE, REOPEN_BLOCKED_MESSAGE } from '@/lib/permissions';
+
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -124,6 +127,29 @@ export default function DailyRoutesPage() {
   const getDayVisitsFn = useServerFn(getTechnicianDayVisits);
   const retryGeoPendingFn = useServerFn(retryGeocodePendingForTechnician);
   const [retryingGeo, setRetryingGeo] = useState(false);
+
+  // Permissões por perfil (Fase 2). Server-side também valida.
+  const { data: profile } = useCurrentProfile();
+  const readOnly = isReadOnly(profile);
+  const canApprove = can(profile, "approve_route");
+  const canReopen = can(profile, "reopen_route");
+  const canFixGeo = can(profile, "fix_geo");
+  const canCalculate = can(profile, "calculate_route");
+  const canAddStop = can(profile, "add_manual_stop");
+  const canExcludeWp = can(profile, "exclude_waypoint");
+  const canEditSeq = can(profile, "edit_sequence");
+  const canRetryGeo = can(profile, "retry_geocode");
+  const canEditAny = canEditSeq || canFixGeo || canAddStop || canExcludeWp;
+
+  function denyIfReadOnly(action?: string): boolean {
+    if (readOnly) {
+      toast.error(READ_ONLY_MESSAGE);
+      return true;
+    }
+    return false;
+  }
+
+
 
 
   const fetchRoutes = async () => {
