@@ -97,6 +97,13 @@ export default function DailyRoutesPage() {
   const [stopLat, setStopLat] = useState("");
   const [stopLng, setStopLng] = useState("");
   const [stopNotes, setStopNotes] = useState("");
+  // Posição alvo: sequence_number do waypoint após o qual a parada será inserida (0 = antes de tudo, usa BASE_START).
+  const [stopInsertAfter, setStopInsertAfter] = useState<string>("__BEFORE_BASE_END__");
+
+  // Coordenadas operacionais padrão para Retorno à Base
+  const RETURN_BASE_ADDRESS = "ALAMEDA DAS PALMEIRAS, 14 - PARQUE GUAJARÁ";
+  const RETURN_BASE_LAT = "-1.3179097047206745";
+  const RETURN_BASE_LNG = "-48.45438911992399";
   
   const [reopenModalOpen, setReopenModalOpen] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
