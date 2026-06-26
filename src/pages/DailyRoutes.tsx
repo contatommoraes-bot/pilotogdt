@@ -236,10 +236,13 @@ export default function DailyRoutesPage() {
   };
 
   const handleUpdateGeo = async () => {
+    if (denyIfReadOnly()) return;
+    if (!canFixGeo) { toast.error("Seu perfil não pode corrigir GEO."); return; }
     if (!selectedWaypoint || !newLat || !newLng || !correctionReason) {
       toast.error("Preencha todos os campos");
       return;
     }
+
 
     const addressId = selectedWaypoint.operational_visits?.address_id || selectedWaypoint.address_id;
     
