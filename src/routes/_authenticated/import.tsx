@@ -19,6 +19,9 @@ import {
   previewConsolidation,
   type ConsolidationReport,
 } from "@/lib/api/consolidation.functions";
+import { useCurrentProfile } from "@/hooks/use-current-profile";
+import { isReadOnly, can, READ_ONLY_MESSAGE } from "@/lib/permissions";
+
 
 export const Route = createFileRoute("/_authenticated/import")({
   ssr: false,
@@ -94,10 +97,9 @@ function cellToString(v: unknown, kind: "date" | "time" | "text"): string | null
   return String(v).trim();
 }
 
-import { useCurrentProfile } from "@/hooks/use-current-profile";
-import { isReadOnly, can, READ_ONLY_MESSAGE } from "@/lib/permissions";
-
 function ImportPage() {
+
+
 
   const navigate = useNavigate();
   const importFn = useServerFn(importAttendances);
