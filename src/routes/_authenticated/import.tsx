@@ -318,9 +318,10 @@ function ImportPage() {
                   onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                 />
               </div>
-              <Button type="submit" disabled={!file || loading}>
+              <Button type="submit" disabled={!file || loading || !canImport} title={!canImport ? READ_ONLY_MESSAGE : undefined}>
                 {loading ? "Importando..." : "Importar"}
               </Button>
+
             </form>
             {error && <p className="mt-4 text-sm text-destructive">{error}</p>}
           </CardContent>
@@ -383,8 +384,10 @@ function ImportPage() {
             <Button
               variant="outline"
               onClick={handleConsolidate}
-              disabled={consolidating || (preview?.newRawCount === 0)}
+              disabled={consolidating || (preview?.newRawCount === 0) || !canConsolidate}
+              title={!canConsolidate ? READ_ONLY_MESSAGE : undefined}
             >
+
               {consolidating
                 ? "Consolidando..."
                 : preview?.newRawCount === 0
