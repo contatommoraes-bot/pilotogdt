@@ -1191,7 +1191,7 @@ export default function DailyRoutesPage() {
                                             </Button>
                                             {(isVisit || isManual) && (
                                               <>
-                                                {isVisit && (
+                                                {isVisit && canFixGeo && (
                                                   <Button variant="ghost" size="icon" className="h-8 w-8 text-blue-500" onClick={() => {
                                                     setSelectedWaypoint(wp);
                                                     setNewLat(wp.snapshot_latitude?.toString() || "");
@@ -1201,20 +1201,24 @@ export default function DailyRoutesPage() {
                                                     <Edit2 className="w-4 h-4" />
                                                   </Button>
                                                 )}
-                                                <Button variant="ghost" size="icon" className="h-8 w-8 text-red-500" onClick={async () => {
-                                                  if (confirm("Deseja excluir este ponto da rota? Será necessário recalcular a quilometragem.")) {
-                                                    try {
-                                                      await excludeWpFn({ data: { waypointId: wp.id, reason: "Exclusão manual supervisor" } });
-                                                      toast.success("Ponto excluído. Clique em Recalcular para atualizar o KM.");
-                                                      handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
-                                                    } catch (e: any) {
-                                                      toast.error(e?.message || "Falha ao excluir ponto.");
+                                                {canExcludeWp && (
+                                                  <Button variant="ghost" size="icon" className="h-8 w-8 text-red-500" onClick={async () => {
+                                                    if (denyIfReadOnly()) return;
+                                                    if (confirm("Deseja excluir este ponto da rota? Será necessário recalcular a quilometragem.")) {
+                                                      try {
+                                                        await excludeWpFn({ data: { waypointId: wp.id, reason: "Exclusão manual supervisor" } });
+                                                        toast.success("Ponto excluído. Clique em Recalcular para atualizar o KM.");
+                                                        handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
+                                                      } catch (e: any) {
+                                                        toast.error(e?.message || "Falha ao excluir ponto.");
+                                                      }
                                                     }
-                                                  }
-                                                }}>
-                                                  <Trash2 className="w-4 h-4" />
-                                                </Button>
+                                                  }}>
+                                                    <Trash2 className="w-4 h-4" />
+                                                  </Button>
+                                                )}
                                               </>
+
                                             )}
                                           </>
                                         )}
