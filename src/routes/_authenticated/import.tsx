@@ -94,11 +94,19 @@ function cellToString(v: unknown, kind: "date" | "time" | "text"): string | null
   return String(v).trim();
 }
 
+import { useCurrentProfile } from "@/hooks/use-current-profile";
+import { isReadOnly, can, READ_ONLY_MESSAGE } from "@/lib/permissions";
+
 function ImportPage() {
   const navigate = useNavigate();
   const importFn = useServerFn(importAttendances);
   const consolidateFn = useServerFn(consolidateAttendances);
   const previewFn = useServerFn(previewConsolidation);
+  const { data: profile } = useCurrentProfile();
+  const readOnly = isReadOnly(profile);
+  const canImport = can(profile, "import");
+  const canConsolidate = can(profile, "consolidate");
+
   const [file, setFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
   const [consolidating, setConsolidating] = useState(false);
