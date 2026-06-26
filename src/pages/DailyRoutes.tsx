@@ -97,6 +97,13 @@ export default function DailyRoutesPage() {
   const [stopLat, setStopLat] = useState("");
   const [stopLng, setStopLng] = useState("");
   const [stopNotes, setStopNotes] = useState("");
+  // Posição alvo: sequence_number do waypoint após o qual a parada será inserida (0 = antes de tudo, usa BASE_START).
+  const [stopInsertAfter, setStopInsertAfter] = useState<string>("__BEFORE_BASE_END__");
+
+  // Coordenadas operacionais padrão para Retorno à Base
+  const RETURN_BASE_ADDRESS = "ALAMEDA DAS PALMEIRAS, 14 - PARQUE GUAJARÁ";
+  const RETURN_BASE_LAT = "-1.3179097047206745";
+  const RETURN_BASE_LNG = "-48.45438911992399";
   
   const [reopenModalOpen, setReopenModalOpen] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
@@ -242,10 +249,29 @@ export default function DailyRoutesPage() {
   };
 
   const handleAddStop = async () => {
+    if (routeDetails?.route?.status === 'LOCKED') {
+      toast.error("Rota bloqueada. Reabra a rota antes de adicionar paradas.");
+      return;
+    }
     if (!stopAddress || !stopLat || !stopLng) {
       toast.error("Preencha endereço e coordenadas");
       return;
     }
+    // Calcular sequenceNumber alvo a partir do waypoint escolhido pelo supervisor
+    const waypoints = routeDetails?.waypoints || [];
+    const baseEnd = waypoints.find((w: any) => w.waypoint_type === 'BASE_END');
+    let targetSeq: number;
+    if (stopInsertAfter === "__BEFORE_BASE_END__") {
+      targetSeq = baseEnd ? baseEnd.sequence_number : waypoints.length + 1;
+    } else {
+      const ref = waypoints.find((w: any) => w.id === stopInsertAfter);
+      if (!ref) {
+        toast.error("Posição de inserção inválida.");
+        return;
+      }
+      targetSeq = (ref.sequence_number || 0) + 1;
+    }
+
     const loadingToast = toast.loading("Adicionando parada...");
     try {
       await addStopFn({
@@ -258,11 +284,18 @@ export default function DailyRoutesPage() {
           latitude: parseFloat(stopLat),
           longitude: parseFloat(stopLng),
           notes: stopNotes,
-          sequenceNumber: routeDetails.waypoints.length + 1
+          sequenceNumber: targetSeq
         }
       });
-      toast.success("Parada adicionada!");
+      toast.success("Parada adicionada. Recalcule o KM com a nova sequência.");
       setStopModalOpen(false);
+      // reset state
+      setStopType("APOIO_A_OUTRO_TECNICO");
+      setStopAddress("");
+      setStopLat("");
+      setStopLng("");
+      setStopNotes("");
+      setStopInsertAfter("__BEFORE_BASE_END__");
       handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
     } catch (err: any) {
       toast.error("Erro: " + err.message);
@@ -994,16 +1027,24 @@ export default function DailyRoutesPage() {
                 </CardHeader>
                 <CardContent className="p-0">
                   <Phase5RouteMap 
-                    points={routeDetails.waypoints.map((wp: any) => ({
-                      lat: wp.snapshot_latitude,
-                      lng: wp.snapshot_longitude,
-                      label: wp.waypoint_type === 'VISIT' ? `OS: ${wp.operational_visits?.work_order || 'Visita'}` : (wp.waypoint_type === 'BASE_START' ? 'Início Base' : 'Fim Base'),
-                      sequence_number: wp.sequence_number,
-                      status: wp.waypoint_type === 'VISIT' ? (wp.operational_visits?.addresses?.geocoding_status || 'completed') : (routeDetails.route.technicians?.addresses?.geocoding_status || 'completed'),
-                      type: wp.waypoint_type === 'VISIT' ? 'visit' : 'base',
-                      original_address: wp.waypoint_type === 'VISIT' ? wp.operational_visits?.destination_address : 'Endereço Base',
-                      technician: routeDetails.route.technicians.technician_name
-                    }))} 
+                    points={routeDetails.waypoints.map((wp: any) => {
+                      const isVisit = wp.waypoint_type === 'VISIT';
+                      const isManual = wp.waypoint_type === 'MANUAL_STOP';
+                      const isBaseStart = wp.waypoint_type === 'BASE_START';
+                      let label = isBaseStart ? 'Início Base' : 'Fim Base';
+                      if (isVisit) label = `OS: ${wp.operational_visits?.work_order || 'Visita'}`;
+                      if (isManual) label = `Parada: ${wp.operational_visits?.stop_reason || 'Manual'}`;
+                      return {
+                        lat: wp.snapshot_latitude,
+                        lng: wp.snapshot_longitude,
+                        label,
+                        sequence_number: wp.sequence_number,
+                        status: (isVisit || isManual) ? (wp.operational_visits?.addresses?.geocoding_status || 'manual') : (routeDetails.route.technicians?.addresses?.geocoding_status || 'completed'),
+                        type: (isVisit || isManual) ? 'visit' : 'base',
+                        original_address: (isVisit || isManual) ? wp.operational_visits?.destination_address : 'Endereço Base',
+                        technician: routeDetails.route.technicians.technician_name
+                      };
+                    })}
                     geometry={routeDetails.route.route_geometry} 
                   />
                 </CardContent>
@@ -1021,6 +1062,7 @@ export default function DailyRoutesPage() {
                       <div className="divide-y">
                         {routeDetails.waypoints.map((wp: any) => {
                           const isVisit = wp.waypoint_type === 'VISIT';
+                          const isManual = wp.waypoint_type === 'MANUAL_STOP';
                           const visit = wp.operational_visits;
                           
                           // Reconstrução do endereço
@@ -1033,7 +1075,7 @@ export default function DailyRoutesPage() {
                             visit?.postal_code
                           ].filter(Boolean);
                           
-                          const fullAddress = isVisit 
+                          const fullAddress = (isVisit || isManual)
                             ? (addressParts.length > 1 ? addressParts.join(', ') : (visit?.normalized_address || visit?.destination_address))
                             : (routeDetails.route.technicians?.addresses?.full_address || 'Endereço da Base');
 
@@ -1042,7 +1084,7 @@ export default function DailyRoutesPage() {
                           const timeRange = startTime && endTime ? `${startTime} - ${endTime}` : (startTime || '---');
 
                           return (
-                            <div key={wp.id} className={`p-3 space-y-1 ${wp.is_excluded ? 'opacity-50 bg-slate-50' : ''}`}>
+                            <div key={wp.id} className={`p-3 space-y-1 ${wp.is_excluded ? 'opacity-50 bg-slate-50' : ''} ${isManual ? 'bg-blue-50/40' : ''}`}>
                               {/* Linha Principal */}
                               <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-3">
@@ -1051,8 +1093,13 @@ export default function DailyRoutesPage() {
                                     <span className="text-xs font-semibold uppercase">
                                       {isVisit 
                                         ? `Contrato: ${visit?.contract_number || 'S/N'}` 
-                                        : (wp.waypoint_type === 'BASE_START' ? 'BASE INÍCIO' : 'BASE FIM')}
+                                        : isManual
+                                          ? `PARADA: ${(visit?.stop_reason || 'MANUAL').replace(/_/g, ' ')}`
+                                          : (wp.waypoint_type === 'BASE_START' ? 'BASE INÍCIO' : 'BASE FIM')}
                                     </span>
+                                    {isManual && (
+                                      <Badge variant="outline" className="text-[10px] border-blue-200 text-blue-700 bg-white">Manual</Badge>
+                                    )}
                                     {isVisit && (
                                       <span className="text-xs text-muted-foreground flex items-center gap-1">
                                         <Clock className="w-3 h-3" /> {timeRange}
@@ -1199,7 +1246,18 @@ export default function DailyRoutesPage() {
                         <>
                           {isEditing ? (
                             <>
-                              <Button className="w-full flex items-center gap-2" variant="outline" onClick={() => setStopModalOpen(true)}>
+                              <Button
+                                className="w-full flex items-center gap-2"
+                                variant="outline"
+                                onClick={() => {
+                                  if (routeDetails?.route?.status === 'LOCKED') {
+                                    toast.error("Rota bloqueada. Reabra a rota antes de adicionar paradas.");
+                                    return;
+                                  }
+                                  setStopModalOpen(true);
+                                }}
+                                disabled={routeDetails?.route?.status === 'LOCKED'}
+                              >
                                 <PlusCircle className="w-4 h-4" /> Adicionar Parada
                               </Button>
                               <Button
@@ -1303,17 +1361,60 @@ export default function DailyRoutesPage() {
                       <select 
                         className="w-full border rounded p-2 text-sm"
                         value={stopType}
-                        onChange={(e) => setStopType(e.target.value)}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setStopType(v);
+                          if (v === 'RETORNO_A_BASE') {
+                            setStopAddress(RETURN_BASE_ADDRESS);
+                            setStopLat(RETURN_BASE_LAT);
+                            setStopLng(RETURN_BASE_LNG);
+                          }
+                        }}
                       >
                         <option value="APOIO_A_OUTRO_TECNICO">APOIO A OUTRO TÉCNICO</option>
                         <option value="RETORNO_A_BASE">RETORNO A BASE</option>
                         <option value="BUSCA_DE_MATERIAL">BUSCA DE MATERIAL</option>
+                        <option value="ALMOCO">ALMOÇO</option>
+                        <option value="REUNIAO">REUNIÃO</option>
+                        <option value="APOIO_OPERACIONAL">APOIO OPERACIONAL</option>
                         <option value="ATIVIDADE_DESATRIBUIDA">ATIVIDADE DESATRIBUÍDA</option>
                         <option value="ATIVIDADE_FORA_TOA">ATIVIDADE FORA TOA</option>
                         <option value="CORREÇÃO_DE_GEO">CORREÇÃO DE GEO</option>
                         <option value="OUTROS">OUTROS</option>
                       </select>
+                      {stopType === 'RETORNO_A_BASE' && (
+                        <p className="text-[11px] text-blue-700 bg-blue-50 border border-blue-100 rounded px-2 py-1 mt-1">
+                          Endereço preenchido automaticamente para Retorno à Base. Você pode ajustar se necessário.
+                        </p>
+                      )}
                     </div>
+
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold uppercase text-muted-foreground">Inserir após</label>
+                      <select
+                        className="w-full border rounded p-2 text-sm"
+                        value={stopInsertAfter}
+                        onChange={(e) => setStopInsertAfter(e.target.value)}
+                      >
+                        {(routeDetails?.waypoints || [])
+                          .filter((w: any) => w.waypoint_type !== 'BASE_END')
+                          .map((w: any) => {
+                            const visit = w.operational_visits;
+                            let label = '';
+                            if (w.waypoint_type === 'BASE_START') label = `${w.sequence_number}. Base Início`;
+                            else if (w.waypoint_type === 'MANUAL_STOP') label = `${w.sequence_number}. Parada — ${(visit?.stop_reason || 'MANUAL').replace(/_/g, ' ')}`;
+                            else label = `${w.sequence_number}. Contrato ${visit?.contract_number || 'S/N'}${visit?.start_time ? ' — ' + visit.start_time.substring(0,5) : ''}`;
+                            return (
+                              <option key={w.id} value={w.id}>{label}</option>
+                            );
+                          })}
+                        <option value="__BEFORE_BASE_END__">Antes da Base Fim (final da rota)</option>
+                      </select>
+                      <p className="text-[11px] text-muted-foreground">
+                        A Base Início e a Base Fim permanecem fixas. A parada manual é inserida entre elas.
+                      </p>
+                    </div>
+
                     <div className="space-y-1">
                       <label className="text-xs font-bold uppercase text-muted-foreground">Endereço</label>
                       <Input value={stopAddress} onChange={(e) => setStopAddress(e.target.value)} placeholder="Endereço aproximado" />

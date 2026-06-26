@@ -201,6 +201,8 @@ export const getRouteDetails = createServerFn({ method: "GET" })
           start_time,
           end_time,
           cod_summary,
+          stop_reason,
+          visit_type,
           street_name,
           house_number,
           neighborhood,
@@ -443,6 +445,17 @@ export const addManualStop = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { supabase } = context;
 
+    // 0. Validar rota: não permitir adicionar parada em rota LOCKED
+    const { data: route, error: routeErr } = await supabase
+      .from('routes')
+      .select('id, status')
+      .eq('id', data.routeId)
+      .single();
+    if (routeErr) throw routeErr;
+    if (route?.status === 'LOCKED') {
+      throw new Error('Rota bloqueada. Reabra a rota antes de adicionar paradas.');
+    }
+
     // 1. Buscar ou criar endereço (idempotente) — evita duplicate key
     const normalized = normalizeAddress(data.address);
     const masterAddr = await getOrCreateAddress(
@@ -451,7 +464,6 @@ export const addManualStop = createServerFn({ method: "POST" })
       data.address,
     );
 
-    // Se acabamos de criar (ou existia sem coords), garantir lat/lng informados manualmente
     if (
       data.latitude != null &&
       data.longitude != null &&
@@ -470,9 +482,7 @@ export const addManualStop = createServerFn({ method: "POST" })
     }
     const addr = { id: masterAddr.id };
 
-
-
-    // 2. Criar operational_visit tipo manual_stop
+    // 2. Criar operational_visit tipo manual_stop (source_rule precisa pertencer ao enum existente)
     const { data: visit, error: visitErr } = await supabase
       .from('operational_visits')
       .insert({
@@ -482,54 +492,73 @@ export const addManualStop = createServerFn({ method: "POST" })
         visit_type: 'manual_stop',
         stop_reason: data.stopType,
         destination_address: data.address,
-        normalized_address: data.address,
+        normalized_address: normalized,
         cod_summary: data.notes,
-        source_rule: 'MANUAL_ENTRY' as any // Required field
+        snapshot_latitude: data.latitude,
+        snapshot_longitude: data.longitude,
+        source_rule: 'wo_grouping' as any
       })
       .select()
       .single();
 
-    
     if (visitErr) throw visitErr;
 
-    // 3. Reordenar waypoints existentes se necessário (empurrar para frente)
-    const { data: existingWps } = await supabase
+    // 3. Definir posição alvo. Garantir que BASE_START fique em 1 e BASE_END fique sempre como último.
+    const { data: allWps } = await supabase
       .from('route_waypoints')
-      .select('id, sequence_number')
+      .select('id, sequence_number, waypoint_type')
       .eq('route_id', data.routeId)
-      .gte('sequence_number', data.sequenceNumber)
-      .order('sequence_number', { ascending: false });
+      .order('sequence_number', { ascending: true });
 
-    if (existingWps) {
-      for (const wp of existingWps) {
-        await supabase
-          .from('route_waypoints')
-          .update({ sequence_number: wp.sequence_number + 1 })
-          .eq('id', wp.id);
-      }
+    const wpList = allWps || [];
+    const baseEnd = wpList.find((w) => w.waypoint_type === 'BASE_END');
+    const maxNonEnd = wpList
+      .filter((w) => w.waypoint_type !== 'BASE_END')
+      .reduce((acc, w) => Math.max(acc, w.sequence_number || 0), 1);
+
+    let target = data.sequenceNumber;
+    // Nunca pode ficar antes da BASE_START (>=2) e nunca depois da BASE_END
+    if (!target || target < 2) target = baseEnd ? baseEnd.sequence_number : maxNonEnd + 1;
+    if (baseEnd && target > baseEnd.sequence_number) target = baseEnd.sequence_number;
+
+    // Empurrar para frente quem estiver em >= target
+    const toShift = wpList.filter((w) => (w.sequence_number || 0) >= target);
+    // Atualizar de trás para frente para evitar colisão de unique
+    for (const wp of [...toShift].sort((a, b) => (b.sequence_number || 0) - (a.sequence_number || 0))) {
+      await supabase
+        .from('route_waypoints')
+        .update({ sequence_number: (wp.sequence_number || 0) + 1 })
+        .eq('id', wp.id);
     }
 
-    // 4. Criar waypoint
+    // 4. Criar waypoint do tipo MANUAL_STOP
     const { error: wpErr } = await supabase
       .from('route_waypoints')
       .insert({
         route_id: data.routeId,
         operational_visit_id: visit.id,
-        sequence_number: data.sequenceNumber,
-        waypoint_type: 'VISIT',
+        sequence_number: target,
+        waypoint_type: 'MANUAL_STOP',
         snapshot_latitude: data.latitude,
         snapshot_longitude: data.longitude
       });
-    
     if (wpErr) throw wpErr;
 
-    // 5. Marcar rota
+    // 5. Marcar rota como precisa recalcular e invalidar KM anterior
     await supabase
       .from('routes')
-      .update({ status: 'READY_FOR_CALCULATION' })
+      .update({
+        status: 'READY_FOR_CALCULATION',
+        total_km: null,
+        calculated_distance_meters: null,
+        calculated_duration_seconds: null,
+        route_geometry: null,
+        recalculation_requested_at: new Date().toISOString(),
+        recalculation_reason: `Parada manual adicionada (${data.stopType})`
+      })
       .eq('id', data.routeId);
 
-    return { success: true };
+    return { success: true, sequence_number: target };
   });
 
 export const reopenRoute = createServerFn({ method: "POST" })
