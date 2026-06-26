@@ -266,13 +266,22 @@ export const excludeWaypoint = createServerFn({ method: "POST" })
   .inputValidator((data: { waypointId: string; reason: string }) => data)
   .handler(async ({ data, context }) => {
     const { supabase } = context;
-    
-    // 1. Buscar route_id antes de excluir para invalidar status da rota
+
+    // 1. Buscar waypoint + status da rota (bloquear se LOCKED ou se for BASE)
     const { data: wp } = await supabase
       .from('route_waypoints')
-      .select('route_id')
+      .select('route_id, waypoint_type, routes(status)')
       .eq('id', data.waypointId)
       .single();
+
+    if (!wp) throw new Error('Waypoint não encontrado.');
+    const routeStatus = (wp as any).routes?.status;
+    if (routeStatus === 'LOCKED') {
+      throw new Error('Rota bloqueada. Reabra a rota antes de excluir paradas.');
+    }
+    if (wp.waypoint_type === 'BASE_START' || wp.waypoint_type === 'BASE_END') {
+      throw new Error('Não é possível excluir a Base Início ou Base Fim.');
+    }
 
     // 2. Marcar como excluído
     const { error } = await supabase
@@ -282,14 +291,22 @@ export const excludeWaypoint = createServerFn({ method: "POST" })
         exclusion_reason: data.reason
       })
       .eq('id', data.waypointId);
-    
+
     if (error) throw error;
 
-    // 3. Invalidar status da rota se encontramos o route_id
-    if (wp?.route_id) {
+    // 3. Invalidar KM/geometry/cache anterior e marcar rota como pronta para recálculo
+    if (wp.route_id) {
       await supabase
         .from('routes')
-        .update({ status: 'READY_FOR_CALCULATION' })
+        .update({
+          status: 'READY_FOR_CALCULATION',
+          total_km: null,
+          calculated_distance_meters: null,
+          calculated_duration_seconds: null,
+          route_geometry: null,
+          recalculation_requested_at: new Date().toISOString(),
+          recalculation_reason: `Waypoint excluído (${data.reason})`
+        })
         .eq('id', wp.route_id);
     }
 
