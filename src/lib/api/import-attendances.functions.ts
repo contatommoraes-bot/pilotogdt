@@ -1,5 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { assertCanAct } from "./_authz";
+
 
 /**
  * Linha bruta vinda do Excel já com os campos mapeados pelos
@@ -122,9 +124,11 @@ export const importAttendances = createServerFn({ method: "POST" })
     return data;
   })
   .handler(async ({ data, context }) => {
+    await assertCanAct(context.supabase, context.userId, "import");
     const t0 = Date.now();
     const { supabase } = context;
     const rows = data.rows;
+
 
     const report: ImportReport = {
       totalRows: rows.length,
