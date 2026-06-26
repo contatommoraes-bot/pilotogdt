@@ -1335,9 +1335,19 @@ export default function DailyRoutesPage() {
                           <CheckCircle className="w-6 h-6 text-green-500 mx-auto" />
                           <p className="text-xs font-bold text-slate-700 uppercase">Rota Bloqueada</p>
                           <p className="text-[10px] text-muted-foreground">Aprovada em {format(new Date(routeDetails.route.approved_at), 'dd/MM HH:mm')}</p>
-                          <Button variant="link" size="sm" className="text-blue-600 h-auto p-0" onClick={() => setReopenModalOpen(true)}>
-                            Reabrir Rota
-                          </Button>
+                          {canReopen ? (
+                            <Button variant="link" size="sm" className="text-blue-600 h-auto p-0" onClick={() => setReopenModalOpen(true)}>
+                              Reabrir Rota
+                            </Button>
+                          ) : (
+                            <p className="text-[10px] text-muted-foreground italic">
+                              {readOnly ? READ_ONLY_MESSAGE : REOPEN_BLOCKED_MESSAGE}
+                            </p>
+                          )}
+                        </div>
+                      ) : readOnly ? (
+                        <div className="rounded border bg-slate-50 p-3 text-center text-xs text-muted-foreground">
+                          {READ_ONLY_MESSAGE}
                         </div>
                       ) : (
                         <>
@@ -1351,9 +1361,11 @@ export default function DailyRoutesPage() {
                                     toast.error("Rota bloqueada. Reabra a rota antes de adicionar paradas.");
                                     return;
                                   }
+                                  if (!canAddStop) { toast.error("Sem permissão para adicionar paradas."); return; }
                                   setStopModalOpen(true);
                                 }}
-                                disabled={routeDetails?.route?.status === 'LOCKED'}
+                                disabled={routeDetails?.route?.status === 'LOCKED' || !canAddStop}
+                                title={!canAddStop ? "Seu perfil não pode adicionar paradas." : undefined}
                               >
                                 <PlusCircle className="w-4 h-4" /> Adicionar Parada
                               </Button>
@@ -1366,7 +1378,7 @@ export default function DailyRoutesPage() {
                                     setIsEditing(false);
                                   }
                                 }}
-                                disabled={savingReorder}
+                                disabled={savingReorder || (pendingReorder && !canEditSeq)}
                               >
                                 <Save className="w-4 h-4" />
                                 {savingReorder
@@ -1387,16 +1399,23 @@ export default function DailyRoutesPage() {
 
                           ) : (
                             <>
-                              <Button 
-                                className="w-full bg-green-600 hover:bg-green-700" 
+                              <Button
+                                className="w-full bg-green-600 hover:bg-green-700"
                                 onClick={handleApprove}
-                                disabled={routeDetails.route.status === 'READY_FOR_CALCULATION'}
+                                disabled={routeDetails.route.status === 'READY_FOR_CALCULATION' || !canApprove}
+                                title={!canApprove ? "Seu perfil não pode aprovar rotas." : undefined}
                               >
-                                {routeDetails.route.status === 'READY_FOR_CALCULATION' 
-                                  ? "Recalcule antes de aprovar" 
+                                {routeDetails.route.status === 'READY_FOR_CALCULATION'
+                                  ? "Recalcule antes de aprovar"
                                   : "Aprovar Rota"}
                               </Button>
-                              <Button className="w-full" variant="outline" onClick={() => setIsEditing(true)}>
+                              <Button
+                                className="w-full"
+                                variant="outline"
+                                onClick={() => setIsEditing(true)}
+                                disabled={!canEditAny}
+                                title={!canEditAny ? "Seu perfil não pode editar a rota." : undefined}
+                              >
                                 Editar Rota
                               </Button>
                             </>
@@ -1406,6 +1425,7 @@ export default function DailyRoutesPage() {
                           </p>
                         </>
                       )}
+
                     </div>
                   </CardContent>
                 </Card>
