@@ -39,7 +39,7 @@ export interface AuditEntry {
   action: string;
   target_user_profile_id: string | null;
   target_technician_id: string | null;
-  details: Record<string, unknown>;
+  details: Record<string, string | number | boolean | null>;
   created_at: string;
 }
 
