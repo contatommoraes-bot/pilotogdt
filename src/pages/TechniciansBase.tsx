@@ -68,7 +68,7 @@ export default function TechniciansBasePage() {
 
   const { data: profile } = useCurrentProfile();
   const readOnly = isReadOnly(profile);
-  const canEditBase = can(profile, "edit_base");
+  const canEditBase = can(profile, "manage_base");
 
   const [loading, setLoading] = useState(true);
 
