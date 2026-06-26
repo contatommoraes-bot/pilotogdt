@@ -1246,7 +1246,18 @@ export default function DailyRoutesPage() {
                         <>
                           {isEditing ? (
                             <>
-                              <Button className="w-full flex items-center gap-2" variant="outline" onClick={() => setStopModalOpen(true)}>
+                              <Button
+                                className="w-full flex items-center gap-2"
+                                variant="outline"
+                                onClick={() => {
+                                  if (routeDetails?.route?.status === 'LOCKED') {
+                                    toast.error("Rota bloqueada. Reabra a rota antes de adicionar paradas.");
+                                    return;
+                                  }
+                                  setStopModalOpen(true);
+                                }}
+                                disabled={routeDetails?.route?.status === 'LOCKED'}
+                              >
                                 <PlusCircle className="w-4 h-4" /> Adicionar Parada
                               </Button>
                               <Button
