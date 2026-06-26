@@ -464,10 +464,13 @@ export default function TechniciansBasePage() {
                                   size="sm"
                                   variant="outline"
                                   className="h-7 text-xs"
+                                  disabled={!canEditBase}
+                                  title={!canEditBase ? READ_ONLY_MESSAGE : undefined}
                                   onClick={() => handleLinkAddress(addr.id)}
                                 >
                                   Vincular
                                 </Button>
+
                               </div>
                             ))}
                           </div>
@@ -546,8 +549,10 @@ export default function TechniciansBasePage() {
                       <Button
                         className="w-full"
                         onClick={handleCreateAndLink}
-                        disabled={creatingAddress}
+                        disabled={creatingAddress || !canEditBase}
+                        title={!canEditBase ? READ_ONLY_MESSAGE : undefined}
                       >
+
                         {creatingAddress ? (
                           <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                         ) : (
@@ -661,9 +666,10 @@ export default function TechniciansBasePage() {
                             />
                           </div>
                           <div className="flex gap-2">
-                            <Button size="sm" className="flex-1 h-8" onClick={handleSaveManualGeo}>
+                            <Button size="sm" className="flex-1 h-8" onClick={handleSaveManualGeo} disabled={!canEditBase} title={!canEditBase ? READ_ONLY_MESSAGE : undefined}>
                               Salvar GEO manual
                             </Button>
+
                             <Button
                               size="sm"
                               variant="ghost"
