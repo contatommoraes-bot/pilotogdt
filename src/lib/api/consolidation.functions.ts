@@ -1,6 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { getOrCreateAddress } from "./geocoding.functions";
+import { assertCanAct } from "./_authz";
+
 
 export type ConsolidationReport = {
   totalRawProcessed: number;
@@ -31,8 +33,10 @@ export const previewConsolidation = createServerFn({ method: "GET" })
 export const consolidateAttendances = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    await assertCanAct(context.supabase, context.userId, "consolidate");
     const t0 = Date.now();
     const { supabase } = context;
+
 
     // 1) Buscar todos os atendimentos brutos ainda não consolidados
     // Importante: buscamos em lotes se necessário.
