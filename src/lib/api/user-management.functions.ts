@@ -96,7 +96,7 @@ export const inviteUser = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: { email: string; full_name?: string; role: AppRole; redirect_to?: string }) => {
     if (!d?.email || !/^.+@.+\..+$/.test(d.email)) throw new Error("E-mail inválido");
-    if (d.role !== "admin" && d.role !== "supervisor") throw new Error("Perfil inválido");
+    if (!APP_ROLES.includes(d.role) && d.role !== "supervisor") throw new Error("Perfil inválido");
     return d;
   })
   .handler(async ({ data, context }) => {
