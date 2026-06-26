@@ -2,6 +2,13 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { internalCalculateRouteKM } from "./routing.functions";
 import { getOrCreateAddress } from "./geocoding.functions";
+import {
+  assertCanAct,
+  assertCanOperateRoute,
+  assertCanSeeTechnician,
+  getVisibleTechnicianIds,
+} from "./_authz";
+
 
 function normalizeAddress(s: string): string {
   return (s || "")
@@ -18,9 +25,12 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { date: string; supervisorId?: string; technicianId?: string; city?: string; routeStatus?: string; geoStatus?: string }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
-    
-    // Buscar todos os técnicos
+    const { supabase, userId } = context;
+
+    // Escopo: admin/gerência veem todos; demais somente vinculados
+    const visible = await getVisibleTechnicianIds(supabase, userId);
+
+    // Buscar técnicos respeitando escopo
     let techQuery = supabase
       .from('technicians')
       .select(`
@@ -34,11 +44,17 @@ export const listDailyRoutes = createServerFn({ method: "GET" })
       .order('technician_name');
 
     if (data.technicianId) {
+      if (visible && !visible.has(data.technicianId)) return [];
       techQuery = techQuery.eq('id', data.technicianId);
+    } else if (visible) {
+      const ids = Array.from(visible);
+      if (ids.length === 0) return [];
+      techQuery = techQuery.in('id', ids);
     }
 
     const { data: techs, error: techError } = await techQuery;
     if (techError) throw techError;
+
 
     // Buscar rotas na data
     let routesQuery = supabase
