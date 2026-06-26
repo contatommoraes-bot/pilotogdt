@@ -333,7 +333,11 @@ export default function DailyRoutesPage() {
       return;
     }
 
-    const swapIndex = direction === 'up' ? index - 1 : index + 1;
+    // Pular waypoints excluídos ao trocar de posição
+    let swapIndex = direction === 'up' ? index - 1 : index + 1;
+    while (swapIndex >= 0 && swapIndex < currentWps.length && currentWps[swapIndex]?.is_excluded) {
+      swapIndex = direction === 'up' ? swapIndex - 1 : swapIndex + 1;
+    }
     if (swapIndex < 0 || swapIndex >= currentWps.length) return;
     const swapTarget = currentWps[swapIndex];
     // Não permitir cruzar com uma base
