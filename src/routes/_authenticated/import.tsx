@@ -98,6 +98,7 @@ import { useCurrentProfile } from "@/hooks/use-current-profile";
 import { isReadOnly, can, READ_ONLY_MESSAGE } from "@/lib/permissions";
 
 function ImportPage() {
+
   const navigate = useNavigate();
   const importFn = useServerFn(importAttendances);
   const consolidateFn = useServerFn(consolidateAttendances);
