@@ -1029,6 +1029,7 @@ export default function DailyRoutesPage() {
                       <div className="divide-y">
                         {routeDetails.waypoints.map((wp: any) => {
                           const isVisit = wp.waypoint_type === 'VISIT';
+                          const isManual = wp.waypoint_type === 'MANUAL_STOP';
                           const visit = wp.operational_visits;
                           
                           // Reconstrução do endereço
@@ -1041,7 +1042,7 @@ export default function DailyRoutesPage() {
                             visit?.postal_code
                           ].filter(Boolean);
                           
-                          const fullAddress = isVisit 
+                          const fullAddress = (isVisit || isManual)
                             ? (addressParts.length > 1 ? addressParts.join(', ') : (visit?.normalized_address || visit?.destination_address))
                             : (routeDetails.route.technicians?.addresses?.full_address || 'Endereço da Base');
 
@@ -1050,7 +1051,7 @@ export default function DailyRoutesPage() {
                           const timeRange = startTime && endTime ? `${startTime} - ${endTime}` : (startTime || '---');
 
                           return (
-                            <div key={wp.id} className={`p-3 space-y-1 ${wp.is_excluded ? 'opacity-50 bg-slate-50' : ''}`}>
+                            <div key={wp.id} className={`p-3 space-y-1 ${wp.is_excluded ? 'opacity-50 bg-slate-50' : ''} ${isManual ? 'bg-blue-50/40' : ''}`}>
                               {/* Linha Principal */}
                               <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-3">
@@ -1059,8 +1060,13 @@ export default function DailyRoutesPage() {
                                     <span className="text-xs font-semibold uppercase">
                                       {isVisit 
                                         ? `Contrato: ${visit?.contract_number || 'S/N'}` 
-                                        : (wp.waypoint_type === 'BASE_START' ? 'BASE INÍCIO' : 'BASE FIM')}
+                                        : isManual
+                                          ? `PARADA: ${(visit?.stop_reason || 'MANUAL').replace(/_/g, ' ')}`
+                                          : (wp.waypoint_type === 'BASE_START' ? 'BASE INÍCIO' : 'BASE FIM')}
                                     </span>
+                                    {isManual && (
+                                      <Badge variant="outline" className="text-[10px] border-blue-200 text-blue-700 bg-white">Manual</Badge>
+                                    )}
                                     {isVisit && (
                                       <span className="text-xs text-muted-foreground flex items-center gap-1">
                                         <Clock className="w-3 h-3" /> {timeRange}
