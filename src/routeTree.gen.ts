@@ -15,6 +15,7 @@ import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedUsersRouteImport } from './routes/_authenticated/users'
 import { Route as AuthenticatedTechniciansBaseRouteImport } from './routes/_authenticated/technicians-base'
+import { Route as AuthenticatedTeamRouteImport } from './routes/_authenticated/team'
 import { Route as AuthenticatedRoutesRouteImport } from './routes/_authenticated/routes'
 import { Route as AuthenticatedPhase5TestRouteImport } from './routes/_authenticated/phase5-test'
 import { Route as AuthenticatedImportRouteImport } from './routes/_authenticated/import'
@@ -50,6 +51,11 @@ const AuthenticatedTechniciansBaseRoute =
     path: '/technicians-base',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedTeamRoute = AuthenticatedTeamRouteImport.update({
+  id: '/team',
+  path: '/team',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedRoutesRoute = AuthenticatedRoutesRouteImport.update({
   id: '/routes',
   path: '/routes',
@@ -80,6 +86,7 @@ export interface FileRoutesByFullPath {
   '/import': typeof AuthenticatedImportRoute
   '/phase5-test': typeof AuthenticatedPhase5TestRoute
   '/routes': typeof AuthenticatedRoutesRoute
+  '/team': typeof AuthenticatedTeamRoute
   '/technicians-base': typeof AuthenticatedTechniciansBaseRoute
   '/users': typeof AuthenticatedUsersRoute
 }
@@ -91,6 +98,7 @@ export interface FileRoutesByTo {
   '/import': typeof AuthenticatedImportRoute
   '/phase5-test': typeof AuthenticatedPhase5TestRoute
   '/routes': typeof AuthenticatedRoutesRoute
+  '/team': typeof AuthenticatedTeamRoute
   '/technicians-base': typeof AuthenticatedTechniciansBaseRoute
   '/users': typeof AuthenticatedUsersRoute
 }
@@ -104,6 +112,7 @@ export interface FileRoutesById {
   '/_authenticated/import': typeof AuthenticatedImportRoute
   '/_authenticated/phase5-test': typeof AuthenticatedPhase5TestRoute
   '/_authenticated/routes': typeof AuthenticatedRoutesRoute
+  '/_authenticated/team': typeof AuthenticatedTeamRoute
   '/_authenticated/technicians-base': typeof AuthenticatedTechniciansBaseRoute
   '/_authenticated/users': typeof AuthenticatedUsersRoute
 }
@@ -117,6 +126,7 @@ export interface FileRouteTypes {
     | '/import'
     | '/phase5-test'
     | '/routes'
+    | '/team'
     | '/technicians-base'
     | '/users'
   fileRoutesByTo: FileRoutesByTo
@@ -128,6 +138,7 @@ export interface FileRouteTypes {
     | '/import'
     | '/phase5-test'
     | '/routes'
+    | '/team'
     | '/technicians-base'
     | '/users'
   id:
@@ -140,6 +151,7 @@ export interface FileRouteTypes {
     | '/_authenticated/import'
     | '/_authenticated/phase5-test'
     | '/_authenticated/routes'
+    | '/_authenticated/team'
     | '/_authenticated/technicians-base'
     | '/_authenticated/users'
   fileRoutesById: FileRoutesById
@@ -195,6 +207,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedTechniciansBaseRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/team': {
+      id: '/_authenticated/team'
+      path: '/team'
+      fullPath: '/team'
+      preLoaderRoute: typeof AuthenticatedTeamRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/routes': {
       id: '/_authenticated/routes'
       path: '/routes'
@@ -231,6 +250,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedImportRoute: typeof AuthenticatedImportRoute
   AuthenticatedPhase5TestRoute: typeof AuthenticatedPhase5TestRoute
   AuthenticatedRoutesRoute: typeof AuthenticatedRoutesRoute
+  AuthenticatedTeamRoute: typeof AuthenticatedTeamRoute
   AuthenticatedTechniciansBaseRoute: typeof AuthenticatedTechniciansBaseRoute
   AuthenticatedUsersRoute: typeof AuthenticatedUsersRoute
 }
@@ -240,6 +260,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedImportRoute: AuthenticatedImportRoute,
   AuthenticatedPhase5TestRoute: AuthenticatedPhase5TestRoute,
   AuthenticatedRoutesRoute: AuthenticatedRoutesRoute,
+  AuthenticatedTeamRoute: AuthenticatedTeamRoute,
   AuthenticatedTechniciansBaseRoute: AuthenticatedTechniciansBaseRoute,
   AuthenticatedUsersRoute: AuthenticatedUsersRoute,
 }
