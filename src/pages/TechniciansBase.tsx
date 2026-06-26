@@ -272,6 +272,14 @@ export default function TechniciansBasePage() {
           </p>
         </header>
 
+        {readOnly && (
+          <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            {READ_ONLY_MESSAGE}
+          </div>
+        )}
+
+
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Coluna esquerda — Técnicos */}
           <Card className="lg:col-span-3 rounded-2xl">
