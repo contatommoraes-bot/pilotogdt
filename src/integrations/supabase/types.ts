@@ -669,6 +669,61 @@ export type Database = {
           },
         ]
       }
+      user_audit_log: {
+        Row: {
+          action: string
+          actor_profile_id: string | null
+          actor_user_id: string | null
+          created_at: string
+          details: Json
+          id: string
+          target_technician_id: string | null
+          target_user_profile_id: string | null
+        }
+        Insert: {
+          action: string
+          actor_profile_id?: string | null
+          actor_user_id?: string | null
+          created_at?: string
+          details?: Json
+          id?: string
+          target_technician_id?: string | null
+          target_user_profile_id?: string | null
+        }
+        Update: {
+          action?: string
+          actor_profile_id?: string | null
+          actor_user_id?: string | null
+          created_at?: string
+          details?: Json
+          id?: string
+          target_technician_id?: string | null
+          target_user_profile_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_audit_log_actor_profile_id_fkey"
+            columns: ["actor_profile_id"]
+            isOneToOne: false
+            referencedRelation: "user_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "user_audit_log_target_technician_id_fkey"
+            columns: ["target_technician_id"]
+            isOneToOne: false
+            referencedRelation: "technicians"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "user_audit_log_target_user_profile_id_fkey"
+            columns: ["target_user_profile_id"]
+            isOneToOne: false
+            referencedRelation: "user_profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       user_profiles: {
         Row: {
           auth_user_id: string
@@ -708,6 +763,58 @@ export type Database = {
         }
         Relationships: []
       }
+      user_technician_assignments: {
+        Row: {
+          active: boolean
+          assigned_by: string | null
+          created_at: string
+          id: string
+          technician_id: string
+          updated_at: string
+          user_profile_id: string
+        }
+        Insert: {
+          active?: boolean
+          assigned_by?: string | null
+          created_at?: string
+          id?: string
+          technician_id: string
+          updated_at?: string
+          user_profile_id: string
+        }
+        Update: {
+          active?: boolean
+          assigned_by?: string | null
+          created_at?: string
+          id?: string
+          technician_id?: string
+          updated_at?: string
+          user_profile_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_technician_assignments_assigned_by_fkey"
+            columns: ["assigned_by"]
+            isOneToOne: false
+            referencedRelation: "user_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "user_technician_assignments_technician_id_fkey"
+            columns: ["technician_id"]
+            isOneToOne: false
+            referencedRelation: "technicians"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "user_technician_assignments_user_profile_id_fkey"
+            columns: ["user_profile_id"]
+            isOneToOne: false
+            referencedRelation: "user_profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -716,6 +823,10 @@ export type Database = {
       backfill_address_coords_to_visits: {
         Args: { p_address_id: string; p_lat: number; p_lng: number }
         Returns: undefined
+      }
+      can_see_technician: {
+        Args: { _tech_id: string; _uid: string }
+        Returns: boolean
       }
       detect_city_from_address: {
         Args: { p_full_address: string }
@@ -745,8 +856,10 @@ export type Database = {
         Returns: string
       }
       get_global_audit_stats: { Args: never; Returns: Json }
+      has_role: { Args: { _role: string; _uid: string }; Returns: boolean }
       is_active_operator: { Args: { _uid?: string }; Returns: boolean }
       is_admin: { Args: { _uid?: string }; Returns: boolean }
+      is_management: { Args: { _uid?: string }; Returns: boolean }
       parse_excel_number: {
         Args: { p_numero_raw: string }
         Returns: {
@@ -756,7 +869,13 @@ export type Database = {
       }
     }
     Enums: {
-      app_role: "admin" | "supervisor"
+      app_role:
+        | "admin"
+        | "supervisor"
+        | "gerencia"
+        | "coordenacao"
+        | "supervisao"
+        | "consulta"
       geocode_status_enum: "pending" | "success" | "failed" | "manual"
       route_status_enum:
         | "DRAFT"
@@ -893,7 +1012,14 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
-      app_role: ["admin", "supervisor"],
+      app_role: [
+        "admin",
+        "supervisor",
+        "gerencia",
+        "coordenacao",
+        "supervisao",
+        "consulta",
+      ],
       geocode_status_enum: ["pending", "success", "failed", "manual"],
       route_status_enum: [
         "DRAFT",

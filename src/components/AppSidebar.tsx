@@ -1,5 +1,5 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { Home, Upload, Map, Users, BarChart3, LogOut, Shield } from "lucide-react";
+import { Home, Upload, Map, Users, BarChart3, LogOut, Shield, UsersRound } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -20,6 +20,7 @@ type NavItem = {
   label: string;
   icon: typeof Home;
   adminOnly?: boolean;
+  managementOnly?: boolean;
 };
 
 const NAV_ITEMS: NavItem[] = [
@@ -28,6 +29,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/routes", label: "Rotas do Dia", icon: Map },
   { to: "/technicians-base", label: "Cadastro de Base", icon: Users },
   { to: "/consolidated-routes", label: "Consolidado", icon: BarChart3 },
+  { to: "/team", label: "Gestão de Equipes", icon: UsersRound, managementOnly: true },
   { to: "/users", label: "Gestão de Usuários", icon: Shield, adminOnly: true },
 ];
 
@@ -36,8 +38,15 @@ export function AppSidebar() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { data: profile } = useCurrentProfile();
   const isAdmin = profile?.role === "admin" && profile?.status === "active";
+  const isManagement =
+    profile?.status === "active" &&
+    ["admin", "gerencia", "coordenacao"].includes(String(profile?.role));
 
-  const items = NAV_ITEMS.filter((i) => !i.adminOnly || isAdmin);
+  const items = NAV_ITEMS.filter((i) => {
+    if (i.adminOnly && !isAdmin) return false;
+    if (i.managementOnly && !isManagement) return false;
+    return true;
+  });
 
   async function handleSignOut() {
     await supabase.auth.signOut();
