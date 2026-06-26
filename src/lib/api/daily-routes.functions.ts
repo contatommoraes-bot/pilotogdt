@@ -158,12 +158,15 @@ export const getTechnicianDayVisits = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { technicianId: string; date: string }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanSeeTechnician(supabase, userId, data.technicianId);
     const { data: tech } = await supabase
       .from('technicians')
       .select(`id, technician_name, base_address_id, addresses!technicians_base_address_id_fkey(full_address, latitude, longitude, geocoding_status)`)
       .eq('id', data.technicianId)
       .single();
+
+
 
     const { data: visits, error } = await supabase
       .from('operational_visits')
@@ -184,7 +187,10 @@ export const getRouteDetails = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { routeId: string }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+    await assertCanOperateRoute(supabase, userId, data.routeId);
+
+
 
     const { data: route, error: routeErr } = await supabase
       .from('routes')
