@@ -71,7 +71,9 @@ export const getConsolidatedRoutes = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: ConsolidatedFilters) => data)
   .handler(async ({ data, context }): Promise<ConsolidatedReport> => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
+
+    const visible = await getVisibleTechnicianIds(supabase, userId);
 
     let q = supabase
       .from("routes")
@@ -86,8 +88,39 @@ export const getConsolidatedRoutes = createServerFn({ method: "GET" })
       .lte("route_date", data.endDate)
       .order("route_date", { ascending: true });
 
-    if (data.technicianId) q = q.eq("technician_id", data.technicianId);
+    if (data.technicianId) {
+      if (visible && !visible.has(data.technicianId)) {
+        return {
+          filters: data,
+          totals: {
+            total_km: 0, approved_km: 0, pending_km: 0,
+            technicians: 0, routes_total: 0, routes_locked: 0,
+            routes_pending: 0, routes_geo_failures: 0, visits_total: 0,
+            avg_km_per_route: 0, avg_km_per_technician: 0,
+          },
+          byTechnician: [],
+        };
+      }
+      q = q.eq("technician_id", data.technicianId);
+    } else if (visible) {
+      const ids = Array.from(visible);
+      if (ids.length === 0) {
+        return {
+          filters: data,
+          totals: {
+            total_km: 0, approved_km: 0, pending_km: 0,
+            technicians: 0, routes_total: 0, routes_locked: 0,
+            routes_pending: 0, routes_geo_failures: 0, visits_total: 0,
+            avg_km_per_route: 0, avg_km_per_technician: 0,
+          },
+          byTechnician: [],
+        };
+      }
+      q = q.in("technician_id", ids);
+    }
+
     if (data.routeStatus) q = q.eq("status", data.routeStatus as any);
+
 
     const { data: rows, error } = await q;
     if (error) throw error;
@@ -220,10 +253,18 @@ export const getConsolidatedRoutes = createServerFn({ method: "GET" })
 export const listTechniciansLite = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    const { data, error } = await context.supabase
+    const visible = await getVisibleTechnicianIds(context.supabase, context.userId);
+    let q = context.supabase
       .from("technicians")
       .select("id, technician_name")
       .order("technician_name");
+    if (visible) {
+      const ids = Array.from(visible);
+      if (ids.length === 0) return [];
+      q = q.in("id", ids);
+    }
+    const { data, error } = await q;
     if (error) throw error;
     return data || [];
   });
+
