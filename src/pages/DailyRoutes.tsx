@@ -1027,26 +1027,29 @@ export default function DailyRoutesPage() {
                 </CardHeader>
                 <CardContent className="p-0">
                   <Phase5RouteMap 
-                    points={routeDetails.waypoints.map((wp: any) => {
-                      const isVisit = wp.waypoint_type === 'VISIT';
-                      const isManual = wp.waypoint_type === 'MANUAL_STOP';
-                      const isBaseStart = wp.waypoint_type === 'BASE_START';
-                      let label = isBaseStart ? 'Início Base' : 'Fim Base';
-                      if (isVisit) label = `OS: ${wp.operational_visits?.work_order || 'Visita'}`;
-                      if (isManual) label = `Parada: ${wp.operational_visits?.stop_reason || 'Manual'}`;
-                      return {
-                        lat: wp.snapshot_latitude,
-                        lng: wp.snapshot_longitude,
-                        label,
-                        sequence_number: wp.sequence_number,
-                        status: (isVisit || isManual) ? (wp.operational_visits?.addresses?.geocoding_status || 'manual') : (routeDetails.route.technicians?.addresses?.geocoding_status || 'completed'),
-                        type: (isVisit || isManual) ? 'visit' : 'base',
-                        original_address: (isVisit || isManual) ? wp.operational_visits?.destination_address : 'Endereço Base',
-                        technician: routeDetails.route.technicians.technician_name
-                      };
-                    })}
+                    points={routeDetails.waypoints
+                      .filter((wp: any) => !wp.is_excluded)
+                      .map((wp: any, idx: number) => {
+                        const isVisit = wp.waypoint_type === 'VISIT';
+                        const isManual = wp.waypoint_type === 'MANUAL_STOP';
+                        const isBaseStart = wp.waypoint_type === 'BASE_START';
+                        let label = isBaseStart ? 'Início Base' : 'Fim Base';
+                        if (isVisit) label = `OS: ${wp.operational_visits?.work_order || 'Visita'}`;
+                        if (isManual) label = `Parada: ${wp.operational_visits?.stop_reason || 'Manual'}`;
+                        return {
+                          lat: wp.snapshot_latitude,
+                          lng: wp.snapshot_longitude,
+                          label,
+                          sequence_number: idx + 1,
+                          status: (isVisit || isManual) ? (wp.operational_visits?.addresses?.geocoding_status || 'manual') : (routeDetails.route.technicians?.addresses?.geocoding_status || 'completed'),
+                          type: (isVisit || isManual) ? 'visit' : 'base',
+                          original_address: (isVisit || isManual) ? wp.operational_visits?.destination_address : 'Endereço Base',
+                          technician: routeDetails.route.technicians.technician_name
+                        };
+                      })}
                     geometry={routeDetails.route.route_geometry} 
                   />
+
                 </CardContent>
               </Card>
 
