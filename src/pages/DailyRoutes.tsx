@@ -278,10 +278,13 @@ export default function DailyRoutesPage() {
   };
 
   const handleAddStop = async () => {
+    if (denyIfReadOnly()) return;
+    if (!canAddStop) { toast.error("Seu perfil não pode adicionar paradas."); return; }
     if (routeDetails?.route?.status === 'LOCKED') {
       toast.error("Rota bloqueada. Reabra a rota antes de adicionar paradas.");
       return;
     }
+
     if (!stopAddress || !stopLat || !stopLng) {
       toast.error("Preencha endereço e coordenadas");
       return;
@@ -334,10 +337,13 @@ export default function DailyRoutesPage() {
   };
 
   const handleReopen = async () => {
+    if (denyIfReadOnly()) return;
+    if (!canReopen) { toast.error(REOPEN_BLOCKED_MESSAGE); return; }
     if (!reopenReason) {
       toast.error("Informe o motivo da reabertura");
       return;
     }
+
     try {
       await reopenFn({ data: { routeId: selectedRoute, reason: reopenReason } });
       toast.success("Rota reaberta!");
@@ -383,7 +389,10 @@ export default function DailyRoutesPage() {
   };
 
   const handleSaveReorder = async () => {
+    if (denyIfReadOnly()) return;
+    if (!canEditSeq) { toast.error("Seu perfil não pode editar a sequência."); return; }
     if (!selectedRoute || !routeDetails?.waypoints) return;
+
     setSavingReorder(true);
     const loadingToast = toast.loading("Salvando nova sequência...");
     try {
@@ -416,7 +425,10 @@ export default function DailyRoutesPage() {
 
 
   const handleRecalculate = async () => {
+    if (denyIfReadOnly()) return;
+    if (!canCalculate) { toast.error("Seu perfil não pode calcular/recalcular rotas."); return; }
     if (!selectedRoute) return;
+
     setRecalculating(true);
     const loadingToast = toast.loading("Recalculando KM via OSRM...");
     
@@ -448,7 +460,10 @@ export default function DailyRoutesPage() {
   };
 
   const handleApprove = async () => {
+    if (denyIfReadOnly()) return;
+    if (!canApprove) { toast.error("Seu perfil não pode aprovar rotas."); return; }
     if (!selectedRoute) return;
+
     try {
       await approveFn({ data: { routeId: selectedRoute } });
       toast.success("Rota aprovada e bloqueada!");
