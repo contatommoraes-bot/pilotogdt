@@ -201,6 +201,8 @@ export const getRouteDetails = createServerFn({ method: "GET" })
           start_time,
           end_time,
           cod_summary,
+          stop_reason,
+          visit_type,
           street_name,
           house_number,
           neighborhood,
