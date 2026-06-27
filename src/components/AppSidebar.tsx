@@ -32,6 +32,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/consolidated-routes", label: "Consolidado", icon: BarChart3 },
   { to: "/team", label: "Gestão de Equipes", icon: UsersRound, managementOnly: true },
   { to: "/users", label: "Gestão de Usuários", icon: Shield, adminOnly: true },
+  { to: "/account", label: "Minha Conta", icon: UserCog },
 ];
 
 export function AppSidebar() {
