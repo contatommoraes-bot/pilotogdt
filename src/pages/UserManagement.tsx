@@ -38,14 +38,6 @@ import {
   type UserStatus,
 } from "@/lib/api/user-management.functions";
 import { Copy, Link2 } from "lucide-react";
-  sendPasswordReset,
-  updateUserProfile,
-  APP_ROLES,
-  ROLE_LABELS,
-  type AppRole,
-  type UserProfileRow,
-  type UserStatus,
-} from "@/lib/api/user-management.functions";
 
 export default function UserManagementPage() {
   const navigate = useNavigate();
