@@ -306,7 +306,7 @@ function UserList() {
                           : <span className="text-amber-600">Nunca acessou</span>}
                       </TableCell>
                       <TableCell>
-                        <div className="flex flex-wrap gap-1">
+                        <div className="flex flex-wrap items-center gap-1">
                           {u.status !== "active" && (
                             <Button
                               size="sm"
@@ -325,35 +325,51 @@ function UserList() {
                               Desativar
                             </Button>
                           )}
-                          {neverLoggedIn ? (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={resendBusyId === u.id}
-                              onClick={() => handleResend(u)}
-                            >
-                              {resendBusyId === u.id ? "Enviando..." : "Reenviar convite"}
-                            </Button>
-                          ) : (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={resetBusyId === u.id}
-                              onClick={() => handleReset(u)}
-                            >
-                              {resetBusyId === u.id ? "Enviando..." : "Reset de senha"}
-                            </Button>
-                          )}
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={linkBusyId === u.id}
-                            onClick={() => handleGenerateLink(u)}
-                            title="Gera link direto de definição/redefinição de senha para enviar manualmente"
-                          >
-                            <Link2 className="mr-1 h-3 w-3" />
-                            {linkBusyId === u.id ? "Gerando..." : "Gerar link"}
-                          </Button>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={
+                                  resendBusyId === u.id ||
+                                  resetBusyId === u.id ||
+                                  linkBusyId === u.id
+                                }
+                              >
+                                {resendBusyId === u.id || resetBusyId === u.id || linkBusyId === u.id
+                                  ? "Processando..."
+                                  : "Acessos"}
+                                <ChevronDown className="ml-1 h-3 w-3" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-60">
+                              <DropdownMenuLabel className="text-xs">
+                                {neverLoggedIn ? "Usuário sem primeiro acesso" : "Redefinição de senha"}
+                              </DropdownMenuLabel>
+                              <DropdownMenuSeparator />
+                              {neverLoggedIn ? (
+                                <>
+                                  <DropdownMenuItem onSelect={() => handleResend(u)}>
+                                    Reenviar convite por e-mail
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem onSelect={() => handleGenerateLink(u)}>
+                                    <Link2 className="mr-2 h-3 w-3" />
+                                    Gerar link de acesso
+                                  </DropdownMenuItem>
+                                </>
+                              ) : (
+                                <>
+                                  <DropdownMenuItem onSelect={() => handleReset(u)}>
+                                    Enviar reset de senha por e-mail
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem onSelect={() => handleGenerateLink(u)}>
+                                    <Link2 className="mr-2 h-3 w-3" />
+                                    Gerar link de redefinição
+                                  </DropdownMenuItem>
+                                </>
+                              )}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         </div>
                       </TableCell>
                     </TableRow>
