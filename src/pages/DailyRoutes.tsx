@@ -164,9 +164,60 @@ export default function DailyRoutesPage() {
     }
   };
 
+  // Limpa estado visual antigo sempre que a data muda e recarrega a lista.
   useEffect(() => {
+    setSelectedRoute(null);
+    setRouteDetails(null);
+    setFallbackVisits(null);
+    setPendingReorder(false);
+    setIsEditing(false);
     fetchRoutes();
   }, [date]);
+
+  // Deep-link: ?date=YYYY-MM-DD&tech=<id> ao montar.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    const qd = sp.get('date');
+    const qt = sp.get('tech');
+    if (qd && /^\d{4}-\d{2}-\d{2}$/.test(qd)) setDate(qd);
+    if (qt) setSelectedTechId(qt);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Re-abre rota do técnico selecionado quando a lista de rotas muda (mudança de data, refresh).
+  useEffect(() => {
+    if (!selectedTechId || loading) return;
+    const r = routes.find((x: any) => x.technician_id === selectedTechId);
+    if (!r) {
+      // Técnico não visível para a data/escopo atual.
+      if (routeDetails || fallbackVisits) {
+        setRouteDetails(null);
+        setFallbackVisits(null);
+        setSelectedRoute(null);
+      }
+      return;
+    }
+    const currentRouteId = routeDetails?.route?.id ?? null;
+    const sameRoute = currentRouteId && r.route_id && currentRouteId === r.route_id;
+    const sameFallback = !r.route_id && fallbackVisits?.technician?.id === selectedTechId;
+    if (sameRoute || sameFallback) return;
+
+    if (r.route_id) {
+      handleOpenRoute(r.route_id, r.technician_id);
+    } else if ((r.visits_geo_pending || 0) > 0 && r.base_status === 'OK') {
+      // Mostra painel de pendência GEO sem disparar processamento automático.
+      setRouteDetails(null);
+      setSelectedRoute(null);
+      loadFallbackVisits(r.technician_id);
+    } else {
+      // Sem rota e sem pendência: limpa para mostrar estado vazio.
+      setRouteDetails(null);
+      setFallbackVisits(null);
+      setSelectedRoute(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routes, selectedTechId, loading]);
 
   const loadFallbackVisits = async (technicianId: string) => {
     try {
