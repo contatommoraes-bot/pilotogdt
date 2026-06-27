@@ -20,6 +20,7 @@ import { Route as AuthenticatedRoutesRouteImport } from './routes/_authenticated
 import { Route as AuthenticatedPhase5TestRouteImport } from './routes/_authenticated/phase5-test'
 import { Route as AuthenticatedImportRouteImport } from './routes/_authenticated/import'
 import { Route as AuthenticatedConsolidatedRoutesRouteImport } from './routes/_authenticated/consolidated-routes'
+import { Route as AuthenticatedAccountRouteImport } from './routes/_authenticated/account'
 
 const SetPasswordRoute = SetPasswordRouteImport.update({
   id: '/set-password',
@@ -77,11 +78,17 @@ const AuthenticatedConsolidatedRoutesRoute =
     path: '/consolidated-routes',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedAccountRoute = AuthenticatedAccountRouteImport.update({
+  id: '/account',
+  path: '/account',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/set-password': typeof SetPasswordRoute
+  '/account': typeof AuthenticatedAccountRoute
   '/consolidated-routes': typeof AuthenticatedConsolidatedRoutesRoute
   '/import': typeof AuthenticatedImportRoute
   '/phase5-test': typeof AuthenticatedPhase5TestRoute
@@ -94,6 +101,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/set-password': typeof SetPasswordRoute
+  '/account': typeof AuthenticatedAccountRoute
   '/consolidated-routes': typeof AuthenticatedConsolidatedRoutesRoute
   '/import': typeof AuthenticatedImportRoute
   '/phase5-test': typeof AuthenticatedPhase5TestRoute
@@ -108,6 +116,7 @@ export interface FileRoutesById {
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRoute
   '/set-password': typeof SetPasswordRoute
+  '/_authenticated/account': typeof AuthenticatedAccountRoute
   '/_authenticated/consolidated-routes': typeof AuthenticatedConsolidatedRoutesRoute
   '/_authenticated/import': typeof AuthenticatedImportRoute
   '/_authenticated/phase5-test': typeof AuthenticatedPhase5TestRoute
@@ -122,6 +131,7 @@ export interface FileRouteTypes {
     | '/'
     | '/auth'
     | '/set-password'
+    | '/account'
     | '/consolidated-routes'
     | '/import'
     | '/phase5-test'
@@ -134,6 +144,7 @@ export interface FileRouteTypes {
     | '/'
     | '/auth'
     | '/set-password'
+    | '/account'
     | '/consolidated-routes'
     | '/import'
     | '/phase5-test'
@@ -147,6 +158,7 @@ export interface FileRouteTypes {
     | '/_authenticated'
     | '/auth'
     | '/set-password'
+    | '/_authenticated/account'
     | '/_authenticated/consolidated-routes'
     | '/_authenticated/import'
     | '/_authenticated/phase5-test'
@@ -242,10 +254,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedConsolidatedRoutesRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/account': {
+      id: '/_authenticated/account'
+      path: '/account'
+      fullPath: '/account'
+      preLoaderRoute: typeof AuthenticatedAccountRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
   }
 }
 
 interface AuthenticatedRouteRouteChildren {
+  AuthenticatedAccountRoute: typeof AuthenticatedAccountRoute
   AuthenticatedConsolidatedRoutesRoute: typeof AuthenticatedConsolidatedRoutesRoute
   AuthenticatedImportRoute: typeof AuthenticatedImportRoute
   AuthenticatedPhase5TestRoute: typeof AuthenticatedPhase5TestRoute
@@ -256,6 +276,7 @@ interface AuthenticatedRouteRouteChildren {
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
+  AuthenticatedAccountRoute: AuthenticatedAccountRoute,
   AuthenticatedConsolidatedRoutesRoute: AuthenticatedConsolidatedRoutesRoute,
   AuthenticatedImportRoute: AuthenticatedImportRoute,
   AuthenticatedPhase5TestRoute: AuthenticatedPhase5TestRoute,

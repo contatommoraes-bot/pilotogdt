@@ -1,12 +1,22 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, type ReactNode } from "react";
+import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { useCurrentProfile } from "@/hooks/use-current-profile";
+import { touchLastLogin } from "@/lib/api/user-management.functions";
 
 export function ProfileGate({ children }: { children: ReactNode }) {
   const { data: profile, isLoading, isError, error } = useCurrentProfile();
   const navigate = useNavigate();
+  const touchLogin = useServerFn(touchLastLogin);
+
+  // Atualiza `last_login_at` quando uma sessão ativa carrega o perfil.
+  useEffect(() => {
+    if (profile?.status === "active") {
+      touchLogin().catch(() => {});
+    }
+  }, [profile?.id, profile?.status]);
 
   async function handleSignOut() {
     await supabase.auth.signOut();
