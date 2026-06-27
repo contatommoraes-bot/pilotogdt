@@ -37,7 +37,7 @@ import {
   type UserProfileRow,
   type UserStatus,
 } from "@/lib/api/user-management.functions";
-import { Copy, Link2 } from "lucide-react";
+import { Copy, Link2, ChevronDown } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -45,6 +45,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 export default function UserManagementPage() {
   const navigate = useNavigate();
