@@ -236,6 +236,8 @@ function SummaryCard({ label, value, accent }: { label: string; value: string; a
 }
 
 function TechRow({ t, expanded, onToggle }: { t: TechnicianSummary; expanded: boolean; onToggle: () => void }) {
+  const [viewing, setViewing] = useState<{ routeId: string; date: string; technicianId: string; technicianName: string } | null>(null);
+
   return (
     <>
       <TableRow className="cursor-pointer hover:bg-muted/50" onClick={onToggle}>
@@ -301,8 +303,17 @@ function TechRow({ t, expanded, onToggle }: { t: TechnicianSummary; expanded: bo
                         )}
                       </TableCell>
                       <TableCell className="text-right">
-                        <Button asChild size="sm" variant="outline">
-                          <Link to="/routes">Abrir</Link>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setViewing({
+                            routeId: d.route_id,
+                            date: d.route_date,
+                            technicianId: t.technician_id,
+                            technicianName: t.technician_name,
+                          })}
+                        >
+                          <MapPin className="mr-1 h-3 w-3" /> Visualizar rota
                         </Button>
                       </TableCell>
                     </TableRow>
@@ -313,7 +324,146 @@ function TechRow({ t, expanded, onToggle }: { t: TechnicianSummary; expanded: bo
           </TableCell>
         </TableRow>
       )}
+      <RouteViewerDialog data={viewing} onClose={() => setViewing(null)} />
     </>
+  );
+}
+
+function RouteViewerDialog({
+  data,
+  onClose,
+}: {
+  data: { routeId: string; date: string; technicianId: string; technicianName: string } | null;
+  onClose: () => void;
+}) {
+  const navigate = useNavigate();
+  const getDetailsFn = useServerFn(getRouteDetails);
+  const [details, setDetails] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!data) { setDetails(null); setError(null); return; }
+    setLoading(true);
+    setError(null);
+    getDetailsFn({ data: { routeId: data.routeId } })
+      .then((r) => { if (!cancelled) setDetails(r); })
+      .catch((e: any) => { if (!cancelled) setError(e?.message || "Falha ao carregar rota."); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [data?.routeId]);
+
+  const mapPoints = useMemo(() => {
+    if (!details?.waypoints) return [];
+    return details.waypoints
+      .filter((wp: any) => !wp.is_excluded)
+      .map((wp: any, idx: number) => {
+        const isVisit = wp.waypoint_type === 'VISIT';
+        const isManual = wp.waypoint_type === 'MANUAL_STOP';
+        const isBaseStart = wp.waypoint_type === 'BASE_START';
+        let label = isBaseStart ? 'Início Base' : 'Fim Base';
+        if (isVisit) label = `OS: ${wp.operational_visits?.work_order || 'Visita'}`;
+        if (isManual) label = `Parada: ${wp.operational_visits?.stop_reason || 'Manual'}`;
+        return {
+          lat: wp.snapshot_latitude,
+          lng: wp.snapshot_longitude,
+          label,
+          sequence_number: idx + 1,
+          status: 'completed',
+          type: (isVisit || isManual) ? 'visit' : 'base',
+          original_address: (isVisit || isManual) ? wp.operational_visits?.destination_address : 'Endereço Base',
+          technician: details?.route?.technicians?.technician_name,
+        };
+      });
+  }, [details]);
+
+  const open = !!data;
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-w-5xl">
+        <DialogHeader>
+          <DialogTitle>
+            Rota — {data?.technicianName} · {data ? format(new Date(data.date + "T00:00:00"), "dd/MM/yyyy", { locale: ptBR }) : ""}
+          </DialogTitle>
+          <DialogDescription>
+            Visualização somente leitura. Para editar, recalcular ou aprovar, abra em Rotas do Dia.
+          </DialogDescription>
+        </DialogHeader>
+
+        {loading ? (
+          <div className="flex h-[400px] items-center justify-center"><Loader2 className="h-5 w-5 animate-spin" /></div>
+        ) : error ? (
+          <p className="text-sm text-destructive">{error}</p>
+        ) : !details ? (
+          <p className="text-sm text-muted-foreground">Rota não encontrada para este dia.</p>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div className="lg:col-span-7">
+              <div className="rounded-md overflow-hidden border h-[420px]">
+                <Phase5RouteMap points={mapPoints} geometry={details.route.route_geometry} />
+              </div>
+              <div className="mt-3 grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+                <Stat label="KM" value={fmtKm(details.route.total_km || 0)} />
+                <Stat label="Fonte KM" value={details.route.km_source || "—"} />
+                <Stat label="Visitas" value={String(mapPoints.filter((p: any) => p.type === 'visit').length)} />
+                <Stat label="Status" value={details.route.status} />
+              </div>
+            </div>
+            <div className="lg:col-span-5">
+              <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">Sequência</div>
+              <div className="max-h-[420px] overflow-y-auto rounded-md border divide-y">
+                {details.waypoints.filter((w: any) => !w.is_excluded).map((wp: any, idx: number) => {
+                  const visit = wp.operational_visits;
+                  const isVisit = wp.waypoint_type === 'VISIT';
+                  const isManual = wp.waypoint_type === 'MANUAL_STOP';
+                  const title = isVisit
+                    ? `OS ${visit?.work_order || 'S/N'} · Contrato ${visit?.contract_number || 'S/N'}`
+                    : isManual
+                      ? `PARADA: ${(visit?.stop_reason || 'MANUAL').replace(/_/g, ' ')}`
+                      : (wp.waypoint_type === 'BASE_START' ? 'BASE INÍCIO' : 'BASE FIM');
+                  const addr = (isVisit || isManual)
+                    ? (visit?.normalized_address || visit?.destination_address || '—')
+                    : (details.route.technicians?.addresses?.full_address || 'Endereço Base');
+                  return (
+                    <div key={wp.id} className="p-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold min-w-[18px]">{idx + 1}</span>
+                        <span className="font-medium truncate">{title}</span>
+                      </div>
+                      <div className="ml-6 text-muted-foreground truncate">{addr}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        <DialogFooter className="gap-2">
+          <Button variant="outline" onClick={onClose}>Fechar</Button>
+          {data && (
+            <Button
+              onClick={() => {
+                onClose();
+                navigate({ to: "/routes", search: { date: data.date, tech: data.technicianId } as any });
+              }}
+            >
+              <ExternalLink className="mr-1 h-3 w-3" /> Abrir em Rotas do Dia
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-md border bg-card p-2">
+      <div className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</div>
+      <div className="mt-0.5 font-medium">{value}</div>
+    </div>
   );
 }
 
