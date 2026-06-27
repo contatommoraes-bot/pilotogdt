@@ -185,15 +185,41 @@ export const generateAccessLink = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await assertAdmin(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { data: linkData, error } = await (supabaseAdmin as any).auth.admin.generateLink({
-      type: data.type,
-      email: data.email,
-      options: data.redirect_to ? { redirectTo: data.redirect_to } : undefined,
-    });
-    if (error) throw new Error(error.message);
+
+    console.log("[generateAccessLink] start", { email: data.email, type: data.type, redirect_to: data.redirect_to });
+
+    let linkData: any = null;
+    let error: any = null;
+    try {
+      const res = await (supabaseAdmin as any).auth.admin.generateLink({
+        type: data.type,
+        email: data.email,
+        options: data.redirect_to ? { redirectTo: data.redirect_to } : undefined,
+      });
+      linkData = res?.data;
+      error = res?.error;
+    } catch (e: any) {
+      console.error("[generateAccessLink] exception", e);
+      throw new Error(`Erro do Supabase ao gerar link: ${e?.message ?? String(e)}`);
+    }
+
+    if (error) {
+      console.error("[generateAccessLink] supabase error", error);
+      throw new Error(`Erro do Supabase: ${error.message ?? JSON.stringify(error)}`);
+    }
+
     const actionLink: string | undefined =
-      linkData?.properties?.action_link ?? linkData?.action_link;
-    if (!actionLink) throw new Error("Não foi possível gerar o link de acesso.");
+      linkData?.properties?.action_link ??
+      linkData?.action_link ??
+      linkData?.properties?.hashed_token ? linkData?.properties?.action_link : undefined;
+
+    const finalLink = linkData?.properties?.action_link ?? linkData?.action_link;
+    if (!finalLink) {
+      console.error("[generateAccessLink] no link in response", linkData);
+      throw new Error(
+        "Não foi possível gerar o link de acesso. Verifique se o e-mail está cadastrado em Auth e se as Redirect URLs do projeto incluem /set-password.",
+      );
+    }
 
     // Auditoria
     try {
@@ -214,9 +240,11 @@ export const generateAccessLink = createServerFn({ method: "POST" })
         target_user_profile_id: target?.id ?? null,
         details: { email: data.email, type: data.type },
       });
-    } catch {
-      /* audit best-effort */
+    } catch (auditErr) {
+      console.warn("[generateAccessLink] audit failed", auditErr);
     }
 
-    return { ok: true, action_link: actionLink, type: data.type };
+    console.log("[generateAccessLink] success", { type: data.type });
+    return { ok: true, action_link: finalLink, type: data.type };
   });
+
