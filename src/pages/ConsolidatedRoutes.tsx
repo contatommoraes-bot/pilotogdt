@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { Link } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { AppShell } from "@/components/AppShell";
@@ -15,13 +15,18 @@ import {
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
-import { ChevronDown, ChevronRight, Loader2, RefreshCw, FlaskConical } from "lucide-react";
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from "@/components/ui/dialog";
+import { ChevronDown, ChevronRight, Loader2, RefreshCw, FlaskConical, MapPin, ExternalLink } from "lucide-react";
 import {
   getConsolidatedRoutes,
   listTechniciansLite,
   type ConsolidatedReport,
   type TechnicianSummary,
 } from "@/lib/api/consolidated-routes.functions";
+import { getRouteDetails } from "@/lib/api/daily-routes.functions";
+import { Phase5RouteMap } from "@/components/routing/Phase5RouteMap";
 
 const fmtKm = (v: number) => `${(v || 0).toFixed(2)} km`;
 const fmtNum = (v: number, d = 2) => (v || 0).toFixed(d);
