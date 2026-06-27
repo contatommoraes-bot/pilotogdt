@@ -445,7 +445,7 @@ function RouteViewerDialog({
             <Button
               onClick={() => {
                 onClose();
-                navigate({ to: "/routes", search: { date: data.date, tech: data.technicianId } as any });
+                window.location.assign(`/routes?date=${encodeURIComponent(data.date)}&tech=${encodeURIComponent(data.technicianId)}`);
               }}
             >
               <ExternalLink className="mr-1 h-3 w-3" /> Abrir em Rotas do Dia
