@@ -365,25 +365,26 @@ function UserList() {
                               <DropdownMenuSeparator />
                               {neverLoggedIn ? (
                                 <>
-                                  <DropdownMenuItem onSelect={() => handleResend(u)}>
+                                  <DropdownMenuItem onSelect={(e) => { e.preventDefault(); setTimeout(() => handleResend(u), 50); }}>
                                     Reenviar convite por e-mail
                                   </DropdownMenuItem>
-                                  <DropdownMenuItem onSelect={() => handleGenerateLink(u)}>
+                                  <DropdownMenuItem onSelect={(e) => { e.preventDefault(); setTimeout(() => handleGenerateLink(u), 50); }}>
                                     <Link2 className="mr-2 h-3 w-3" />
                                     Gerar link de acesso
                                   </DropdownMenuItem>
                                 </>
                               ) : (
                                 <>
-                                  <DropdownMenuItem onSelect={() => handleReset(u)}>
+                                  <DropdownMenuItem onSelect={(e) => { e.preventDefault(); setTimeout(() => handleReset(u), 50); }}>
                                     Enviar reset de senha por e-mail
                                   </DropdownMenuItem>
-                                  <DropdownMenuItem onSelect={() => handleGenerateLink(u)}>
+                                  <DropdownMenuItem onSelect={(e) => { e.preventDefault(); setTimeout(() => handleGenerateLink(u), 50); }}>
                                     <Link2 className="mr-2 h-3 w-3" />
                                     Gerar link de redefinição
                                   </DropdownMenuItem>
                                 </>
                               )}
+
                             </DropdownMenuContent>
                           </DropdownMenu>
                         </div>
