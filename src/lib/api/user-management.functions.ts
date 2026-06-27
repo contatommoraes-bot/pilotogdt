@@ -103,6 +103,8 @@ export const inviteUser = createServerFn({ method: "POST" })
     await assertAdmin(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
+    console.log("[inviteUser] start", { email: data.email, redirect_to: data.redirect_to });
+
     // Try invite first; if user already exists, fall back to ensuring a profile row.
     const { data: invited, error: inviteErr } =
       await supabaseAdmin.auth.admin.inviteUserByEmail(data.email, {
@@ -110,16 +112,26 @@ export const inviteUser = createServerFn({ method: "POST" })
         redirectTo: data.redirect_to,
       });
 
+    if (inviteErr) {
+      console.error("[inviteUser] inviteUserByEmail error", inviteErr);
+    }
+
     let authUserId: string | null = invited?.user?.id ?? null;
 
     if (inviteErr && !authUserId) {
       // Maybe user already exists — look them up.
-      const { data: list } = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 200 });
+      const { data: list, error: listErr } = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 200 });
+      if (listErr) console.error("[inviteUser] listUsers error", listErr);
       const found = list?.users?.find((u) => u.email?.toLowerCase() === data.email.toLowerCase());
-      if (!found) throw new Error(inviteErr.message);
+      if (!found) {
+        throw new Error(
+          `Erro do Supabase ao enviar convite: ${inviteErr.message}. ` +
+            `Verifique SMTP do projeto e se /set-password está nas Redirect URLs.`,
+        );
+      }
       authUserId = found.id;
     }
-    if (!authUserId) throw new Error("Falha ao criar convite");
+    if (!authUserId) throw new Error("Falha ao criar convite (sem ID de usuário retornado).");
 
     const { error: upErr } = await supabaseAdmin
       .from("user_profiles")
@@ -134,9 +146,11 @@ export const inviteUser = createServerFn({ method: "POST" })
         },
         { onConflict: "auth_user_id" },
       );
-    if (upErr) throw new Error(upErr.message);
+    if (upErr) throw new Error(`Erro ao salvar perfil: ${upErr.message}`);
+    console.log("[inviteUser] success", { authUserId });
     return { ok: true, auth_user_id: authUserId };
   });
+
 
 /** Admin: send a password reset email. */
 export const sendPasswordReset = createServerFn({ method: "POST" })
