@@ -80,6 +80,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { title: "Lovable App" },
       { name: "description", content: "Visit Auditor Foundation is a backend system for operational visit auditing." },
       { name: "author", content: "Lovable" },
+      // Prevent browser auto-translation (Google Translate, Edge) from mutating text nodes,
+      // which causes React reconciler "removeChild" errors on hydrated SSR pages.
+      { name: "google", content: "notranslate" },
+      { httpEquiv: "Content-Language", content: "pt-BR" },
       { property: "og:title", content: "Lovable App" },
       { property: "og:description", content: "Visit Auditor Foundation is a backend system for operational visit auditing." },
       { property: "og:type", content: "website" },
@@ -105,11 +109,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="pt-BR" translate="no" className="notranslate">
       <head>
         <HeadContent />
       </head>
-      <body>
+      <body translate="no" className="notranslate">
         {children}
         <Scripts />
       </body>
