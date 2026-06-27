@@ -336,7 +336,6 @@ function RouteViewerDialog({
   data: { routeId: string; date: string; technicianId: string; technicianName: string } | null;
   onClose: () => void;
 }) {
-  const navigate = useNavigate();
   const getDetailsFn = useServerFn(getRouteDetails);
   const [details, setDetails] = useState<any>(null);
   const [loading, setLoading] = useState(false);
