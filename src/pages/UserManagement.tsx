@@ -38,6 +38,13 @@ import {
   type UserStatus,
 } from "@/lib/api/user-management.functions";
 import { Copy, Link2 } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 export default function UserManagementPage() {
   const navigate = useNavigate();
