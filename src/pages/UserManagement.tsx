@@ -159,14 +159,22 @@ function UserList() {
   const update = useServerFn(updateUserProfile);
   const reset = useServerFn(sendPasswordReset);
   const invite = useServerFn(inviteUser);
+  const genLink = useServerFn(generateAccessLink);
 
   const { data, isLoading } = useQuery({
     queryKey: ["users-list"],
     queryFn: () => list(),
+    refetchOnMount: "always",
   });
 
   const redirectTo =
     typeof window !== "undefined" ? window.location.origin + "/set-password" : undefined;
+
+  // Loading por linha (id do user_profiles em ação no momento)
+  const [resendBusyId, setResendBusyId] = useState<string | null>(null);
+  const [resetBusyId, setResetBusyId] = useState<string | null>(null);
+  const [linkBusyId, setLinkBusyId] = useState<string | null>(null);
+  const [linkDialog, setLinkDialog] = useState<{ email: string; url: string; type: string } | null>(null);
 
   const updateMut = useMutation({
     mutationFn: (d: { id: string; role?: AppRole; status?: UserStatus }) => update({ data: d }),
@@ -177,25 +185,54 @@ function UserList() {
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const resetMut = useMutation({
-    mutationFn: (email: string) => reset({ data: { email, redirect_to: redirectTo } }),
-    onSuccess: (_d, email) => toast.success(`E-mail de redefinição enviado para ${email}.`),
-    onError: (e: Error) => toast.error(e.message || "Falha ao enviar e-mail."),
-  });
-
-  const resendMut = useMutation({
-    mutationFn: (u: UserProfileRow) =>
-      invite({
+  async function handleResend(u: UserProfileRow) {
+    setResendBusyId(u.id);
+    try {
+      await invite({
         data: {
           email: u.email,
           full_name: u.full_name ?? undefined,
           role: u.role,
           redirect_to: redirectTo,
         },
-      }),
-    onSuccess: (_d, u) => toast.success(`Convite reenviado para ${u.email}.`),
-    onError: (e: Error) => toast.error(e.message || "Falha ao reenviar convite."),
-  });
+      });
+      toast.success(`Convite reenviado para ${u.email}.`);
+    } catch (e: any) {
+      toast.error(e?.message || "Falha ao reenviar convite.");
+    } finally {
+      setResendBusyId(null);
+    }
+  }
+
+  async function handleReset(u: UserProfileRow) {
+    setResetBusyId(u.id);
+    try {
+      await reset({ data: { email: u.email, redirect_to: redirectTo } });
+      toast.success(`E-mail de redefinição enviado para ${u.email}.`);
+    } catch (e: any) {
+      toast.error(e?.message || "Falha ao enviar e-mail.");
+    } finally {
+      setResetBusyId(null);
+    }
+  }
+
+  async function handleGenerateLink(u: UserProfileRow) {
+    setLinkBusyId(u.id);
+    try {
+      const r: any = await genLink({
+        data: {
+          email: u.email,
+          type: u.last_login_at ? "recovery" : "invite",
+          redirect_to: redirectTo,
+        },
+      });
+      setLinkDialog({ email: u.email, url: r.action_link, type: r.type });
+    } catch (e: any) {
+      toast.error(e?.message || "Falha ao gerar link.");
+    } finally {
+      setLinkBusyId(null);
+    }
+  }
 
   return (
     <Card>
@@ -251,7 +288,7 @@ function UserList() {
                       <TableCell className="whitespace-nowrap text-xs">
                         {u.last_login_at
                           ? new Date(u.last_login_at).toLocaleString("pt-BR")
-                          : <span className="text-amber-600">Convite enviado / Nunca acessou</span>}
+                          : <span className="text-amber-600">Nunca acessou</span>}
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-wrap gap-1">
@@ -277,21 +314,31 @@ function UserList() {
                             <Button
                               size="sm"
                               variant="outline"
-                              disabled={resendMut.isPending}
-                              onClick={() => resendMut.mutate(u)}
+                              disabled={resendBusyId === u.id}
+                              onClick={() => handleResend(u)}
                             >
-                              Reenviar convite
+                              {resendBusyId === u.id ? "Enviando..." : "Reenviar convite"}
                             </Button>
                           ) : (
                             <Button
                               size="sm"
                               variant="outline"
-                              disabled={resetMut.isPending}
-                              onClick={() => resetMut.mutate(u.email)}
+                              disabled={resetBusyId === u.id}
+                              onClick={() => handleReset(u)}
                             >
-                              Reset de senha
+                              {resetBusyId === u.id ? "Enviando..." : "Reset de senha"}
                             </Button>
                           )}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={linkBusyId === u.id}
+                            onClick={() => handleGenerateLink(u)}
+                            title="Gera link direto de definição/redefinição de senha para enviar manualmente"
+                          >
+                            <Link2 className="mr-1 h-3 w-3" />
+                            {linkBusyId === u.id ? "Gerando..." : "Gerar link"}
+                          </Button>
                         </div>
                       </TableCell>
                     </TableRow>
@@ -309,7 +356,60 @@ function UserList() {
           </div>
         )}
       </CardContent>
+
+      <AccessLinkDialog data={linkDialog} onClose={() => setLinkDialog(null)} />
     </Card>
+  );
+}
+
+function AccessLinkDialog({
+  data,
+  onClose,
+}: {
+  data: { email: string; url: string; type: string } | null;
+  onClose: () => void;
+}) {
+  const open = !!data;
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Link de acesso gerado</DialogTitle>
+          <DialogDescription>
+            Envie este link ao colaborador por canal seguro. O link expira automaticamente
+            (recovery ≈ 1h, invite ≈ 24h) e só pode ser usado uma vez.
+          </DialogDescription>
+        </DialogHeader>
+        {data && (
+          <div className="space-y-3">
+            <div className="text-xs text-muted-foreground">
+              Destinatário: <span className="font-medium text-foreground">{data.email}</span>{" "}
+              · Tipo: <span className="uppercase">{data.type}</span>
+            </div>
+            <div className="rounded-md border bg-muted/40 p-2 text-xs break-all font-mono">
+              {data.url}
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(data.url);
+                    toast.success("Link copiado.");
+                  } catch {
+                    toast.error("Não foi possível copiar. Selecione e copie manualmente.");
+                  }
+                }}
+              >
+                <Copy className="mr-1 h-3 w-3" /> Copiar link
+              </Button>
+              <Button size="sm" onClick={onClose}>Fechar</Button>
+            </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 
