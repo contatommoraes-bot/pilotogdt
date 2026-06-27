@@ -170,3 +170,53 @@ export const updateUserProfile = createServerFn({ method: "POST" })
     if (error) throw new Error(error.message);
     return { ok: true };
   });
+
+/**
+ * Admin: gera link de acesso (definição ou redefinição de senha) sem depender
+ * do e-mail de convite chegar ao colaborador. O link expira conforme política
+ * do Supabase Auth (recovery default ~1h, invite ~24h). Auditoria registrada.
+ */
+export const generateAccessLink = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: { email: string; type?: "recovery" | "invite"; redirect_to?: string }) => {
+    if (!d?.email || !/^.+@.+\..+$/.test(d.email)) throw new Error("E-mail inválido");
+    return { ...d, type: d.type ?? "recovery" };
+  })
+  .handler(async ({ data, context }) => {
+    await assertAdmin(context.supabase, context.userId);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: linkData, error } = await (supabaseAdmin as any).auth.admin.generateLink({
+      type: data.type,
+      email: data.email,
+      options: data.redirect_to ? { redirectTo: data.redirect_to } : undefined,
+    });
+    if (error) throw new Error(error.message);
+    const actionLink: string | undefined =
+      linkData?.properties?.action_link ?? linkData?.action_link;
+    if (!actionLink) throw new Error("Não foi possível gerar o link de acesso.");
+
+    // Auditoria
+    try {
+      const { data: actor } = await supabaseAdmin
+        .from("user_profiles")
+        .select("id")
+        .eq("auth_user_id", context.userId)
+        .maybeSingle();
+      const { data: target } = await supabaseAdmin
+        .from("user_profiles")
+        .select("id")
+        .eq("email", data.email)
+        .maybeSingle();
+      await supabaseAdmin.from("user_audit_log").insert({
+        actor_user_id: context.userId,
+        actor_profile_id: actor?.id ?? null,
+        action: "access_link_generated",
+        target_user_profile_id: target?.id ?? null,
+        details: { email: data.email, type: data.type },
+      });
+    } catch {
+      /* audit best-effort */
+    }
+
+    return { ok: true, action_link: actionLink, type: data.type };
+  });
