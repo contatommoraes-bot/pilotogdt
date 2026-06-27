@@ -202,8 +202,9 @@ function UserList() {
 
   async function handleResend(u: UserProfileRow) {
     setResendBusyId(u.id);
+    toast.info(`Reenviando convite para ${u.email}...`);
     try {
-      await invite({
+      const r = await invite({
         data: {
           email: u.email,
           full_name: u.full_name ?? undefined,
@@ -211,9 +212,12 @@ function UserList() {
           redirect_to: redirectTo,
         },
       });
-      toast.success(`Convite reenviado para ${u.email}.`);
+      console.log("[handleResend] result", r);
+      toast.success(`Convite reenviado para ${u.email}. Verifique a caixa de entrada/spam.`);
     } catch (e: any) {
-      toast.error(e?.message || "Falha ao reenviar convite.");
+      console.error("[handleResend] error", e);
+      const msg = e?.message || String(e) || "Falha desconhecida ao reenviar convite.";
+      toast.error(msg, { duration: 10000 });
     } finally {
       setResendBusyId(null);
     }
@@ -221,11 +225,13 @@ function UserList() {
 
   async function handleReset(u: UserProfileRow) {
     setResetBusyId(u.id);
+    toast.info(`Enviando e-mail de redefinição para ${u.email}...`);
     try {
       await reset({ data: { email: u.email, redirect_to: redirectTo } });
       toast.success(`E-mail de redefinição enviado para ${u.email}.`);
     } catch (e: any) {
-      toast.error(e?.message || "Falha ao enviar e-mail.");
+      console.error("[handleReset] error", e);
+      toast.error(e?.message || "Falha ao enviar e-mail.", { duration: 10000 });
     } finally {
       setResetBusyId(null);
     }
@@ -233,6 +239,7 @@ function UserList() {
 
   async function handleGenerateLink(u: UserProfileRow) {
     setLinkBusyId(u.id);
+    toast.info(`Gerando link de acesso para ${u.email}...`);
     try {
       const r: any = await genLink({
         data: {
@@ -241,13 +248,22 @@ function UserList() {
           redirect_to: redirectTo,
         },
       });
+      console.log("[handleGenerateLink] result", { type: r?.type, hasLink: !!r?.action_link });
+      if (!r?.action_link) {
+        toast.error("Servidor não retornou link. Verifique logs.", { duration: 10000 });
+        return;
+      }
       setLinkDialog({ email: u.email, url: r.action_link, type: r.type });
+      toast.success("Link gerado. Modal aberto para cópia.");
     } catch (e: any) {
-      toast.error(e?.message || "Falha ao gerar link.");
+      console.error("[handleGenerateLink] error", e);
+      const msg = e?.message || String(e) || "Falha desconhecida ao gerar link.";
+      toast.error(msg, { duration: 12000 });
     } finally {
       setLinkBusyId(null);
     }
   }
+
 
   return (
     <Card>
