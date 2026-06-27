@@ -407,25 +407,25 @@ function RouteViewerDialog({
           <div className="flex h-[400px] items-center justify-center"><Loader2 className="h-5 w-5 animate-spin" /></div>
         ) : error ? (
           <p className="text-sm text-destructive">{error}</p>
-        ) : !details ? (
+        ) : !details || !details.route ? (
           <p className="text-sm text-muted-foreground">Rota não encontrada para este dia.</p>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             <div className="lg:col-span-7">
               <div className="rounded-md overflow-hidden border h-[420px]">
-                <Phase5RouteMap points={mapPoints} geometry={details.route.route_geometry} />
+                <Phase5RouteMap points={mapPoints} geometry={details.route?.route_geometry} />
               </div>
               <div className="mt-3 grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
-                <Stat label="KM" value={fmtKm(details.route.total_km || 0)} />
-                <Stat label="Fonte KM" value={details.route.km_source || "—"} />
+                <Stat label="KM" value={fmtKm(details.route?.total_km || 0)} />
+                <Stat label="Fonte KM" value={details.route?.km_source || "—"} />
                 <Stat label="Visitas" value={String(mapPoints.filter((p: any) => p.type === 'visit').length)} />
-                <Stat label="Status" value={details.route.status} />
+                <Stat label="Status" value={details.route?.status || "—"} />
               </div>
             </div>
             <div className="lg:col-span-5">
               <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">Sequência</div>
               <div className="max-h-[420px] overflow-y-auto rounded-md border divide-y">
-                {details.waypoints.filter((w: any) => !w.is_excluded).map((wp: any, idx: number) => {
+                {(details.waypoints || []).filter((w: any) => !w.is_excluded).map((wp: any, idx: number) => {
                   const visit = wp.operational_visits;
                   const isVisit = wp.waypoint_type === 'VISIT';
                   const isManual = wp.waypoint_type === 'MANUAL_STOP';
@@ -436,7 +436,7 @@ function RouteViewerDialog({
                       : (wp.waypoint_type === 'BASE_START' ? 'BASE INÍCIO' : 'BASE FIM');
                   const addr = (isVisit || isManual)
                     ? (visit?.normalized_address || visit?.destination_address || '—')
-                    : (details.route.technicians?.addresses?.full_address || 'Endereço Base');
+                    : (details.route?.technicians?.addresses?.full_address || 'Endereço Base');
                   return (
                     <div key={wp.id} className="p-2 text-xs">
                       <div className="flex items-center gap-2">
