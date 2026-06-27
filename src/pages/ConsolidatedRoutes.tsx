@@ -53,16 +53,20 @@ export default function ConsolidatedRoutesPage() {
   const [techs, setTechs] = useState<{ id: string; technician_name: string }[]>([]);
   const [report, setReport] = useState<ConsolidatedReport | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
   useEffect(() => {
-    listTechsFn().then(setTechs).catch(() => {});
+    listTechsFn()
+      .then((data) => setTechs(Array.isArray(data) ? data : []))
+      .catch((e) => console.error("[ConsolidatedRoutes] listTechs failed", e));
   }, []);
 
   async function load() {
     setLoading(true);
+    setLoadError(null);
     try {
-      const data = await getReportFn({
+      const dataResp = await getReportFn({
         data: {
           startDate,
           endDate,
@@ -70,7 +74,10 @@ export default function ConsolidatedRoutesPage() {
           routeStatus: routeStatus === "__all__" ? undefined : routeStatus,
         },
       });
-      setReport(data);
+      setReport(dataResp);
+    } catch (e: any) {
+      console.error("[ConsolidatedRoutes] load failed", e);
+      setLoadError(e?.message || "Não foi possível carregar o consolidado.");
     } finally {
       setLoading(false);
     }
