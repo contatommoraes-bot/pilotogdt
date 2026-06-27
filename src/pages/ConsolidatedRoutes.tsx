@@ -192,9 +192,15 @@ export default function ConsolidatedRoutesPage() {
             <CardTitle className="text-base">Consolidado por Técnico</CardTitle>
           </CardHeader>
           <CardContent>
-            {loading && !report ? (
+            {loadError ? (
+              <div className="rounded-md border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
+                <div className="font-medium">Não foi possível carregar o consolidado.</div>
+                <div className="mt-1 text-xs opacity-80">{loadError}</div>
+                <Button size="sm" variant="outline" className="mt-3" onClick={load}>Tentar novamente</Button>
+              </div>
+            ) : loading && !report ? (
               <div className="flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin" /></div>
-            ) : !report?.byTechnician.length ? (
+            ) : !report?.byTechnician?.length ? (
               <p className="py-6 text-center text-sm text-muted-foreground">
                 Nenhuma rota encontrada no período.
               </p>
