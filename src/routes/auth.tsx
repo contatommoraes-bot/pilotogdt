@@ -19,10 +19,12 @@ function AuthPage() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [resetSent, setResetSent] = useState(false);
+  const [sendingReset, setSendingReset] = useState(false);
 
   useEffect(() => {
     supabase.auth.getUser().then(({ data }) => {
-      if (data.user) navigate({ to: "/import" });
+      if (data.user) navigate({ to: "/routes" });
     });
   }, [navigate]);
 
@@ -37,6 +39,21 @@ function AuthPage() {
     if (error) return setError(error.message);
     try { await touchLogin(); } catch { /* non-blocking */ }
     navigate({ to: "/routes" });
+  }
+
+  async function handleForgotPassword() {
+    if (!email) {
+      setError("Informe seu e-mail para receber o link de redefinição.");
+      return;
+    }
+    setSendingReset(true);
+    setError(null);
+    const redirectTo =
+      typeof window !== "undefined" ? window.location.origin + "/set-password" : undefined;
+    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
+    setSendingReset(false);
+    if (error) return setError(error.message);
+    setResetSent(true);
   }
 
   return (
@@ -60,6 +77,22 @@ function AuthPage() {
               {loading ? "Entrando..." : "Entrar"}
             </Button>
           </form>
+          <div className="mt-3 text-right">
+            <button
+              type="button"
+              onClick={handleForgotPassword}
+              disabled={sendingReset}
+              className="text-xs text-muted-foreground underline hover:text-foreground disabled:opacity-50"
+            >
+              {sendingReset ? "Enviando..." : "Esqueci minha senha"}
+            </button>
+          </div>
+          {resetSent && (
+            <p className="mt-3 text-sm text-green-600">
+              Se o e-mail estiver cadastrado, você receberá o link para redefinir sua senha.
+              Caso não receba, peça ao administrador para gerar um link manual.
+            </p>
+          )}
           {error && <p className="mt-4 text-sm text-destructive">{error}</p>}
           <div className="mt-6 rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
             Piloto experimental — o cadastro público está desativado. Novos supervisores
