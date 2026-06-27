@@ -824,6 +824,10 @@ export type Database = {
         Args: { p_address_id: string; p_lat: number; p_lng: number }
         Returns: undefined
       }
+      can_mutate_technician: {
+        Args: { _tech_id: string; _uid: string }
+        Returns: boolean
+      }
       can_perform_action: {
         Args: { _action: string; _uid?: string }
         Returns: boolean
@@ -861,7 +865,9 @@ export type Database = {
       }
       get_global_audit_stats: { Args: never; Returns: Json }
       has_role: { Args: { _role: string; _uid: string }; Returns: boolean }
+      is_active_non_consulta: { Args: { _uid?: string }; Returns: boolean }
       is_active_operator: { Args: { _uid?: string }; Returns: boolean }
+      is_active_profile: { Args: { _uid?: string }; Returns: boolean }
       is_admin: { Args: { _uid?: string }; Returns: boolean }
       is_management: { Args: { _uid?: string }; Returns: boolean }
       my_visible_technician_ids: { Args: never; Returns: string[] }
