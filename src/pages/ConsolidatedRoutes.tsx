@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { useNavigate } from "@tanstack/react-router";
+
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { AppShell } from "@/components/AppShell";
