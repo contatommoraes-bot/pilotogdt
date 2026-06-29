@@ -1115,7 +1115,7 @@ export default function DailyRoutesPage() {
                      <Badge className="rounded-full bg-primary text-primary-foreground text-[11px] px-2.5 py-0.5 shadow-sm">
                        {routeDetails.route.total_km?.toFixed(2) || 0} KM
                      </Badge>
-                     {routeDetails.route.status !== 'LOCKED' && (
+                     {routeDetails.route.status !== 'LOCKED' && canCalculate && (
                        <Button 
                          size="sm" 
                          variant="outline" 
