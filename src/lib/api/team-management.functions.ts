@@ -150,6 +150,64 @@ export const assignTechnician = createServerFn({ method: "POST" })
     return { ok: true, id: ins.id, reactivated: false };
   });
 
+/** Batch assign multiple technicians to a user profile.
+ * Idempotent per pair: existing active pair → no-op; inactive → reactivate; missing → insert.
+ */
+export const assignTechniciansBatch = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: { user_profile_id: string; technician_ids: string[] }) => {
+    if (!d?.user_profile_id) throw new Error("user_profile_id obrigatório");
+    if (!Array.isArray(d?.technician_ids) || d.technician_ids.length === 0) {
+      throw new Error("Selecione ao menos um técnico");
+    }
+    return d;
+  })
+  .handler(async ({ data, context }) => {
+    await assertManagement(context.supabase, context.userId);
+    const actorProfileId = await getActorProfileId(context.supabase, context.userId);
+
+    const techIds = Array.from(new Set(data.technician_ids));
+    const { data: existing, error: exErr } = await context.supabase
+      .from("user_technician_assignments")
+      .select("id, technician_id, active")
+      .eq("user_profile_id", data.user_profile_id)
+      .in("technician_id", techIds);
+    if (exErr) throw new Error(exErr.message);
+
+    const existingByTech = new Map<string, { id: string; active: boolean }>();
+    (existing ?? []).forEach((r: any) => existingByTech.set(r.technician_id, { id: r.id, active: r.active }));
+
+    let created = 0;
+    let reactivated = 0;
+    let unchanged = 0;
+
+    const toInsert: { user_profile_id: string; technician_id: string; assigned_by: string | null; active: boolean }[] = [];
+    const toReactivate: string[] = [];
+
+    for (const tid of techIds) {
+      const ex = existingByTech.get(tid);
+      if (!ex) toInsert.push({ user_profile_id: data.user_profile_id, technician_id: tid, assigned_by: actorProfileId, active: true });
+      else if (!ex.active) toReactivate.push(ex.id);
+      else unchanged++;
+    }
+
+    if (toInsert.length > 0) {
+      const { error } = await context.supabase.from("user_technician_assignments").insert(toInsert);
+      if (error) throw new Error(error.message);
+      created = toInsert.length;
+    }
+    if (toReactivate.length > 0) {
+      const { error } = await context.supabase
+        .from("user_technician_assignments")
+        .update({ active: true, assigned_by: actorProfileId })
+        .in("id", toReactivate);
+      if (error) throw new Error(error.message);
+      reactivated = toReactivate.length;
+    }
+
+    return { ok: true, created, reactivated, unchanged };
+  });
+
 /** Soft-remove (inactivate) an assignment. */
 export const unassignTechnician = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])

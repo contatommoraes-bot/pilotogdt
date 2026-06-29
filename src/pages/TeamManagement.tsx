@@ -7,6 +7,7 @@ import { AppShell } from "@/components/AppShell";
 import { useCurrentProfile } from "@/hooks/use-current-profile";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -17,20 +18,22 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import {
   listTeamUsers,
   listTeamTechnicians,
   listAssignments,
-  assignTechnician,
+  assignTechniciansBatch,
   unassignTechnician,
-  listTeamAuditLog,
   type TeamUser,
   type TeamTechnician,
   type AssignmentRow,
@@ -60,13 +63,11 @@ export default function TeamManagementPage() {
             Gestão de Equipes
           </h1>
           <p className="mt-1 text-[14px] leading-5 text-muted-foreground">
-            Vincule técnicos aos usuários. Os vínculos preparam a Fase 2 (escopo
-            por equipe nas telas operacionais) — nesta fase nenhuma tela é
-            filtrada ainda.
+            Vincule técnicos aos usuários. Um técnico pode ser vinculado a mais
+            de um usuário (ex.: cobertura por ausência do responsável principal).
           </p>
         </header>
         <AssignmentManager />
-        <AuditCard />
       </main>
     </AppShell>
   );
@@ -77,7 +78,7 @@ function AssignmentManager() {
   const usersFn = useServerFn(listTeamUsers);
   const techsFn = useServerFn(listTeamTechnicians);
   const assignFn = useServerFn(listAssignments);
-  const addFn = useServerFn(assignTechnician);
+  const addBatchFn = useServerFn(assignTechniciansBatch);
   const removeFn = useServerFn(unassignTechnician);
 
   const users = useQuery({ queryKey: ["team-users"], queryFn: () => usersFn() });
@@ -87,6 +88,8 @@ function AssignmentManager() {
   const [selectedUserId, setSelectedUserId] = useState<string>("");
   const [userFilter, setUserFilter] = useState("");
   const [techFilter, setTechFilter] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const usersById = useMemo(() => {
     const m = new Map<string, TeamUser>();
@@ -98,6 +101,18 @@ function AssignmentManager() {
     (techs.data ?? []).forEach((t) => m.set(t.id, t));
     return m;
   }, [techs.data]);
+
+  // technician_id -> list of user_profile_ids that already have an ACTIVE assignment
+  const activeAssignedUsersByTech = useMemo(() => {
+    const m = new Map<string, string[]>();
+    (assigns.data ?? []).forEach((a) => {
+      if (!a.active) return;
+      const arr = m.get(a.technician_id) ?? [];
+      arr.push(a.user_profile_id);
+      m.set(a.technician_id, arr);
+    });
+    return m;
+  }, [assigns.data]);
 
   const filteredUsers = useMemo(() => {
     const q = userFilter.trim().toLowerCase();
@@ -115,29 +130,65 @@ function AssignmentManager() {
     return (assigns.data ?? []).filter((a) => a.user_profile_id === selectedUserId);
   }, [assigns.data, selectedUserId]);
 
-  const assignedTechIds = useMemo(
+  const activeAssignedToSelected = useMemo(
     () => new Set(selectedUserAssignments.filter((a) => a.active).map((a) => a.technician_id)),
     [selectedUserAssignments],
   );
 
   const availableTechs = useMemo(() => {
     const q = techFilter.trim().toLowerCase();
-    return (techs.data ?? []).filter(
-      (t) =>
-        !assignedTechIds.has(t.id) &&
-        (!q || t.technician_name.toLowerCase().includes(q)),
-    );
-  }, [techs.data, assignedTechIds, techFilter]);
+    return (techs.data ?? [])
+      .filter((t) => !activeAssignedToSelected.has(t.id))
+      .filter((t) => !q || t.technician_name.toLowerCase().includes(q));
+  }, [techs.data, activeAssignedToSelected, techFilter]);
 
-  const addMut = useMutation({
-    mutationFn: (technician_id: string) =>
-      addFn({ data: { user_profile_id: selectedUserId, technician_id } }),
-    onSuccess: () => {
-      toast.success("Técnico vinculado.");
+  // Reset pick state when changing user
+  const onSelectUser = (id: string) => {
+    setSelectedUserId(id);
+    setPicked(new Set());
+    setTechFilter("");
+  };
+
+  const togglePick = (tid: string) => {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(tid)) next.delete(tid);
+      else next.add(tid);
+      return next;
+    });
+  };
+
+  const toggleAllVisible = (checked: boolean) => {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      availableTechs.forEach((t) => {
+        if (checked) next.add(t.id);
+        else next.delete(t.id);
+      });
+      return next;
+    });
+  };
+
+  const allVisibleChecked =
+    availableTechs.length > 0 && availableTechs.every((t) => picked.has(t.id));
+
+  const addBatchMut = useMutation({
+    mutationFn: (technician_ids: string[]) =>
+      addBatchFn({ data: { user_profile_id: selectedUserId, technician_ids } }),
+    onSuccess: (res) => {
+      const parts: string[] = [];
+      if (res.created) parts.push(`${res.created} novo(s)`);
+      if (res.reactivated) parts.push(`${res.reactivated} reativado(s)`);
+      if (res.unchanged) parts.push(`${res.unchanged} já ativo(s)`);
+      toast.success(`Vínculos atualizados: ${parts.join(", ") || "nada a fazer"}.`);
+      setPicked(new Set());
+      setConfirmOpen(false);
       qc.invalidateQueries({ queryKey: ["team-assigns"] });
-      qc.invalidateQueries({ queryKey: ["team-audit"] });
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => {
+      toast.error(e.message);
+      setConfirmOpen(false);
+    },
   });
 
   const removeMut = useMutation({
@@ -145,12 +196,33 @@ function AssignmentManager() {
     onSuccess: () => {
       toast.success("Vínculo inativado.");
       qc.invalidateQueries({ queryKey: ["team-assigns"] });
-      qc.invalidateQueries({ queryKey: ["team-audit"] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const reactivateMut = useMutation({
+    mutationFn: (technician_id: string) =>
+      addBatchFn({ data: { user_profile_id: selectedUserId, technician_ids: [technician_id] } }),
+    onSuccess: () => {
+      toast.success("Vínculo reativado.");
+      qc.invalidateQueries({ queryKey: ["team-assigns"] });
     },
     onError: (e: Error) => toast.error(e.message),
   });
 
   const selectedUser = selectedUserId ? usersById.get(selectedUserId) : undefined;
+
+  const otherUserLabel = (techId: string): string | null => {
+    const others = (activeAssignedUsersByTech.get(techId) ?? []).filter(
+      (uid) => uid !== selectedUserId,
+    );
+    if (others.length === 0) return null;
+    const names = others
+      .map((uid) => usersById.get(uid))
+      .map((u) => (u ? u.full_name || u.email : "outro usuário"));
+    if (names.length === 1) return `Já vinculado a ${names[0]}`;
+    return `Já vinculado a ${names[0]} +${names.length - 1}`;
+  };
 
   return (
     <div className="grid gap-4 lg:grid-cols-12">
@@ -165,7 +237,7 @@ function AssignmentManager() {
             value={userFilter}
             onChange={(e) => setUserFilter(e.target.value)}
           />
-          <div className="max-h-[420px] overflow-y-auto rounded-md border">
+          <div className="max-h-[520px] overflow-y-auto rounded-md border">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -198,7 +270,7 @@ function AssignmentManager() {
                         className={
                           active ? "cursor-pointer bg-muted" : "cursor-pointer hover:bg-muted/50"
                         }
-                        onClick={() => setSelectedUserId(u.id)}
+                        onClick={() => onSelectUser(u.id)}
                       >
                         <TableCell>
                           <div className="text-sm font-medium">
@@ -222,178 +294,208 @@ function AssignmentManager() {
         </CardContent>
       </Card>
 
-      <Card className="lg:col-span-8">
-        <CardHeader>
-          <CardTitle>
-            Técnicos vinculados
-            {selectedUser ? ` — ${selectedUser.full_name || selectedUser.email}` : ""}
-          </CardTitle>
-          <CardDescription>
-            {selectedUser
-              ? "Adicione ou remova técnicos. Remover apenas inativa o vínculo (mantém histórico)."
-              : "Selecione um usuário à esquerda."}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {!selectedUser ? (
-            <p className="text-sm text-muted-foreground">Nenhum usuário selecionado.</p>
-          ) : (
-            <>
-              <div>
-                <h3 className="mb-2 text-sm font-semibold">Vínculos atuais</h3>
-                <div className="rounded-md border">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Técnico</TableHead>
-                        <TableHead>Status</TableHead>
-                        <TableHead className="w-[120px]">Ação</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {selectedUserAssignments.length === 0 ? (
-                        <TableRow>
-                          <TableCell colSpan={3} className="text-sm text-muted-foreground">
-                            Sem vínculos para este usuário.
-                          </TableCell>
-                        </TableRow>
-                      ) : (
-                        selectedUserAssignments.map((a) => {
-                          const t = techsById.get(a.technician_id);
-                          return (
-                            <TableRow key={a.id}>
-                              <TableCell>{t?.technician_name ?? a.technician_id}</TableCell>
-                              <TableCell>
-                                {a.active ? (
-                                  <Badge>Ativo</Badge>
-                                ) : (
-                                  <Badge variant="destructive">Inativo</Badge>
-                                )}
-                              </TableCell>
-                              <TableCell>
-                                {a.active ? (
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    disabled={removeMut.isPending}
-                                    onClick={() => removeMut.mutate(a.id)}
-                                  >
-                                    Remover
-                                  </Button>
-                                ) : (
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    disabled={addMut.isPending}
-                                    onClick={() => addMut.mutate(a.technician_id)}
-                                  >
-                                    Reativar
-                                  </Button>
-                                )}
-                              </TableCell>
-                            </TableRow>
-                          );
-                        })
-                      )}
-                    </TableBody>
-                  </Table>
-                </div>
-              </div>
-
-              <div>
-                <h3 className="mb-2 text-sm font-semibold">Adicionar técnico</h3>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <Input
-                    placeholder="Filtrar técnico"
-                    value={techFilter}
-                    onChange={(e) => setTechFilter(e.target.value)}
-                    className="sm:max-w-xs"
-                  />
-                  <Select
-                    onValueChange={(v) => {
-                      if (v) addMut.mutate(v);
-                    }}
-                  >
-                    <SelectTrigger className="sm:max-w-md">
-                      <SelectValue placeholder="Escolher técnico para vincular..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {availableTechs.length === 0 ? (
-                        <SelectItem value="__none" disabled>
-                          Nenhum técnico disponível
-                        </SelectItem>
-                      ) : (
-                        availableTechs.map((t) => (
-                          <SelectItem key={t.id} value={t.id}>
-                            {t.technician_name}
-                          </SelectItem>
-                        ))
-                      )}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
-    </div>
-  );
-}
-
-function AuditCard() {
-  const auditFn = useServerFn(listTeamAuditLog);
-  const { data, isLoading } = useQuery({
-    queryKey: ["team-audit"],
-    queryFn: () => auditFn({ data: { limit: 50 } }),
-  });
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Auditoria recente</CardTitle>
-        <CardDescription>Últimas 50 alterações de perfil/vínculo.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        {isLoading ? (
-          <p className="text-sm text-muted-foreground">Carregando...</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Quando</TableHead>
-                  <TableHead>Ação</TableHead>
-                  <TableHead>Detalhes</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {(data ?? []).length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={3} className="text-sm text-muted-foreground">
-                      Sem registros.
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  (data ?? []).map((e) => (
-                    <TableRow key={e.id}>
-                      <TableCell className="whitespace-nowrap text-xs">
-                        {new Date(e.created_at).toLocaleString("pt-BR")}
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        <Badge variant="outline">{e.action}</Badge>
-                      </TableCell>
-                      <TableCell className="font-mono text-[11px] text-muted-foreground">
-                        {JSON.stringify(e.details)}
-                      </TableCell>
+      <div className="lg:col-span-8 space-y-4">
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              Técnicos vinculados
+              {selectedUser ? ` — ${selectedUser.full_name || selectedUser.email}` : ""}
+            </CardTitle>
+            <CardDescription>
+              {selectedUser
+                ? "Remover apenas inativa o vínculo (mantém histórico)."
+                : "Selecione um usuário à esquerda."}
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {!selectedUser ? (
+              <p className="text-sm text-muted-foreground">Nenhum usuário selecionado.</p>
+            ) : (
+              <div className="rounded-md border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Técnico</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="w-[140px]">Ação</TableHead>
                     </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
-        )}
-      </CardContent>
-    </Card>
+                  </TableHeader>
+                  <TableBody>
+                    {selectedUserAssignments.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={3} className="text-sm text-muted-foreground">
+                          Sem vínculos para este usuário.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      selectedUserAssignments.map((a) => {
+                        const t = techsById.get(a.technician_id);
+                        return (
+                          <TableRow key={a.id}>
+                            <TableCell>{t?.technician_name ?? a.technician_id}</TableCell>
+                            <TableCell>
+                              {a.active ? (
+                                <Badge>Ativo</Badge>
+                              ) : (
+                                <Badge variant="destructive">Inativo</Badge>
+                              )}
+                            </TableCell>
+                            <TableCell>
+                              {a.active ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={removeMut.isPending}
+                                  onClick={() => removeMut.mutate(a.id)}
+                                >
+                                  Remover
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={reactivateMut.isPending}
+                                  onClick={() => reactivateMut.mutate(a.technician_id)}
+                                >
+                                  Reativar
+                                </Button>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {selectedUser ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>Adicionar técnicos</CardTitle>
+              <CardDescription>
+                Selecione um ou mais técnicos. Um técnico pode estar vinculado a
+                mais de um usuário (cobertura).
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <Input
+                  placeholder="Filtrar técnico"
+                  value={techFilter}
+                  onChange={(e) => setTechFilter(e.target.value)}
+                  className="sm:max-w-xs"
+                />
+                <div className="flex items-center gap-3">
+                  <span className="text-xs text-muted-foreground">
+                    {picked.size} selecionado(s)
+                  </span>
+                  <Button
+                    size="sm"
+                    disabled={picked.size === 0 || addBatchMut.isPending}
+                    onClick={() => setConfirmOpen(true)}
+                  >
+                    Vincular selecionados
+                  </Button>
+                </div>
+              </div>
+
+              <div className="max-h-[420px] overflow-y-auto rounded-md border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-[44px]">
+                        <Checkbox
+                          checked={allVisibleChecked}
+                          onCheckedChange={(c) => toggleAllVisible(Boolean(c))}
+                          aria-label="Selecionar todos os visíveis"
+                        />
+                      </TableHead>
+                      <TableHead>Técnico</TableHead>
+                      <TableHead>Observação</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {availableTechs.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={3} className="text-sm text-muted-foreground">
+                          Nenhum técnico disponível para adicionar.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      availableTechs.map((t) => {
+                        const note = otherUserLabel(t.id);
+                        const isPicked = picked.has(t.id);
+                        return (
+                          <TableRow
+                            key={t.id}
+                            className="cursor-pointer"
+                            onClick={() => togglePick(t.id)}
+                          >
+                            <TableCell onClick={(e) => e.stopPropagation()}>
+                              <Checkbox
+                                checked={isPicked}
+                                onCheckedChange={() => togglePick(t.id)}
+                                aria-label={`Selecionar ${t.technician_name}`}
+                              />
+                            </TableCell>
+                            <TableCell className="text-sm">{t.technician_name}</TableCell>
+                            <TableCell>
+                              {note ? (
+                                <div className="flex flex-col gap-1">
+                                  <Badge variant="outline" className="w-fit text-[11px]">
+                                    {note}
+                                  </Badge>
+                                  {isPicked ? (
+                                    <span className="text-[11px] text-muted-foreground">
+                                      Também será vinculado a este usuário (cobertura).
+                                    </span>
+                                  ) : null}
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-muted-foreground">—</span>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+        ) : null}
+      </div>
+
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Confirmar vínculo em lote</AlertDialogTitle>
+            <AlertDialogDescription>
+              Vincular {picked.size} técnico(s) a{" "}
+              <strong>{selectedUser?.full_name || selectedUser?.email}</strong>?
+              Técnicos já vinculados a outros usuários permanecem vinculados a eles
+              (cobertura). Vínculos já ativos para este usuário não serão duplicados.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={addBatchMut.isPending}>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={addBatchMut.isPending}
+              onClick={(e) => {
+                e.preventDefault();
+                addBatchMut.mutate(Array.from(picked));
+              }}
+            >
+              Confirmar
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
   );
 }
