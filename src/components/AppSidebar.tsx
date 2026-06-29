@@ -28,7 +28,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/", label: "Menu Principal", icon: Home, adminOnly: true },
   { to: "/import", label: "Importação", icon: Upload, hideForConsulta: true },
   { to: "/routes", label: "Rotas do Dia", icon: Map },
-  { to: "/technicians-base", label: "Cadastro de Base", icon: Users },
+  { to: "/technicians-base", label: "Cadastro de Base", icon: Users, hideForConsulta: true },
   { to: "/consolidated-routes", label: "Consolidado", icon: BarChart3 },
   { to: "/team", label: "Gestão de Equipes", icon: UsersRound, managementOnly: true },
   { to: "/users", label: "Gestão de Usuários", icon: Shield, adminOnly: true },
