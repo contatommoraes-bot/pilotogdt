@@ -39,11 +39,7 @@ function readLocalToken(): string | null {
 }
 
 export const attachSupabaseAuthFallback = createMiddleware({ type: 'function' }).client(
-  async ({ next, request }) => {
-    const existing =
-      (request as any)?.headers?.Authorization ||
-      (request as any)?.headers?.authorization;
-    if (existing) return next();
+  async ({ next }) => {
     const token = readLocalToken();
     if (!token) return next();
     return next({ headers: { Authorization: `Bearer ${token}` } });
