@@ -544,36 +544,96 @@ export const addManualStop = createServerFn({ method: "POST" })
     }
     const addr = { id: masterAddr.id };
 
-    // 2. Criar operational_visit tipo manual_stop (source_rule precisa pertencer ao enum existente)
-    const { data: visit, error: visitErr } = await supabase
+    // 2. Buscar visita existente equivalente (idempotência) — o índice único
+    // uq_operational_visits_composite_v2 cobre (technician_id, registration_date,
+    // coalesce(contract_number,''), normalized_address, coalesce(start_time),
+    // coalesce(end_time)) WHERE work_order IS NULL.
+    let visit: { id: string } | null = null;
+    const { data: existingVisit, error: existingErr } = await supabase
       .from('operational_visits')
-      .insert({
-        technician_id: data.technicianId,
-        address_id: addr.id,
-        registration_date: data.date,
-        visit_type: 'manual_stop',
-        stop_reason: data.stopType,
-        destination_address: data.address,
-        normalized_address: normalized,
-        cod_summary: data.notes,
-        snapshot_latitude: data.latitude,
-        snapshot_longitude: data.longitude,
-        source_rule: 'wo_grouping' as any
-      })
-      .select()
-      .single();
-
-    if (visitErr) {
-      console.error('[addManualStop] Falha ao criar visita da parada:', visitErr);
-      throw new Error(
-        `Falha ao criar visita da parada (${data.stopType}): ${visitErr.message || visitErr.details || visitErr.hint || 'erro desconhecido'}`
-      );
+      .select('id')
+      .eq('technician_id', data.technicianId)
+      .eq('registration_date', data.date)
+      .eq('normalized_address', normalized)
+      .is('work_order', null)
+      .is('contract_number', null)
+      .is('start_time', null)
+      .is('end_time', null)
+      .limit(1)
+      .maybeSingle();
+    if (existingErr) {
+      console.error('[addManualStop] Falha ao buscar visita existente:', existingErr);
+      throw new Error(`Falha ao verificar visita existente: ${existingErr.message}`);
     }
 
-    // 3. Definir posição alvo. Garantir que BASE_START fique em 1 e BASE_END fique sempre como último.
+    if (existingVisit) {
+      const { data: updated, error: updErr } = await supabase
+        .from('operational_visits')
+        .update({
+          visit_type: 'manual_stop',
+          stop_reason: data.stopType,
+          destination_address: data.address,
+          cod_summary: data.notes,
+          snapshot_latitude: data.latitude,
+          snapshot_longitude: data.longitude,
+          address_id: addr.id,
+          source_rule: 'wo_grouping' as any,
+        })
+        .eq('id', existingVisit.id)
+        .select('id')
+        .single();
+      if (updErr) {
+        console.error('[addManualStop] Falha ao reutilizar visita existente:', updErr);
+        throw new Error(`Falha ao reutilizar visita existente: ${updErr.message}`);
+      }
+      visit = updated;
+    } else {
+      const { data: created, error: visitErr } = await supabase
+        .from('operational_visits')
+        .insert({
+          technician_id: data.technicianId,
+          address_id: addr.id,
+          registration_date: data.date,
+          visit_type: 'manual_stop',
+          stop_reason: data.stopType,
+          destination_address: data.address,
+          normalized_address: normalized,
+          cod_summary: data.notes,
+          snapshot_latitude: data.latitude,
+          snapshot_longitude: data.longitude,
+          source_rule: 'wo_grouping' as any,
+        })
+        .select('id')
+        .single();
+      if (visitErr) {
+        console.error('[addManualStop] Falha ao criar visita da parada:', visitErr);
+        throw new Error(
+          `Falha ao criar visita da parada (${data.stopType}): ${visitErr.message || visitErr.details || visitErr.hint || 'erro desconhecido'}`
+        );
+      }
+      visit = created;
+    }
+
+    if (!visit) throw new Error('Falha ao resolver visita operacional da parada.');
+
+    // 3. Verificar se já existe waypoint dessa visita nesta rota (idempotência)
+
+    const { data: existingWp, error: existingWpErr } = await supabase
+      .from('route_waypoints')
+      .select('id, sequence_number')
+      .eq('route_id', data.routeId)
+      .eq('operational_visit_id', visit.id)
+      .limit(1)
+      .maybeSingle();
+    if (existingWpErr) {
+      console.error('[addManualStop] Falha ao verificar waypoint existente:', existingWpErr);
+      throw new Error(`Falha ao verificar parada existente na rota: ${existingWpErr.message}`);
+    }
+
+    // Definir posição alvo. Garantir que BASE_START fique em 1 e BASE_END fique como último.
     const { data: allWps, error: wpListErr } = await supabase
       .from('route_waypoints')
-      .select('id, sequence_number, waypoint_type')
+      .select('id, sequence_number, waypoint_type, operational_visit_id')
       .eq('route_id', data.routeId)
       .order('sequence_number', { ascending: true });
     if (wpListErr) {
@@ -581,46 +641,66 @@ export const addManualStop = createServerFn({ method: "POST" })
       throw new Error(`Falha ao ler sequência da rota: ${wpListErr.message}`);
     }
 
-    const wpList = allWps || [];
+    const wpList = (allWps || []).filter((w) => !existingWp || w.id !== existingWp.id);
     const baseEnd = wpList.find((w) => w.waypoint_type === 'BASE_END');
     const maxNonEnd = wpList
       .filter((w) => w.waypoint_type !== 'BASE_END')
       .reduce((acc, w) => Math.max(acc, w.sequence_number || 0), 1);
 
     let target = data.sequenceNumber;
-    // Nunca pode ficar antes da BASE_START (>=2) e nunca depois da BASE_END
     if (!target || target < 2) target = baseEnd ? baseEnd.sequence_number : maxNonEnd + 1;
     if (baseEnd && target > baseEnd.sequence_number) target = baseEnd.sequence_number;
 
-    // Empurrar para frente quem estiver em >= target
-    const toShift = wpList.filter((w) => (w.sequence_number || 0) >= target);
-    // Atualizar de trás para frente para evitar colisão de unique
-    for (const wp of [...toShift].sort((a, b) => (b.sequence_number || 0) - (a.sequence_number || 0))) {
-      const { error: shiftErr } = await supabase
+    if (existingWp) {
+      // Já está na rota — apenas garantir posição pedida (se diferente) e continuar
+      if (existingWp.sequence_number !== target) {
+        // Mover temporariamente para posição "livre" para não colidir com o unique
+        const parkSeq = (wpList.reduce((acc, w) => Math.max(acc, w.sequence_number || 0), 0)) + 1000;
+        await supabase.from('route_waypoints').update({ sequence_number: parkSeq }).eq('id', existingWp.id);
+        const toShift = wpList.filter((w) => (w.sequence_number || 0) >= target);
+        for (const wp of [...toShift].sort((a, b) => (b.sequence_number || 0) - (a.sequence_number || 0))) {
+          const { error: shiftErr } = await supabase
+            .from('route_waypoints')
+            .update({ sequence_number: (wp.sequence_number || 0) + 1 })
+            .eq('id', wp.id);
+          if (shiftErr) {
+            console.error('[addManualStop] Falha ao reordenar waypoints:', shiftErr);
+            throw new Error(`Falha ao reordenar paradas da rota: ${shiftErr.message}`);
+          }
+        }
+        await supabase.from('route_waypoints').update({ sequence_number: target }).eq('id', existingWp.id);
+      }
+    } else {
+      // Empurrar para frente quem estiver em >= target
+      const toShift = wpList.filter((w) => (w.sequence_number || 0) >= target);
+      for (const wp of [...toShift].sort((a, b) => (b.sequence_number || 0) - (a.sequence_number || 0))) {
+        const { error: shiftErr } = await supabase
+          .from('route_waypoints')
+          .update({ sequence_number: (wp.sequence_number || 0) + 1 })
+          .eq('id', wp.id);
+        if (shiftErr) {
+          console.error('[addManualStop] Falha ao reordenar waypoints:', shiftErr);
+          throw new Error(`Falha ao reordenar paradas da rota: ${shiftErr.message}`);
+        }
+      }
+
+      // 4. Criar waypoint do tipo MANUAL_STOP
+      const { error: wpErr } = await supabase
         .from('route_waypoints')
-        .update({ sequence_number: (wp.sequence_number || 0) + 1 })
-        .eq('id', wp.id);
-      if (shiftErr) {
-        console.error('[addManualStop] Falha ao reordenar waypoints:', shiftErr);
-        throw new Error(`Falha ao reordenar paradas da rota: ${shiftErr.message}`);
+        .insert({
+          route_id: data.routeId,
+          operational_visit_id: visit.id,
+          sequence_number: target,
+          waypoint_type: 'MANUAL_STOP',
+          snapshot_latitude: data.latitude,
+          snapshot_longitude: data.longitude,
+        });
+      if (wpErr) {
+        console.error('[addManualStop] Falha ao criar waypoint da parada:', wpErr);
+        throw new Error(`Falha ao inserir parada na sequência: ${wpErr.message || wpErr.details || 'erro desconhecido'}`);
       }
     }
 
-    // 4. Criar waypoint do tipo MANUAL_STOP
-    const { error: wpErr } = await supabase
-      .from('route_waypoints')
-      .insert({
-        route_id: data.routeId,
-        operational_visit_id: visit.id,
-        sequence_number: target,
-        waypoint_type: 'MANUAL_STOP',
-        snapshot_latitude: data.latitude,
-        snapshot_longitude: data.longitude
-      });
-    if (wpErr) {
-      console.error('[addManualStop] Falha ao criar waypoint da parada:', wpErr);
-      throw new Error(`Falha ao inserir parada na sequência: ${wpErr.message || wpErr.details || 'erro desconhecido'}`);
-    }
 
     // 5. Marcar rota como precisa recalcular e invalidar KM anterior
     const { error: routeUpdErr } = await supabase
