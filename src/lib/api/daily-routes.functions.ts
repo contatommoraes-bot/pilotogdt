@@ -544,31 +544,76 @@ export const addManualStop = createServerFn({ method: "POST" })
     }
     const addr = { id: masterAddr.id };
 
-    // 2. Criar operational_visit tipo manual_stop (source_rule precisa pertencer ao enum existente)
-    const { data: visit, error: visitErr } = await supabase
+    // 2. Buscar visita existente equivalente (idempotência) — o índice único
+    // uq_operational_visits_composite_v2 cobre (technician_id, registration_date,
+    // coalesce(contract_number,''), normalized_address, coalesce(start_time),
+    // coalesce(end_time)) WHERE work_order IS NULL.
+    let visit: { id: string } | null = null;
+    const { data: existingVisit, error: existingErr } = await supabase
       .from('operational_visits')
-      .insert({
-        technician_id: data.technicianId,
-        address_id: addr.id,
-        registration_date: data.date,
-        visit_type: 'manual_stop',
-        stop_reason: data.stopType,
-        destination_address: data.address,
-        normalized_address: normalized,
-        cod_summary: data.notes,
-        snapshot_latitude: data.latitude,
-        snapshot_longitude: data.longitude,
-        source_rule: 'wo_grouping' as any
-      })
-      .select()
-      .single();
-
-    if (visitErr) {
-      console.error('[addManualStop] Falha ao criar visita da parada:', visitErr);
-      throw new Error(
-        `Falha ao criar visita da parada (${data.stopType}): ${visitErr.message || visitErr.details || visitErr.hint || 'erro desconhecido'}`
-      );
+      .select('id')
+      .eq('technician_id', data.technicianId)
+      .eq('registration_date', data.date)
+      .eq('normalized_address', normalized)
+      .is('work_order', null)
+      .is('contract_number', null)
+      .is('start_time', null)
+      .is('end_time', null)
+      .limit(1)
+      .maybeSingle();
+    if (existingErr) {
+      console.error('[addManualStop] Falha ao buscar visita existente:', existingErr);
+      throw new Error(`Falha ao verificar visita existente: ${existingErr.message}`);
     }
+
+    if (existingVisit) {
+      const { data: updated, error: updErr } = await supabase
+        .from('operational_visits')
+        .update({
+          visit_type: 'manual_stop',
+          stop_reason: data.stopType,
+          destination_address: data.address,
+          cod_summary: data.notes,
+          snapshot_latitude: data.latitude,
+          snapshot_longitude: data.longitude,
+          address_id: addr.id,
+          source_rule: 'wo_grouping' as any,
+        })
+        .eq('id', existingVisit.id)
+        .select('id')
+        .single();
+      if (updErr) {
+        console.error('[addManualStop] Falha ao reutilizar visita existente:', updErr);
+        throw new Error(`Falha ao reutilizar visita existente: ${updErr.message}`);
+      }
+      visit = updated;
+    } else {
+      const { data: created, error: visitErr } = await supabase
+        .from('operational_visits')
+        .insert({
+          technician_id: data.technicianId,
+          address_id: addr.id,
+          registration_date: data.date,
+          visit_type: 'manual_stop',
+          stop_reason: data.stopType,
+          destination_address: data.address,
+          normalized_address: normalized,
+          cod_summary: data.notes,
+          snapshot_latitude: data.latitude,
+          snapshot_longitude: data.longitude,
+          source_rule: 'wo_grouping' as any,
+        })
+        .select('id')
+        .single();
+      if (visitErr) {
+        console.error('[addManualStop] Falha ao criar visita da parada:', visitErr);
+        throw new Error(
+          `Falha ao criar visita da parada (${data.stopType}): ${visitErr.message || visitErr.details || visitErr.hint || 'erro desconhecido'}`
+        );
+      }
+      visit = created;
+    }
+
 
     // 3. Definir posição alvo. Garantir que BASE_START fique em 1 e BASE_END fique sempre como último.
     const { data: allWps, error: wpListErr } = await supabase
