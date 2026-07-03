@@ -614,8 +614,10 @@ export const addManualStop = createServerFn({ method: "POST" })
       visit = created;
     }
 
+    if (!visit) throw new Error('Falha ao resolver visita operacional da parada.');
 
     // 3. Verificar se já existe waypoint dessa visita nesta rota (idempotência)
+
     const { data: existingWp, error: existingWpErr } = await supabase
       .from('route_waypoints')
       .select('id, sequence_number')
