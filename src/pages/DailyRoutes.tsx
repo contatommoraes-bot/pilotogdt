@@ -403,6 +403,19 @@ export default function DailyRoutesPage() {
       };
       console.log("[handleAddStop] chamando addManualStop", payload);
       await addStopFn({ data: payload });
+      // Só considerar sucesso após conseguir recarregar a rota (sequência + mapa).
+      try {
+        await handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
+      } catch (refetchErr: any) {
+        toast.dismiss(loadingToast);
+        console.error("[handleAddStop] refetch pós-parada falhou:", refetchErr);
+        toast.error(
+          "Parada gravada, mas falha ao recarregar a rota: " +
+            (refetchErr?.message || refetchErr) +
+            ". Recarregue a página."
+        );
+        return;
+      }
       toast.dismiss(loadingToast);
       toast.success("Parada adicionada. Recalcule o KM com a nova sequência.");
       setStopModalOpen(false);
@@ -413,7 +426,6 @@ export default function DailyRoutesPage() {
       setStopLng("");
       setStopNotes("");
       setStopInsertAfter("__BEFORE_BASE_END__");
-      handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
     } catch (err: any) {
       toast.dismiss(loadingToast);
       const msg =
