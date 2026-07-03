@@ -635,7 +635,16 @@ export const addManualStop = createServerFn({ method: "POST" })
     if (baseEnd && target > baseEnd.sequence_number) target = baseEnd.sequence_number;
 
     if (existingWp) {
-      // Já está na rota — apenas garantir posição pedida (se diferente) e continuar
+      // Reativar se estava excluído (item ficara em "Itens removidos da rota")
+      const { error: reactivateErr } = await supabase
+        .from('route_waypoints')
+        .update({ is_excluded: false, exclusion_reason: null })
+        .eq('id', existingWp.id);
+      if (reactivateErr) {
+        console.error('[addManualStop] Falha ao reativar waypoint da parada:', reactivateErr);
+        throw new Error(`Falha ao reativar parada existente: ${reactivateErr.message}`);
+      }
+      // Garantir posição pedida (se diferente)
       if (existingWp.sequence_number !== target) {
         // Mover temporariamente para posição "livre" para não colidir com o unique
         const parkSeq = (wpList.reduce((acc, w) => Math.max(acc, w.sequence_number || 0), 0)) + 1000;
