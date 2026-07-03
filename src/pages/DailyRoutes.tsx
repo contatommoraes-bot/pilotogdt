@@ -1644,8 +1644,9 @@ export default function DailyRoutesPage() {
                     </div>
                   </div>
                   <DialogFooter>
-                    <Button variant="ghost" onClick={() => setStopModalOpen(false)}>Cancelar</Button>
-                    <Button onClick={handleAddStop}>Adicionar Parada</Button>
+                    <Button type="button" variant="ghost" onClick={() => setStopModalOpen(false)}>Cancelar</Button>
+                    <Button type="button" onClick={handleAddStop}>Adicionar Parada</Button>
+
                   </DialogFooter>
                 </DialogContent>
               </Dialog>
