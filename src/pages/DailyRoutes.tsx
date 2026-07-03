@@ -1587,8 +1587,9 @@ export default function DailyRoutesPage() {
                         <option value="APOIO_OPERACIONAL">APOIO OPERACIONAL</option>
                         <option value="ATIVIDADE_DESATRIBUIDA">ATIVIDADE DESATRIBUÍDA</option>
                         <option value="ATIVIDADE_FORA_TOA">ATIVIDADE FORA TOA</option>
-                        <option value="CORREÇÃO_DE_GEO">CORREÇÃO DE GEO</option>
+                        <option value="CORRECAO_DE_GEO">CORREÇÃO DE GEO</option>
                         <option value="OUTROS">OUTROS</option>
+
                       </select>
                       {stopType === 'RETORNO_A_BASE' && (
                         <p className="text-[11px] text-blue-700 bg-blue-50 border border-blue-100 rounded px-2 py-1 mt-1">
