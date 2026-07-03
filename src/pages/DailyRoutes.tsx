@@ -1657,7 +1657,7 @@ export default function DailyRoutesPage() {
                     </div>
                     <DialogFooter>
                       <Button type="button" variant="ghost" onClick={() => setStopModalOpen(false)}>Cancelar</Button>
-                      <Button type="submit" disabled={addingStop}>
+                      <Button type="button" onClick={() => void handleAddStop()} disabled={addingStop}>
                         {addingStop ? "Adicionando..." : "Adicionar Parada"}
                       </Button>
                     </DialogFooter>
