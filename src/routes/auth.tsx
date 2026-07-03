@@ -10,11 +10,18 @@ import { touchLastLogin } from "@/lib/api/user-management.functions";
 
 export const Route = createFileRoute("/auth")({
   ssr: false,
+  validateSearch: (s: Record<string, unknown>) => ({
+    next:
+      typeof s.next === "string" && s.next.startsWith("/") && !s.next.startsWith("//")
+        ? s.next
+        : undefined,
+  }),
   component: AuthPage,
 });
 
 function AuthPage() {
   const navigate = useNavigate();
+  const { next } = Route.useSearch();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -22,11 +29,20 @@ function AuthPage() {
   const [resetSent, setResetSent] = useState(false);
   const [sendingReset, setSendingReset] = useState(false);
 
+  function goNext() {
+    if (next) {
+      window.location.href = next;
+    } else {
+      navigate({ to: "/routes" });
+    }
+  }
+
   useEffect(() => {
     supabase.auth.getUser().then(({ data }) => {
-      if (data.user) navigate({ to: "/routes" });
+      if (data.user) goNext();
     });
-  }, [navigate]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const touchLogin = useServerFn(touchLastLogin);
 
@@ -38,7 +54,7 @@ function AuthPage() {
     setLoading(false);
     if (error) return setError(error.message);
     try { await touchLogin(); } catch { /* non-blocking */ }
-    navigate({ to: "/routes" });
+    goNext();
   }
 
   async function handleForgotPassword() {
