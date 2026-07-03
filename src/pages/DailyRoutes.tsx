@@ -405,7 +405,8 @@ export default function DailyRoutesPage() {
       await addStopFn({ data: payload });
       // Só considerar sucesso após conseguir recarregar a rota (sequência + mapa).
       try {
-        await handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
+        const details = await getDetailsFn({ data: { routeId: selectedRoute } });
+        setRouteDetails(details);
       } catch (refetchErr: any) {
         toast.dismiss(loadingToast);
         console.error("[handleAddStop] refetch pós-parada falhou:", refetchErr);
