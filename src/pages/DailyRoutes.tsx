@@ -329,17 +329,39 @@ export default function DailyRoutesPage() {
   };
 
   const handleAddStop = async () => {
+    console.log("[handleAddStop] click", {
+      readOnly, canAddStop,
+      routeStatus: routeDetails?.route?.status,
+      selectedRoute,
+      stopType, stopAddress, stopLat, stopLng, stopInsertAfter,
+    });
+
     if (denyIfReadOnly()) return;
     if (!canAddStop) { toast.error("Seu perfil não pode adicionar paradas."); return; }
+    if (!selectedRoute || !routeDetails?.route?.technician_id) {
+      toast.error("Rota não carregada. Reabra o painel da rota e tente novamente.");
+      return;
+    }
     if (routeDetails?.route?.status === 'LOCKED') {
       toast.error("Rota bloqueada. Reabra a rota antes de adicionar paradas.");
       return;
     }
 
-    if (!stopAddress || !stopLat || !stopLng) {
-      toast.error("Preencha endereço e coordenadas");
+    if (!stopType) {
+      toast.error("Selecione o tipo da parada.");
       return;
     }
+    if (!stopAddress || !stopLat || !stopLng) {
+      toast.error("Preencha endereço, latitude e longitude.");
+      return;
+    }
+    const latNum = parseFloat(stopLat);
+    const lngNum = parseFloat(stopLng);
+    if (Number.isNaN(latNum) || Number.isNaN(lngNum)) {
+      toast.error("Latitude/Longitude inválidas.");
+      return;
+    }
+
     // Calcular sequenceNumber alvo a partir do waypoint escolhido pelo supervisor
     const waypoints = routeDetails?.waypoints || [];
     const baseEnd = waypoints.find((w: any) => w.waypoint_type === 'BASE_END');
@@ -357,19 +379,20 @@ export default function DailyRoutesPage() {
 
     const loadingToast = toast.loading("Adicionando parada...");
     try {
-      await addStopFn({
-        data: {
-          routeId: selectedRoute,
-          technicianId: routeDetails.route.technician_id,
-          date,
-          stopType,
-          address: stopAddress,
-          latitude: parseFloat(stopLat),
-          longitude: parseFloat(stopLng),
-          notes: stopNotes,
-          sequenceNumber: targetSeq
-        }
-      });
+      const payload = {
+        routeId: selectedRoute,
+        technicianId: routeDetails.route.technician_id,
+        date,
+        stopType,
+        address: stopAddress,
+        latitude: latNum,
+        longitude: lngNum,
+        notes: stopNotes,
+        sequenceNumber: targetSeq,
+      };
+      console.log("[handleAddStop] chamando addManualStop", payload);
+      await addStopFn({ data: payload });
+      toast.dismiss(loadingToast);
       toast.success("Parada adicionada. Recalcule o KM com a nova sequência.");
       setStopModalOpen(false);
       // reset state
@@ -381,11 +404,16 @@ export default function DailyRoutesPage() {
       setStopInsertAfter("__BEFORE_BASE_END__");
       handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
     } catch (err: any) {
-      toast.error("Erro: " + err.message);
-    } finally {
       toast.dismiss(loadingToast);
+      const msg =
+        (err && (err.message || err.error_description || err.hint)) ||
+        (typeof err === "string" ? err : null) ||
+        "Falha desconhecida ao adicionar parada. Veja o console para detalhes.";
+      console.error("[handleAddStop] erro:", err);
+      toast.error("Erro ao adicionar parada: " + msg);
     }
   };
+
 
   const handleReopen = async () => {
     if (denyIfReadOnly()) return;
@@ -1559,8 +1587,9 @@ export default function DailyRoutesPage() {
                         <option value="APOIO_OPERACIONAL">APOIO OPERACIONAL</option>
                         <option value="ATIVIDADE_DESATRIBUIDA">ATIVIDADE DESATRIBUÍDA</option>
                         <option value="ATIVIDADE_FORA_TOA">ATIVIDADE FORA TOA</option>
-                        <option value="CORREÇÃO_DE_GEO">CORREÇÃO DE GEO</option>
+                        <option value="CORRECAO_DE_GEO">CORREÇÃO DE GEO</option>
                         <option value="OUTROS">OUTROS</option>
+
                       </select>
                       {stopType === 'RETORNO_A_BASE' && (
                         <p className="text-[11px] text-blue-700 bg-blue-50 border border-blue-100 rounded px-2 py-1 mt-1">
@@ -1615,8 +1644,9 @@ export default function DailyRoutesPage() {
                     </div>
                   </div>
                   <DialogFooter>
-                    <Button variant="ghost" onClick={() => setStopModalOpen(false)}>Cancelar</Button>
-                    <Button onClick={handleAddStop}>Adicionar Parada</Button>
+                    <Button type="button" variant="ghost" onClick={() => setStopModalOpen(false)}>Cancelar</Button>
+                    <Button type="button" onClick={handleAddStop}>Adicionar Parada</Button>
+
                   </DialogFooter>
                 </DialogContent>
               </Dialog>

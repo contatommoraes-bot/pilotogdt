@@ -563,14 +563,23 @@ export const addManualStop = createServerFn({ method: "POST" })
       .select()
       .single();
 
-    if (visitErr) throw visitErr;
+    if (visitErr) {
+      console.error('[addManualStop] Falha ao criar visita da parada:', visitErr);
+      throw new Error(
+        `Falha ao criar visita da parada (${data.stopType}): ${visitErr.message || visitErr.details || visitErr.hint || 'erro desconhecido'}`
+      );
+    }
 
     // 3. Definir posição alvo. Garantir que BASE_START fique em 1 e BASE_END fique sempre como último.
-    const { data: allWps } = await supabase
+    const { data: allWps, error: wpListErr } = await supabase
       .from('route_waypoints')
       .select('id, sequence_number, waypoint_type')
       .eq('route_id', data.routeId)
       .order('sequence_number', { ascending: true });
+    if (wpListErr) {
+      console.error('[addManualStop] Falha ao listar waypoints:', wpListErr);
+      throw new Error(`Falha ao ler sequência da rota: ${wpListErr.message}`);
+    }
 
     const wpList = allWps || [];
     const baseEnd = wpList.find((w) => w.waypoint_type === 'BASE_END');
@@ -587,10 +596,14 @@ export const addManualStop = createServerFn({ method: "POST" })
     const toShift = wpList.filter((w) => (w.sequence_number || 0) >= target);
     // Atualizar de trás para frente para evitar colisão de unique
     for (const wp of [...toShift].sort((a, b) => (b.sequence_number || 0) - (a.sequence_number || 0))) {
-      await supabase
+      const { error: shiftErr } = await supabase
         .from('route_waypoints')
         .update({ sequence_number: (wp.sequence_number || 0) + 1 })
         .eq('id', wp.id);
+      if (shiftErr) {
+        console.error('[addManualStop] Falha ao reordenar waypoints:', shiftErr);
+        throw new Error(`Falha ao reordenar paradas da rota: ${shiftErr.message}`);
+      }
     }
 
     // 4. Criar waypoint do tipo MANUAL_STOP
@@ -604,10 +617,13 @@ export const addManualStop = createServerFn({ method: "POST" })
         snapshot_latitude: data.latitude,
         snapshot_longitude: data.longitude
       });
-    if (wpErr) throw wpErr;
+    if (wpErr) {
+      console.error('[addManualStop] Falha ao criar waypoint da parada:', wpErr);
+      throw new Error(`Falha ao inserir parada na sequência: ${wpErr.message || wpErr.details || 'erro desconhecido'}`);
+    }
 
     // 5. Marcar rota como precisa recalcular e invalidar KM anterior
-    await supabase
+    const { error: routeUpdErr } = await supabase
       .from('routes')
       .update({
         status: 'READY_FOR_CALCULATION',
@@ -619,9 +635,14 @@ export const addManualStop = createServerFn({ method: "POST" })
         recalculation_reason: `Parada manual adicionada (${data.stopType})`
       })
       .eq('id', data.routeId);
+    if (routeUpdErr) {
+      console.error('[addManualStop] Falha ao marcar rota para recálculo:', routeUpdErr);
+      throw new Error(`Falha ao atualizar rota para recálculo: ${routeUpdErr.message}`);
+    }
 
     return { success: true, sequence_number: target };
   });
+
 
 export const reopenRoute = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
