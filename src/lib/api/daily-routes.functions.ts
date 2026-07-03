@@ -567,26 +567,9 @@ export const addManualStop = createServerFn({ method: "POST" })
     }
 
     if (existingVisit) {
-      const { data: updated, error: updErr } = await supabase
-        .from('operational_visits')
-        .update({
-          visit_type: 'manual_stop',
-          stop_reason: data.stopType,
-          destination_address: data.address,
-          cod_summary: data.notes,
-          snapshot_latitude: data.latitude,
-          snapshot_longitude: data.longitude,
-          address_id: addr.id,
-          source_rule: 'wo_grouping' as any,
-        })
-        .eq('id', existingVisit.id)
-        .select('id')
-        .single();
-      if (updErr) {
-        console.error('[addManualStop] Falha ao reutilizar visita existente:', updErr);
-        throw new Error(`Falha ao reutilizar visita existente: ${updErr.message}`);
-      }
-      visit = updated;
+      // Reutilizar apenas o id — não atualizar snapshots/endereço (trigger de imutabilidade)
+      visit = { id: existingVisit.id };
+
     } else {
       const { data: created, error: visitErr } = await supabase
         .from('operational_visits')
