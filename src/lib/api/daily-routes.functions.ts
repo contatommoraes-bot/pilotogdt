@@ -634,11 +634,15 @@ export const addManualStop = createServerFn({ method: "POST" })
         recalculation_requested_at: new Date().toISOString(),
         recalculation_reason: `Parada manual adicionada (${data.stopType})`
       })
-
       .eq('id', data.routeId);
+    if (routeUpdErr) {
+      console.error('[addManualStop] Falha ao marcar rota para recálculo:', routeUpdErr);
+      throw new Error(`Falha ao atualizar rota para recálculo: ${routeUpdErr.message}`);
+    }
 
     return { success: true, sequence_number: target };
   });
+
 
 export const reopenRoute = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
