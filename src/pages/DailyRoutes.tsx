@@ -100,6 +100,7 @@ export default function DailyRoutesPage() {
   const [stopLat, setStopLat] = useState("");
   const [stopLng, setStopLng] = useState("");
   const [stopNotes, setStopNotes] = useState("");
+  const [addingStop, setAddingStop] = useState(false);
   // Posição alvo: sequence_number do waypoint após o qual a parada será inserida (0 = antes de tudo, usa BASE_START).
   const [stopInsertAfter, setStopInsertAfter] = useState<string>("__BEFORE_BASE_END__");
 
@@ -328,13 +329,22 @@ export default function DailyRoutesPage() {
     }
   };
 
-  const handleAddStop = async () => {
+  const handleAddStop = async (event?: React.FormEvent<HTMLFormElement>) => {
+    event?.preventDefault();
+
+    console.log("handleAddStop disparou");
     console.log("[handleAddStop] click", {
       readOnly, canAddStop,
       routeStatus: routeDetails?.route?.status,
       selectedRoute,
       stopType, stopAddress, stopLat, stopLng, stopInsertAfter,
     });
+    toast.info("Iniciando inclusão da parada...");
+
+    if (addingStop) {
+      toast.info("Inclusão de parada já está em andamento.");
+      return;
+    }
 
     if (denyIfReadOnly()) return;
     if (!canAddStop) { toast.error("Seu perfil não pode adicionar paradas."); return; }
@@ -378,6 +388,7 @@ export default function DailyRoutesPage() {
     }
 
     const loadingToast = toast.loading("Adicionando parada...");
+    setAddingStop(true);
     try {
       const payload = {
         routeId: selectedRoute,
@@ -411,6 +422,8 @@ export default function DailyRoutesPage() {
         "Falha desconhecida ao adicionar parada. Veja o console para detalhes.";
       console.error("[handleAddStop] erro:", err);
       toast.error("Erro ao adicionar parada: " + msg);
+    } finally {
+      setAddingStop(false);
     }
   };
 
@@ -1563,7 +1576,7 @@ export default function DailyRoutesPage() {
                   <DialogHeader>
                     <DialogTitle>Adicionar Parada Manual</DialogTitle>
                   </DialogHeader>
-                  <div className="space-y-4 py-4">
+                  <form onSubmit={handleAddStop} className="space-y-4 py-4">
                     <div className="space-y-1">
                       <label className="text-xs font-bold uppercase text-muted-foreground">Tipo da Parada</label>
                       <select 
@@ -1642,12 +1655,13 @@ export default function DailyRoutesPage() {
                       <label className="text-xs font-bold uppercase text-muted-foreground">Observação</label>
                       <Input value={stopNotes} onChange={(e) => setStopNotes(e.target.value)} />
                     </div>
-                  </div>
-                  <DialogFooter>
-                    <Button type="button" variant="ghost" onClick={() => setStopModalOpen(false)}>Cancelar</Button>
-                    <Button type="button" onClick={handleAddStop}>Adicionar Parada</Button>
-
-                  </DialogFooter>
+                    <DialogFooter>
+                      <Button type="button" variant="ghost" onClick={() => setStopModalOpen(false)}>Cancelar</Button>
+                      <Button type="button" onClick={() => void handleAddStop()} disabled={addingStop}>
+                        {addingStop ? "Adicionando..." : "Adicionar Parada"}
+                      </Button>
+                    </DialogFooter>
+                  </form>
                 </DialogContent>
               </Dialog>
 
