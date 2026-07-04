@@ -26,24 +26,41 @@ interface OSRMRouteResponse {
 /**
  * Calcula rota via OSRM (Open Source Routing Machine)
  */
-export async function calculateRouteWithOSRM(coordinates: string): Promise<OSRMRouteResponse | null> {
+export async function calculateRouteWithOSRM(
+  coordinates: string,
+): Promise<{ ok: true; data: OSRMRouteResponse } | { ok: false; httpStatus?: number; code?: string; message: string }> {
   try {
     // coordinates format: "lng,lat;lng,lat;lng,lat"
     const url = `http://router.project-osrm.org/route/v1/driving/${coordinates}?overview=full&geometries=polyline&steps=true`;
-    
+
     const response = await fetch(url);
+    const bodyText = await response.text();
+    let parsed: any = null;
+    try { parsed = JSON.parse(bodyText); } catch { /* not json */ }
+
     if (!response.ok) {
-      console.error(`Erro OSRM: ${response.status}`);
-      return null;
+      console.error(`[OSRM] HTTP ${response.status} body=${bodyText.slice(0, 500)}`);
+      if (response.status === 429) {
+        return { ok: false, httpStatus: 429, message: "O provedor de rota está temporariamente indisponível (limite de requisições). Tente novamente em alguns minutos." };
+      }
+      if (response.status >= 500) {
+        return { ok: false, httpStatus: response.status, message: "O provedor de rota está indisponível no momento. Tente novamente em alguns minutos." };
+      }
+      return { ok: false, httpStatus: response.status, code: parsed?.code, message: parsed?.message || `Provedor de rota retornou HTTP ${response.status}.` };
     }
 
-    const data: OSRMRouteResponse = await response.json();
-    return data;
-  } catch (error) {
+    const data = parsed as OSRMRouteResponse;
+    if (!data || data.code !== "Ok") {
+      console.error(`[OSRM] code=${data?.code} message=${(data as any)?.message}`);
+      return { ok: false, httpStatus: response.status, code: data?.code, message: (data as any)?.message || `Provedor retornou ${data?.code || "erro"}.` };
+    }
+    return { ok: true, data };
+  } catch (error: any) {
     console.error("Falha no cálculo OSRM:", error);
-    return null;
+    return { ok: false, message: `Não foi possível contatar o provedor de rota: ${error?.message || error}` };
   }
 }
+
 
 /**
  * Gera hash para cache de rota
