@@ -114,7 +114,32 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
 
     console.log(`[internalCalculateRouteKM] Rota ${routeId}: ${waypoints.length} waypoints ativos.`);
 
-    // 3. Montar string de coordenadas para o OSRM
+    // 3. Validar coordenadas antes de montar a chamada
+    const invalid: Array<{ seq: number; type: string; lat: any; lng: any; reason: string }> = [];
+    for (const wp of waypoints as any[]) {
+      const lat = wp.snapshot_latitude;
+      const lng = wp.snapshot_longitude;
+      let reason = "";
+      if (lat === null || lat === undefined || lng === null || lng === undefined) reason = "coordenada ausente";
+      else if (typeof lat !== "number" || typeof lng !== "number" || !isFinite(lat) || !isFinite(lng)) reason = "coordenada não numérica";
+      else if (lat < -90 || lat > 90 || lng < -180 || lng > 180) reason = "coordenada fora do intervalo válido";
+      else if (lat === 0 && lng === 0) reason = "coordenada (0,0) inválida";
+      if (reason) invalid.push({ seq: wp.sequence_number, type: wp.waypoint_type, lat, lng, reason });
+    }
+    if (invalid.length > 0) {
+      const detalhe = invalid
+        .map((w) => `#${w.seq} (${w.type}): ${w.reason}`)
+        .join("; ");
+      console.error(`[internalCalculateRouteKM] Coordenadas inválidas na rota ${routeId}: ${detalhe}`);
+      return {
+        success: false,
+        errorType: "INVALID_COORDINATES",
+        invalidWaypoints: invalid,
+        message: `Há coordenada inválida na sequência da rota. Revise os pontos antes de recalcular. Pontos com problema: ${detalhe}.`,
+      } as any;
+    }
+
+    // 4. Montar string de coordenadas para o OSRM
     const coordString = waypoints
       .map((wp: any) => `${wp.snapshot_longitude},${wp.snapshot_latitude}`)
       .join(";");
@@ -124,7 +149,7 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
     const requestHash = generateRouteHash(coordString, "osrm");
     console.log(`[internalCalculateRouteKM] Request Hash: ${requestHash}`);
 
-    // 4. Verificar Cache
+    // 5. Verificar Cache
     const { data: cached } = await supabase
       .from("route_api_cache")
       .select("response_data")
@@ -139,26 +164,42 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
       console.log(`[internalCalculateRouteKM] Cache encontrado para hash ${requestHash}`);
     } else {
       console.log(`[internalCalculateRouteKM] Cache não encontrado. Chamando OSRM...`);
-      routeData = await calculateRouteWithOSRM(coordString);
-      if (routeData && routeData.code === "Ok") {
-        // Salvar no cache
-        await supabase.from("route_api_cache").insert({
-          request_hash: requestHash,
-          provider: "osrm",
-          response_data: routeData as any
-        });
+      const osrmResult = await calculateRouteWithOSRM(coordString);
+      if (!osrmResult.ok) {
+        // Mapear code do OSRM para mensagem clara
+        const code = osrmResult.code;
+        let message = osrmResult.message;
+        let errorType = "PROVIDER_ERROR";
+        if (code === "NoRoute") {
+          errorType = "NO_ROUTE";
+          message = "O provedor não encontrou caminho entre os pontos selecionados. Verifique se algum ponto está fora de uma via roteável.";
+        } else if (code === "NoSegment") {
+          errorType = "NO_SEGMENT";
+          message = "Um dos pontos está fora de uma via roteável. Revise a geolocalização das visitas/base antes de recalcular.";
+        } else if (code === "InvalidQuery" || code === "InvalidValue") {
+          errorType = "INVALID_QUERY";
+          message = "Payload inválido enviado ao provedor de rota. Verifique se todas as coordenadas estão corretas.";
+        }
+        console.error(`[internalCalculateRouteKM] Falha OSRM rota ${routeId}: ${errorType} - ${message}`);
+        return { success: false, errorType, providerCode: code, message } as any;
       }
+      routeData = osrmResult.data;
+      // Salvar no cache
+      await supabase.from("route_api_cache").insert({
+        request_hash: requestHash,
+        provider: "osrm",
+        response_data: routeData as any,
+      });
     }
 
     if (!routeData || routeData.code !== "Ok") {
-      console.error(`[internalCalculateRouteKM] Falha no retorno do OSRM para rota ${routeId}`);
-      return { success: false, message: "Falha ao obter dados de rota do provedor." };
+      console.error(`[internalCalculateRouteKM] Cache inválido para rota ${routeId}`);
+      return { success: false, message: "Resposta em cache inválida. Tente novamente." } as any;
     }
 
     console.log(`[internalCalculateRouteKM] Distância retornada pelo OSRM: ${routeData.routes[0].distance} metros (usou cache: ${usedCache})`);
 
-    // 5. Limpar valores antigos antes de atualizar (Ponto 5 do requisito)
-    // Limpar na rota e nos waypoints para não manter resultados obsoletos
+    // 6. Limpar valores antigos antes de atualizar
     console.log(`[internalCalculateRouteKM] Limpando dados antigos da rota ${routeId}...`);
     await supabase
       .from("routes")
@@ -170,6 +211,7 @@ export async function internalCalculateRouteKM(supabase: any, routeId: string) {
         calculation_log: "Aguardando recálculo após ajuste manual" as any
       })
       .eq("id", routeId);
+
 
     await supabase
       .from("route_waypoints")
