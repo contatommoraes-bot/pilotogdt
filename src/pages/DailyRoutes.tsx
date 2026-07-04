@@ -1275,19 +1275,21 @@ export default function DailyRoutesPage() {
                                               <Clock className="w-3 h-3" /> {timeRange}
                                             </span>
                                           )}
-                                          <div className="flex items-center gap-1.5">
-                                            {(() => {
-                                              const geoStatus = isVisit ? (visit?.addresses?.geocoding_status || 'unknown') : 'completed';
-                                              const geoSource = wp.geo_source;
-                                              const { label, color } = getGeoStatusLabel(geoStatus, geoSource);
-                                              return (
-                                                <div className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-medium ${color}`}>
-                                                  {getGeoStatusIcon(geoStatus, geoSource)}
-                                                  {label}
-                                                </div>
-                                              );
-                                            })()}
-                                          </div>
+                                          {!isManual && (
+                                            <div className="flex items-center gap-1.5">
+                                              {(() => {
+                                                const geoStatus = isVisit ? (visit?.addresses?.geocoding_status || 'unknown') : 'completed';
+                                                const geoSource = wp.geo_source;
+                                                const { label, color } = getGeoStatusLabel(geoStatus, geoSource);
+                                                return (
+                                                  <div className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-medium ${color}`}>
+                                                    {getGeoStatusIcon(geoStatus, geoSource)}
+                                                    {label}
+                                                  </div>
+                                                );
+                                              })()}
+                                            </div>
+                                          )}
                                         </div>
                                       </div>
 
@@ -1518,16 +1520,23 @@ export default function DailyRoutesPage() {
 
                           ) : (
                             <>
-                              <Button
-                                className="w-full bg-green-600 hover:bg-green-700"
-                                onClick={handleApprove}
-                                disabled={routeDetails.route.status === 'READY_FOR_CALCULATION' || !canApprove}
-                                title={!canApprove ? "Seu perfil não pode aprovar rotas." : undefined}
-                              >
-                                {routeDetails.route.status === 'READY_FOR_CALCULATION'
-                                  ? "Recalcule antes de aprovar"
-                                  : "Aprovar Rota"}
-                              </Button>
+                              {(() => {
+                                const needsRecalc =
+                                  routeDetails.route.status === 'READY_FOR_CALCULATION' ||
+                                  !routeDetails.route.calculated_distance_meters ||
+                                  routeDetails.route.calculated_distance_meters <= 0 ||
+                                  !routeDetails.route.route_geometry;
+                                return (
+                                  <Button
+                                    className="w-full bg-green-600 hover:bg-green-700"
+                                    onClick={handleApprove}
+                                    disabled={needsRecalc || !canApprove}
+                                    title={!canApprove ? "Seu perfil não pode aprovar rotas." : (needsRecalc ? "Recalcule a rota antes de aprovar." : undefined)}
+                                  >
+                                    {needsRecalc ? "Recalcule antes de aprovar" : "Aprovar Rota"}
+                                  </Button>
+                                );
+                              })()}
                               <Button
                                 className="w-full"
                                 variant="outline"
