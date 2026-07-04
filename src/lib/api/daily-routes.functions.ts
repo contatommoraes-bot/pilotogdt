@@ -266,7 +266,22 @@ export const approveRoute = createServerFn({ method: "POST" })
 
 
     
-    const { data: route } = await supabase.from('routes').select('calculated_distance_meters, calculated_duration_seconds').eq('id', data.routeId).single();
+    const { data: route } = await supabase
+      .from('routes')
+      .select('status, calculated_distance_meters, calculated_duration_seconds, route_geometry')
+      .eq('id', data.routeId)
+      .single();
+
+    if (!route) throw new Error('Rota não encontrada.');
+    if ((route as any).status === 'READY_FOR_CALCULATION') {
+      throw new Error('Recalcule a rota antes de aprovar. A sequência foi alterada.');
+    }
+    if (!route.calculated_distance_meters || route.calculated_distance_meters <= 0) {
+      throw new Error('Recalcule a rota antes de aprovar. A sequência foi alterada.');
+    }
+    if (!route.route_geometry) {
+      throw new Error('Recalcule a rota antes de aprovar. A sequência foi alterada.');
+    }
 
     const { error } = await supabase
       .from('routes')
