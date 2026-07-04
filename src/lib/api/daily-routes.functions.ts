@@ -368,21 +368,41 @@ export const reorderWaypoints = createServerFn({ method: "POST" })
     await assertCanOperateRoute(supabase, userId, data.routeId);
 
 
-    
+    // Existe UNIQUE (route_id, sequence_number). Atualizar direto gera conflito
+    // quando duas posições são trocadas. Fase 1: mover tudo para um intervalo
+    // temporário. Fase 2: aplicar a sequência final.
+    const TEMP_OFFSET = 100000;
+
     for (const wp of data.waypoints) {
-      await supabase
+      const { error: e1 } = await supabase
         .from('route_waypoints')
-        .update({ 
-          sequence_number: wp.sequence_number,
-          manually_reordered: true 
-        })
+        .update({ sequence_number: TEMP_OFFSET + wp.sequence_number })
         .eq('id', wp.id);
+      if (e1) throw new Error(`Falha ao preparar reordenação (fase 1): ${e1.message}`);
     }
 
-    // Status 'CALCULATED' ou similar como fallback já que MANUALLY_ADJUSTED não existe no enum
+    for (const wp of data.waypoints) {
+      const { error: e2 } = await supabase
+        .from('route_waypoints')
+        .update({
+          sequence_number: wp.sequence_number,
+          manually_reordered: true,
+        })
+        .eq('id', wp.id);
+      if (e2) throw new Error(`Falha ao salvar reordenação (fase 2): ${e2.message}`);
+    }
+
+    // Invalidar KM/geometry e forçar recálculo
     await supabase
       .from('routes')
-      .update({ status: 'READY_FOR_CALCULATION' })
+      .update({
+        status: 'READY_FOR_CALCULATION',
+        calculated_distance_meters: null,
+        total_km: null,
+        calculated_duration_seconds: null,
+        route_geometry: null,
+        calculation_log: 'Sequência alterada manualmente. Recalcule o KM antes de aprovar.' as any,
+      })
       .eq('id', data.routeId);
 
     return { success: true };
