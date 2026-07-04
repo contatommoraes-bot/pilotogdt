@@ -1520,16 +1520,23 @@ export default function DailyRoutesPage() {
 
                           ) : (
                             <>
-                              <Button
-                                className="w-full bg-green-600 hover:bg-green-700"
-                                onClick={handleApprove}
-                                disabled={routeDetails.route.status === 'READY_FOR_CALCULATION' || !canApprove}
-                                title={!canApprove ? "Seu perfil não pode aprovar rotas." : undefined}
-                              >
-                                {routeDetails.route.status === 'READY_FOR_CALCULATION'
-                                  ? "Recalcule antes de aprovar"
-                                  : "Aprovar Rota"}
-                              </Button>
+                              {(() => {
+                                const needsRecalc =
+                                  routeDetails.route.status === 'READY_FOR_CALCULATION' ||
+                                  !routeDetails.route.calculated_distance_meters ||
+                                  routeDetails.route.calculated_distance_meters <= 0 ||
+                                  !routeDetails.route.route_geometry;
+                                return (
+                                  <Button
+                                    className="w-full bg-green-600 hover:bg-green-700"
+                                    onClick={handleApprove}
+                                    disabled={needsRecalc || !canApprove}
+                                    title={!canApprove ? "Seu perfil não pode aprovar rotas." : (needsRecalc ? "Recalcule a rota antes de aprovar." : undefined)}
+                                  >
+                                    {needsRecalc ? "Recalcule antes de aprovar" : "Aprovar Rota"}
+                                  </Button>
+                                );
+                              })()}
                               <Button
                                 className="w-full"
                                 variant="outline"
