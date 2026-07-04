@@ -552,9 +552,11 @@ export default function DailyRoutesPage() {
         await handleOpenRoute(selectedRoute, routeDetails.route.technician_id);
         await fetchRoutes();
       } else {
-        console.error("[handleRecalculate] Erro retornado:", result.message);
-        toast.error("Erro ao recalcular rota: " + result.message);
+        console.error("[handleRecalculate] Erro retornado:", result);
+        const msg = result.message || "Erro desconhecido no recálculo.";
+        toast.error(msg, { duration: 8000 });
       }
+
     } catch (err: any) {
       console.error("[handleRecalculate] Exceção:", err);
       toast.error("Erro no recálculo: " + err.message);
