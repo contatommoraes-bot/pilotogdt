@@ -248,21 +248,29 @@ function UserList() {
           redirect_to: redirectTo,
         },
       });
-      console.log("[handleGenerateLink] result", { type: r?.type, hasLink: !!r?.action_link });
+      console.log("[handleGenerateLink] result", { type: r?.type, hasLink: !!r?.action_link, already: r?.already_registered });
       if (!r?.action_link) {
         toast.error("Servidor não retornou link. Verifique logs.", { duration: 10000 });
         return;
       }
       setLinkDialog({ email: u.email, url: r.action_link, type: r.type });
-      toast.success("Link gerado. Modal aberto para cópia.");
+      if (r.already_registered && r.type === "recovery") {
+        toast.success("Este e-mail já possui cadastro. Geramos um link de redefinição de senha.");
+      } else {
+        toast.success("Link gerado. Modal aberto para cópia.");
+      }
     } catch (e: any) {
       console.error("[handleGenerateLink] error", e);
-      const msg = e?.message || String(e) || "Falha desconhecida ao gerar link.";
-      toast.error(msg, { duration: 12000 });
+      const raw = e?.message || String(e) || "Falha desconhecida ao gerar link.";
+      const friendly = /already been registered|email_exists/i.test(raw)
+        ? "Este e-mail já possui cadastro no Auth. Use 'Enviar reset de senha' ou tente novamente — o link de redefinição será gerado."
+        : raw;
+      toast.error(friendly, { duration: 12000 });
     } finally {
       setLinkBusyId(null);
     }
   }
+
 
 
   return (

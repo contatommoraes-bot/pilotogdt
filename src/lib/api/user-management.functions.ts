@@ -200,38 +200,65 @@ export const generateAccessLink = createServerFn({ method: "POST" })
     await assertAdmin(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
-    console.log("[generateAccessLink] start", { email: data.email, type: data.type, redirect_to: data.redirect_to });
+    console.log("[generateAccessLink] start", { email: data.email, requested_type: data.type, redirect_to: data.redirect_to });
 
+    // 1) Verifica se o e-mail já existe no Auth (paginado)
+    const emailLower = data.email.toLowerCase();
+    let existingUser: any = null;
+    try {
+      for (let page = 1; page <= 20; page++) {
+        const { data: list, error: listErr } = await supabaseAdmin.auth.admin.listUsers({ page, perPage: 200 });
+        if (listErr) throw listErr;
+        const found = list?.users?.find((u) => u.email?.toLowerCase() === emailLower);
+        if (found) { existingUser = found; break; }
+        if (!list?.users || list.users.length < 200) break;
+      }
+    } catch (e: any) {
+      console.error("[generateAccessLink] listUsers error", e);
+      throw new Error(`Erro ao consultar usuários existentes: ${e?.message ?? String(e)}`);
+    }
+
+    // 2) Decide o tipo real de link
+    const effectiveType: "invite" | "recovery" = existingUser ? "recovery" : "invite";
+    console.log("[generateAccessLink] resolved", { existingUser: !!existingUser, effectiveType });
+
+    // 3) Se já existe no Auth, garante sincronização com user_profiles
+    if (existingUser) {
+      const { data: prof } = await supabaseAdmin
+        .from("user_profiles")
+        .select("id, auth_user_id, email")
+        .or(`auth_user_id.eq.${existingUser.id},email.eq.${data.email}`)
+        .maybeSingle();
+      if (prof && prof.auth_user_id !== existingUser.id) {
+        const { error: syncErr } = await supabaseAdmin
+          .from("user_profiles")
+          .update({ auth_user_id: existingUser.id, email: data.email })
+          .eq("id", prof.id);
+        if (syncErr) console.warn("[generateAccessLink] sync profile failed", syncErr);
+        else console.log("[generateAccessLink] profile synced to auth_user_id", existingUser.id);
+      }
+    }
+
+    // 4) Gera o link do tipo correto
     let linkData: any = null;
-    let error: any = null;
     try {
       const res = await (supabaseAdmin as any).auth.admin.generateLink({
-        type: data.type,
+        type: effectiveType,
         email: data.email,
         options: data.redirect_to ? { redirectTo: data.redirect_to } : undefined,
       });
+      if (res?.error) throw res.error;
       linkData = res?.data;
-      error = res?.error;
     } catch (e: any) {
-      console.error("[generateAccessLink] exception", e);
-      throw new Error(`Erro do Supabase ao gerar link: ${e?.message ?? String(e)}`);
+      console.error("[generateAccessLink] generateLink error", e);
+      throw new Error(`Erro do Supabase ao gerar link (${effectiveType}): ${e?.message ?? String(e)}`);
     }
-
-    if (error) {
-      console.error("[generateAccessLink] supabase error", error);
-      throw new Error(`Erro do Supabase: ${error.message ?? JSON.stringify(error)}`);
-    }
-
-    const actionLink: string | undefined =
-      linkData?.properties?.action_link ??
-      linkData?.action_link ??
-      linkData?.properties?.hashed_token ? linkData?.properties?.action_link : undefined;
 
     const finalLink = linkData?.properties?.action_link ?? linkData?.action_link;
     if (!finalLink) {
       console.error("[generateAccessLink] no link in response", linkData);
       throw new Error(
-        "Não foi possível gerar o link de acesso. Verifique se o e-mail está cadastrado em Auth e se as Redirect URLs do projeto incluem /set-password.",
+        "Não foi possível gerar o link de acesso. Verifique se as Redirect URLs do projeto incluem /set-password.",
       );
     }
 
@@ -252,13 +279,19 @@ export const generateAccessLink = createServerFn({ method: "POST" })
         actor_profile_id: actor?.id ?? null,
         action: "access_link_generated",
         target_user_profile_id: target?.id ?? null,
-        details: { email: data.email, type: data.type },
+        details: { email: data.email, type: effectiveType, requested_type: data.type, already_registered: !!existingUser },
       });
     } catch (auditErr) {
       console.warn("[generateAccessLink] audit failed", auditErr);
     }
 
-    console.log("[generateAccessLink] success", { type: data.type });
-    return { ok: true, action_link: finalLink, type: data.type };
+    console.log("[generateAccessLink] success", { effectiveType });
+    return {
+      ok: true,
+      action_link: finalLink,
+      type: effectiveType,
+      already_registered: !!existingUser,
+    };
   });
+
 
