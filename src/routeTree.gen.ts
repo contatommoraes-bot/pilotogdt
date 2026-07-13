@@ -19,6 +19,7 @@ import { Route as AuthenticatedTechniciansBaseRouteImport } from './routes/_auth
 import { Route as AuthenticatedTeamRouteImport } from './routes/_authenticated/team'
 import { Route as AuthenticatedRoutesRouteImport } from './routes/_authenticated/routes'
 import { Route as AuthenticatedPhase5TestRouteImport } from './routes/_authenticated/phase5-test'
+import { Route as AuthenticatedOperationalAreasRouteImport } from './routes/_authenticated/operational-areas'
 import { Route as AuthenticatedMyOperationRouteImport } from './routes/_authenticated/my-operation'
 import { Route as AuthenticatedImportRouteImport } from './routes/_authenticated/import'
 import { Route as AuthenticatedConsolidatedRoutesRouteImport } from './routes/_authenticated/consolidated-routes'
@@ -78,6 +79,12 @@ const AuthenticatedPhase5TestRoute = AuthenticatedPhase5TestRouteImport.update({
   path: '/phase5-test',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedOperationalAreasRoute =
+  AuthenticatedOperationalAreasRouteImport.update({
+    id: '/operational-areas',
+    path: '/operational-areas',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedMyOperationRoute =
   AuthenticatedMyOperationRouteImport.update({
     id: '/my-operation',
@@ -135,6 +142,7 @@ export interface FileRoutesByFullPath {
   '/consolidated-routes': typeof AuthenticatedConsolidatedRoutesRoute
   '/import': typeof AuthenticatedImportRoute
   '/my-operation': typeof AuthenticatedMyOperationRoute
+  '/operational-areas': typeof AuthenticatedOperationalAreasRoute
   '/phase5-test': typeof AuthenticatedPhase5TestRoute
   '/routes': typeof AuthenticatedRoutesRoute
   '/team': typeof AuthenticatedTeamRoute
@@ -154,6 +162,7 @@ export interface FileRoutesByTo {
   '/consolidated-routes': typeof AuthenticatedConsolidatedRoutesRoute
   '/import': typeof AuthenticatedImportRoute
   '/my-operation': typeof AuthenticatedMyOperationRoute
+  '/operational-areas': typeof AuthenticatedOperationalAreasRoute
   '/phase5-test': typeof AuthenticatedPhase5TestRoute
   '/routes': typeof AuthenticatedRoutesRoute
   '/team': typeof AuthenticatedTeamRoute
@@ -175,6 +184,7 @@ export interface FileRoutesById {
   '/_authenticated/consolidated-routes': typeof AuthenticatedConsolidatedRoutesRoute
   '/_authenticated/import': typeof AuthenticatedImportRoute
   '/_authenticated/my-operation': typeof AuthenticatedMyOperationRoute
+  '/_authenticated/operational-areas': typeof AuthenticatedOperationalAreasRoute
   '/_authenticated/phase5-test': typeof AuthenticatedPhase5TestRoute
   '/_authenticated/routes': typeof AuthenticatedRoutesRoute
   '/_authenticated/team': typeof AuthenticatedTeamRoute
@@ -196,6 +206,7 @@ export interface FileRouteTypes {
     | '/consolidated-routes'
     | '/import'
     | '/my-operation'
+    | '/operational-areas'
     | '/phase5-test'
     | '/routes'
     | '/team'
@@ -215,6 +226,7 @@ export interface FileRouteTypes {
     | '/consolidated-routes'
     | '/import'
     | '/my-operation'
+    | '/operational-areas'
     | '/phase5-test'
     | '/routes'
     | '/team'
@@ -235,6 +247,7 @@ export interface FileRouteTypes {
     | '/_authenticated/consolidated-routes'
     | '/_authenticated/import'
     | '/_authenticated/my-operation'
+    | '/_authenticated/operational-areas'
     | '/_authenticated/phase5-test'
     | '/_authenticated/routes'
     | '/_authenticated/team'
@@ -328,6 +341,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedPhase5TestRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/operational-areas': {
+      id: '/_authenticated/operational-areas'
+      path: '/operational-areas'
+      fullPath: '/operational-areas'
+      preLoaderRoute: typeof AuthenticatedOperationalAreasRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/my-operation': {
       id: '/_authenticated/my-operation'
       path: '/my-operation'
@@ -392,6 +412,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedConsolidatedRoutesRoute: typeof AuthenticatedConsolidatedRoutesRoute
   AuthenticatedImportRoute: typeof AuthenticatedImportRoute
   AuthenticatedMyOperationRoute: typeof AuthenticatedMyOperationRoute
+  AuthenticatedOperationalAreasRoute: typeof AuthenticatedOperationalAreasRoute
   AuthenticatedPhase5TestRoute: typeof AuthenticatedPhase5TestRoute
   AuthenticatedRoutesRoute: typeof AuthenticatedRoutesRoute
   AuthenticatedTeamRoute: typeof AuthenticatedTeamRoute
@@ -404,6 +425,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedConsolidatedRoutesRoute: AuthenticatedConsolidatedRoutesRoute,
   AuthenticatedImportRoute: AuthenticatedImportRoute,
   AuthenticatedMyOperationRoute: AuthenticatedMyOperationRoute,
+  AuthenticatedOperationalAreasRoute: AuthenticatedOperationalAreasRoute,
   AuthenticatedPhase5TestRoute: AuthenticatedPhase5TestRoute,
   AuthenticatedRoutesRoute: AuthenticatedRoutesRoute,
   AuthenticatedTeamRoute: AuthenticatedTeamRoute,
