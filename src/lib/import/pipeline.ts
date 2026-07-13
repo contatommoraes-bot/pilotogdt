@@ -23,6 +23,7 @@ import type { AdapterResult, ImportReport } from "./types";
 export async function runImportPipeline(
   supabase: SupabaseClient,
   adapted: AdapterResult,
+  batchId?: string,
 ): Promise<ImportReport> {
   const t0 = Date.now();
 
@@ -137,6 +138,7 @@ export async function runImportPipeline(
       house_number: p.house_number,
       neighborhood: p.neighborhood,
       full_geocode_address: p.full_geocode_address,
+      ...(batchId ? { import_batch_id: batchId } : {}),
     });
   }
 
