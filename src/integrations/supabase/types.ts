@@ -157,6 +157,116 @@ export type Database = {
         }
         Relationships: []
       }
+      data_sources: {
+        Row: {
+          active: boolean
+          code: string
+          created_at: string
+          description: string | null
+          id: string
+          name: string
+          type: string
+          updated_at: string
+        }
+        Insert: {
+          active?: boolean
+          code: string
+          created_at?: string
+          description?: string | null
+          id?: string
+          name: string
+          type: string
+          updated_at?: string
+        }
+        Update: {
+          active?: boolean
+          code?: string
+          created_at?: string
+          description?: string | null
+          id?: string
+          name?: string
+          type?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      import_batches: {
+        Row: {
+          created_at: string
+          data_source_id: string
+          duplicates_ignored: number
+          duration_ms: number | null
+          error_message: string | null
+          file_hash: string | null
+          file_name: string | null
+          finished_at: string | null
+          id: string
+          imported_by: string
+          imported_rows: number
+          invalid_cod_discarded: number
+          invalid_rows_discarded: number
+          layout_version: string | null
+          started_at: string
+          status: string
+          technicians_created: number
+          total_rows: number
+          updated_at: string
+          warnings: Json
+        }
+        Insert: {
+          created_at?: string
+          data_source_id: string
+          duplicates_ignored?: number
+          duration_ms?: number | null
+          error_message?: string | null
+          file_hash?: string | null
+          file_name?: string | null
+          finished_at?: string | null
+          id?: string
+          imported_by: string
+          imported_rows?: number
+          invalid_cod_discarded?: number
+          invalid_rows_discarded?: number
+          layout_version?: string | null
+          started_at?: string
+          status?: string
+          technicians_created?: number
+          total_rows?: number
+          updated_at?: string
+          warnings?: Json
+        }
+        Update: {
+          created_at?: string
+          data_source_id?: string
+          duplicates_ignored?: number
+          duration_ms?: number | null
+          error_message?: string | null
+          file_hash?: string | null
+          file_name?: string | null
+          finished_at?: string | null
+          id?: string
+          imported_by?: string
+          imported_rows?: number
+          invalid_cod_discarded?: number
+          invalid_rows_discarded?: number
+          layout_version?: string | null
+          started_at?: string
+          status?: string
+          technicians_created?: number
+          total_rows?: number
+          updated_at?: string
+          warnings?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "import_batches_data_source_id_fkey"
+            columns: ["data_source_id"]
+            isOneToOne: false
+            referencedRelation: "data_sources"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       operational_areas: {
         Row: {
           active: boolean
@@ -328,6 +438,7 @@ export type Database = {
           full_geocode_address: string | null
           house_number: string | null
           id: string
+          import_batch_id: string | null
           imported_at: string
           neighborhood: string | null
           normalized_address: string
@@ -358,6 +469,7 @@ export type Database = {
           full_geocode_address?: string | null
           house_number?: string | null
           id?: string
+          import_batch_id?: string | null
           imported_at?: string
           neighborhood?: string | null
           normalized_address: string
@@ -388,6 +500,7 @@ export type Database = {
           full_geocode_address?: string | null
           house_number?: string | null
           id?: string
+          import_batch_id?: string | null
           imported_at?: string
           neighborhood?: string | null
           normalized_address?: string
@@ -410,6 +523,13 @@ export type Database = {
             columns: ["address_id"]
             isOneToOne: false
             referencedRelation: "addresses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "raw_attendances_import_batch_id_fkey"
+            columns: ["import_batch_id"]
+            isOneToOne: false
+            referencedRelation: "import_batches"
             referencedColumns: ["id"]
           },
           {
@@ -894,6 +1014,14 @@ export type Database = {
           updated_count: number
         }[]
       }
+      fn_close_import_batch_error: {
+        Args: { _batch_id: string; _error: string; _partial_report: Json }
+        Returns: undefined
+      }
+      fn_close_import_batch_success: {
+        Args: { _batch_id: string; _report: Json }
+        Returns: undefined
+      }
       fn_find_operational_area: {
         Args: { p_city: string; p_state: string }
         Returns: {
@@ -919,6 +1047,16 @@ export type Database = {
       fn_is_coord_in_operational_area: {
         Args: { p_city: string; p_lat: number; p_lng: number; p_state: string }
         Returns: boolean
+      }
+      fn_open_import_batch: {
+        Args: {
+          _file_hash: string
+          _file_name: string
+          _layout_version: string
+          _source_code: string
+          _total_rows: number
+        }
+        Returns: string
       }
       format_full_address_v2: {
         Args: {
