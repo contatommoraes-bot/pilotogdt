@@ -115,7 +115,7 @@ function ImportPage() {
   const [consolidating, setConsolidating] = useState(false);
   const [report, setReport] = useState<ImportReport | null>(null);
   const [consolidationReport, setConsolidationReport] = useState<ConsolidationReport | null>(null);
-  const [preview, setPreview] = useState<{ newRawCount: number; alreadyConsolidatedCount: number } | null>(null);
+  const [preview, setPreview] = useState<{ newRawCount: number; alreadyConsolidatedCount: number; discardedCount?: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [consolidationStep, setConsolidationStep] = useState(0);
