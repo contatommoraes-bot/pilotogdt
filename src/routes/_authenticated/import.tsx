@@ -44,6 +44,7 @@ const HEADER_MAP: Record<keyof RawExcelRow, string[]> = {
   cep: ["cep"],
   inicio: ["início", "inicio", "hora inicio", "start"],
   fim: ["fim", "hora fim", "end"],
+  tipo_os: ["tipo os", "tipo de os", "tipo", "tipo servico", "tipo de serviço", "tipo de servico", "tipo_os"],
 };
 
 function normalizeHeader(h: string): string {
@@ -183,7 +184,7 @@ function ImportPage() {
       const idx = buildHeaderIndex(headers);
 
       const missing = (Object.keys(idx) as (keyof RawExcelRow)[]).filter(
-        (k) => idx[k] === null && k !== "os" && k !== "wo" && k !== "contrato" && k !== "uf",
+        (k) => idx[k] === null && k !== "os" && k !== "wo" && k !== "contrato" && k !== "uf" && k !== "tipo_os",
       );
       if (missing.length > 0) {
         setError(`Cabeçalhos obrigatórios não encontrados: ${missing.join(", ")}`);
@@ -211,6 +212,7 @@ function ImportPage() {
           cep: cellToString(idx.cep != null ? r[idx.cep] : null, "text"),
           inicio: cellToString(idx.inicio != null ? r[idx.inicio] : null, "time"),
           fim: cellToString(idx.fim != null ? r[idx.fim] : null, "time"),
+          tipo_os: cellToString(idx.tipo_os != null ? r[idx.tipo_os] : null, "text"),
         });
       }
 

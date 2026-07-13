@@ -21,6 +21,8 @@ export type RawExcelRow = {
   cep: string | null;
   inicio: string | null;
   fim: string | null;
+  /** Opcional: Tipo OS bruto vindo do Connect. Se ausente, permanece NULL. */
+  tipo_os?: string | null;
 };
 
 const INVALID_COD_VALUES = new Set([
@@ -205,6 +207,10 @@ export async function adaptConnectRows(rows: RawExcelRow[]): Promise<AdapterResu
       house_number: numeroPorta,
       neighborhood: bairro,
       full_geocode_address: fullAddrWithCep,
+      tipo_os_raw: (() => {
+        const t = normalizeText(r.tipo_os ?? null);
+        return t === "" ? null : t;
+      })(),
     };
 
     result.prepared.push(prepared);

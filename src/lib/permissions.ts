@@ -27,7 +27,9 @@ export type ActionKey =
   | "reopen_route"
   | "manage_users"
   | "manage_teams"
-  | "manage_operational_areas";
+  | "manage_operational_areas"
+  | "manage_downtime_codes"
+  | "manage_service_groups";
 
 const RULES: Record<Role, Set<ActionKey>> = {
   admin: new Set([
