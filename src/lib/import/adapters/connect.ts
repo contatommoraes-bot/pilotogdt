@@ -207,6 +207,10 @@ export async function adaptConnectRows(rows: RawExcelRow[]): Promise<AdapterResu
       house_number: numeroPorta,
       neighborhood: bairro,
       full_geocode_address: fullAddrWithCep,
+      tipo_os_raw: (() => {
+        const t = normalizeText(r.tipo_os ?? null);
+        return t === "" ? null : t;
+      })(),
     };
 
     result.prepared.push(prepared);
