@@ -157,6 +157,48 @@ export type Database = {
         }
         Relationships: []
       }
+      operational_areas: {
+        Row: {
+          active: boolean
+          city: string
+          created_at: string
+          id: string
+          lat_max: number
+          lat_min: number
+          lng_max: number
+          lng_min: number
+          name: string
+          state: string
+          updated_at: string
+        }
+        Insert: {
+          active?: boolean
+          city: string
+          created_at?: string
+          id?: string
+          lat_max: number
+          lat_min: number
+          lng_max: number
+          lng_min: number
+          name: string
+          state?: string
+          updated_at?: string
+        }
+        Update: {
+          active?: boolean
+          city?: string
+          created_at?: string
+          id?: string
+          lat_max?: number
+          lat_min?: number
+          lng_max?: number
+          lng_min?: number
+          name?: string
+          state?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       operational_visits: {
         Row: {
           address_id: string | null
@@ -851,6 +893,32 @@ export type Database = {
         Returns: {
           updated_count: number
         }[]
+      }
+      fn_find_operational_area: {
+        Args: { p_city: string; p_state: string }
+        Returns: {
+          active: boolean
+          city: string
+          created_at: string
+          id: string
+          lat_max: number
+          lat_min: number
+          lng_max: number
+          lng_min: number
+          name: string
+          state: string
+          updated_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "operational_areas"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_is_coord_in_operational_area: {
+        Args: { p_city: string; p_lat: number; p_lng: number; p_state: string }
+        Returns: boolean
       }
       format_full_address_v2: {
         Args: {
