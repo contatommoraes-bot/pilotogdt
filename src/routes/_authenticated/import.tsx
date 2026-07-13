@@ -253,7 +253,7 @@ function ImportPage() {
       setConsolidationReport(result);
       setConsolidationStep(CONSOLIDATION_STEPS.length - 1);
       setConsolidationSuccess(
-        `Consolidação concluída em ${(result.durationMs / 1000).toFixed(2)}s — ${result.totalVisitsCreated} visitas criadas, ${result.totalVisitsReused} reutilizadas.`,
+        `Consolidação concluída em ${(result.durationMs / 1000).toFixed(2)}s — ${result.totalVisitsCreated} visitas criadas, ${result.totalVisitsReused} reutilizadas, ${result.discardedAlreadyConsolidatedWO} descartadas (WO já consolidada).`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
