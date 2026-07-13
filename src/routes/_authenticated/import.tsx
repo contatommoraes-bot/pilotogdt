@@ -212,6 +212,7 @@ function ImportPage() {
           cep: cellToString(idx.cep != null ? r[idx.cep] : null, "text"),
           inicio: cellToString(idx.inicio != null ? r[idx.inicio] : null, "time"),
           fim: cellToString(idx.fim != null ? r[idx.fim] : null, "time"),
+          tipo_os: cellToString(idx.tipo_os != null ? r[idx.tipo_os] : null, "text"),
         });
       }
 
