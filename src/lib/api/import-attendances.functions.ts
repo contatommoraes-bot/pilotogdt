@@ -50,19 +50,29 @@ export const importAttendances = createServerFn({ method: "POST" })
 
     const adapted = await adaptConnectRows(data.rows);
 
+    // Padrão do layout Connect quando não vier da tela.
+    const effectiveLayoutVersion = data.layoutVersion ?? "connect-v1";
+
     // 1) Abre lote. Se falhar aqui, aborta antes de gravar em raw_attendances.
     const batchId = await openBatch(context.supabase, {
       sourceCode: 'connect',
-      layoutVersion: data.layoutVersion ?? "connect-v1",
+      layoutVersion: effectiveLayoutVersion,
       fileName: data.fileName ?? null,
       fileHash: data.fileHash ?? null,
       totalRows: adapted.totalRows,
     });
 
+    // Etapa 3: resolve identidade da fonte (data_source_id + layout_version)
+    // a partir do lote recém-aberto, sem alterar a assinatura da RPC.
+    const identity = await fetchBatchIdentity(context.supabase, batchId);
+
     // 2) Executa pipeline. Falha aqui = falha real de dados → lote 'error'.
     let report: ImportReport;
     try {
-      report = await runImportPipeline(context.supabase, adapted, batchId);
+      report = await runImportPipeline(context.supabase, adapted, batchId, {
+        dataSourceId: identity.dataSourceId,
+        layoutVersion: identity.layoutVersion ?? effectiveLayoutVersion,
+      });
     } catch (pipelineErr) {
       const message =
         pipelineErr instanceof Error ? pipelineErr.message : String(pipelineErr);
