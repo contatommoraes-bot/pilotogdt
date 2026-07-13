@@ -24,6 +24,7 @@ export async function runImportPipeline(
   supabase: SupabaseClient,
   adapted: AdapterResult,
   batchId?: string,
+  sourceIdentity?: { dataSourceId?: string | null; layoutVersion?: string | null },
 ): Promise<ImportReport> {
   const t0 = Date.now();
 
