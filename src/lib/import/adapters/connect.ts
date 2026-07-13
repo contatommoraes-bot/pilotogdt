@@ -21,6 +21,8 @@ export type RawExcelRow = {
   cep: string | null;
   inicio: string | null;
   fim: string | null;
+  /** Opcional: Tipo OS bruto vindo do Connect. Se ausente, permanece NULL. */
+  tipo_os?: string | null;
 };
 
 const INVALID_COD_VALUES = new Set([
