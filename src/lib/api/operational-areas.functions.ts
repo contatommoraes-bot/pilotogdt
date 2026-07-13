@@ -20,9 +20,9 @@ export interface OperationalAreaAuditEntry {
   actor_user_id: string | null;
   action: string;
   created_at: string;
-  details: Record<string, unknown>;
-  actor_email?: string | null;
-  actor_full_name?: string | null;
+  details: any;
+  actor_email: string | null;
+  actor_full_name: string | null;
 }
 
 export type CoordinateTestResult =
