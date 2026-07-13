@@ -432,6 +432,9 @@ export type Database = {
           cidade: string | null
           cod: string
           complemento: string | null
+          consolidation_discard_reason: string | null
+          consolidation_processed_at: string | null
+          consolidation_status: string | null
           contract_number: string | null
           destination_address: string
           end_time: string | null
@@ -463,6 +466,9 @@ export type Database = {
           cidade?: string | null
           cod: string
           complemento?: string | null
+          consolidation_discard_reason?: string | null
+          consolidation_processed_at?: string | null
+          consolidation_status?: string | null
           contract_number?: string | null
           destination_address: string
           end_time?: string | null
@@ -494,6 +500,9 @@ export type Database = {
           cidade?: string | null
           cod?: string
           complemento?: string | null
+          consolidation_discard_reason?: string | null
+          consolidation_processed_at?: string | null
+          consolidation_status?: string | null
           contract_number?: string | null
           destination_address?: string
           end_time?: string | null

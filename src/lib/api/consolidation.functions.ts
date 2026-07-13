@@ -14,19 +14,33 @@ export type ConsolidationReport = {
   totalAnomalies: number;
   durationMs: number;
   alreadyConsolidatedSkipped: number;
+  discardedAlreadyConsolidatedWO: number;
+  rawMarkedConsolidated: number;
 };
 
 export const previewConsolidation = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     const { supabase } = context;
-    const [pending, done] = await Promise.all([
-      supabase.from("raw_attendances").select("id", { count: "exact", head: true }).is("operational_visit_id", null),
-      supabase.from("raw_attendances").select("id", { count: "exact", head: true }).not("operational_visit_id", "is", null),
+    const [pending, done, discarded] = await Promise.all([
+      supabase
+        .from("raw_attendances")
+        .select("id", { count: "exact", head: true })
+        .is("operational_visit_id", null)
+        .or("consolidation_status.is.null,consolidation_status.eq.pending"),
+      supabase
+        .from("raw_attendances")
+        .select("id", { count: "exact", head: true })
+        .not("operational_visit_id", "is", null),
+      supabase
+        .from("raw_attendances")
+        .select("id", { count: "exact", head: true })
+        .eq("consolidation_status", "discarded"),
     ]);
     return {
       newRawCount: pending.count || 0,
       alreadyConsolidatedCount: done.count || 0,
+      discardedCount: discarded.count || 0,
     };
   });
 
@@ -38,15 +52,16 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
     const { supabase } = context;
 
 
-    // 1) Buscar todos os atendimentos brutos ainda não consolidados
-    // Importante: buscamos em lotes se necessário.
+    // 1) Buscar apenas atendimentos brutos ainda pendentes de consolidação.
+    //    Fila = operational_visit_id IS NULL AND consolidation_status pending/null.
     const { data: rawData, error: fetchErr } = await supabase
       .from("raw_attendances")
       .select("*")
-      .is("operational_visit_id", null);
+      .is("operational_visit_id", null)
+      .or("consolidation_status.is.null,consolidation_status.eq.pending");
 
     if (fetchErr) throw new Error(`Erro ao buscar dados brutos: ${fetchErr.message}`);
-    
+
     // Conta raw_attendances já consolidados (informativo — não reprocessados)
     const { count: skippedCount } = await supabase
       .from("raw_attendances")
@@ -63,6 +78,8 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
       totalAnomalies: 0,
       durationMs: 0,
       alreadyConsolidatedSkipped: skippedCount || 0,
+      discardedAlreadyConsolidatedWO: 0,
+      rawMarkedConsolidated: 0,
     };
 
     if (!rawData || rawData.length === 0) {
@@ -70,8 +87,44 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
       return report;
     }
 
+    // Helpers de marcação (não tocam attendance_hash, import_batch_id nem operational_visit_id
+    // além do que o fluxo já fazia).
+    async function markConsolidated(rawIds: string[], visitId: string) {
+      const { error } = await supabase
+        .from("raw_attendances")
+        .update({
+          operational_visit_id: visitId,
+          consolidation_status: "consolidated",
+          consolidation_processed_at: new Date().toISOString(),
+        })
+        .in("id", rawIds);
+      if (error) {
+        console.error(`Erro ao vincular raw_attendances à visita ${visitId}:`, error);
+        return 0;
+      }
+      report.linksUpdated += rawIds.length;
+      report.rawMarkedConsolidated += rawIds.length;
+      return rawIds.length;
+    }
+
+    async function markDiscarded(rawIds: string[], reason: string) {
+      const { error } = await supabase
+        .from("raw_attendances")
+        .update({
+          consolidation_status: "discarded",
+          consolidation_discard_reason: reason,
+          consolidation_processed_at: new Date().toISOString(),
+        })
+        .in("id", rawIds);
+      if (error) {
+        console.error(`Erro ao marcar raw_attendances como discarded (${reason}):`, error);
+        return 0;
+      }
+      return rawIds.length;
+    }
+
     // 2) Agrupar por WO (Regra 1) e Agrupamento Composto (Regra 2-7)
-    
+
     type GroupKey = string;
     type AttendanceGroup = {
       type: "WO" | "COMPOSITE";
@@ -149,6 +202,40 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
       const isAnomaly = totalOS > 10;
       const anomalyReason = isAnomaly ? "WO_WITH_MORE_THAN_10_OS" : null;
 
+      // Regra A (solução A): quando há WO, ela é globalmente única em
+      // operational_visits. Se já existir uma visita com essa WO em OUTRO
+      // técnico/data/endereço, isso é reatribuição — NÃO tentar INSERT
+      // (colidiria com uq_operational_visits_work_order). Marcar como
+      // discarded para sair da fila de consolidação.
+      if (group.work_order) {
+        const { data: woVisit } = await supabase
+          .from("operational_visits")
+          .select("id, technician_id, registration_date, normalized_address")
+          .eq("work_order", group.work_order)
+          .maybeSingle();
+
+        if (woVisit) {
+          const sameTech = woVisit.technician_id === group.technician_id;
+          const sameDate = woVisit.registration_date === group.registration_date;
+          const sameAddr = (woVisit.normalized_address ?? "") === (group.normalized_address ?? "");
+
+          if (sameTech && sameDate && sameAddr) {
+            // Reutilização legítima (idempotência).
+            report.totalVisitsReused++;
+            await markConsolidated(group.rawIds, woVisit.id);
+            continue;
+          }
+
+          // Reatribuição de WO — descartar por regra operacional.
+          const discarded = await markDiscarded(
+            group.rawIds,
+            "wo_already_consolidated_other_technician_or_date",
+          );
+          report.discardedAlreadyConsolidatedWO += discarded;
+          continue;
+        }
+      }
+
       if (isAnomaly) report.totalAnomalies++;
 
       // A) Endereço mestre
@@ -169,19 +256,20 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
       if (masterAddress.created) report.addressesCreated++;
       else report.addressesReused++;
 
-      // B) Tentar encontrar visita existente para idempotência
+      // B) Tentar encontrar visita existente para idempotência (fluxo composite
+      //    ou WO ainda inexistente).
       let query = supabase
         .from("operational_visits")
         .select("id")
         .eq("technician_id", group.technician_id)
         .eq("registration_date", group.registration_date)
         .eq("normalized_address", group.normalized_address);
-      
+
       if (group.work_order) {
         query = query.eq("work_order", group.work_order);
       } else {
         query = query.is("work_order", null);
-        
+
         if (group.contract_number) query = query.eq("contract_number", group.contract_number);
         else query = query.is("contract_number", null);
 
@@ -236,17 +324,8 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
         report.totalVisitsCreated++;
       }
 
-      // 4) Vincular os raw_attendances
-      const { error: updateErr } = await supabase
-        .from("raw_attendances")
-        .update({ operational_visit_id: visitId })
-        .in("id", group.rawIds);
-
-      if (updateErr) {
-        console.error(`Erro ao vincular raw_attendances à visita ${visitId}:`, updateErr);
-      } else {
-        report.linksUpdated += group.rawIds.length;
-      }
+      // 4) Vincular os raw_attendances + marcar consolidados.
+      await markConsolidated(group.rawIds, visitId);
     }
 
     report.durationMs = Date.now() - t0;

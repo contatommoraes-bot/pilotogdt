@@ -115,7 +115,7 @@ function ImportPage() {
   const [consolidating, setConsolidating] = useState(false);
   const [report, setReport] = useState<ImportReport | null>(null);
   const [consolidationReport, setConsolidationReport] = useState<ConsolidationReport | null>(null);
-  const [preview, setPreview] = useState<{ newRawCount: number; alreadyConsolidatedCount: number } | null>(null);
+  const [preview, setPreview] = useState<{ newRawCount: number; alreadyConsolidatedCount: number; discardedCount?: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [consolidationStep, setConsolidationStep] = useState(0);
@@ -253,7 +253,7 @@ function ImportPage() {
       setConsolidationReport(result);
       setConsolidationStep(CONSOLIDATION_STEPS.length - 1);
       setConsolidationSuccess(
-        `Consolidação concluída em ${(result.durationMs / 1000).toFixed(2)}s — ${result.totalVisitsCreated} visitas criadas, ${result.totalVisitsReused} reutilizadas.`,
+        `Consolidação concluída em ${(result.durationMs / 1000).toFixed(2)}s — ${result.totalVisitsCreated} visitas criadas, ${result.totalVisitsReused} reutilizadas, ${result.discardedAlreadyConsolidatedWO} descartadas (WO já consolidada).`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -470,6 +470,7 @@ function ImportPage() {
                   <Stat label="Endereços criados" value={consolidationReport.addressesCreated} />
                   <Stat label="Endereços reutilizados" value={consolidationReport.addressesReused} />
                   <Stat label="Vínculos atualizados" value={consolidationReport.linksUpdated} />
+                  <Stat label="Descartados (WO já consolidada em outro técnico/data)" value={consolidationReport.discardedAlreadyConsolidatedWO} />
                   <Stat label="Anomalias detectadas (>10 OS)" value={consolidationReport.totalAnomalies} />
                   <div className="rounded-lg border p-3">
                     <dt className="text-xs text-muted-foreground">Tempo de processamento</dt>
