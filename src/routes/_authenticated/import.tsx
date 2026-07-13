@@ -44,6 +44,7 @@ const HEADER_MAP: Record<keyof RawExcelRow, string[]> = {
   cep: ["cep"],
   inicio: ["início", "inicio", "hora inicio", "start"],
   fim: ["fim", "hora fim", "end"],
+  tipo_os: ["tipo os", "tipo de os", "tipo", "tipo servico", "tipo de serviço", "tipo de servico", "tipo_os"],
 };
 
 function normalizeHeader(h: string): string {
