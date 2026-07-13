@@ -37,6 +37,30 @@ export async function openBatch(
   return data;
 }
 
+/**
+ * Lê identidade da fonte (data_source_id, layout_version) a partir do lote
+ * recém-aberto, sem alterar a assinatura da RPC já validada.
+ * Etapa 3: usada para propagar identidade de origem ao pipeline.
+ */
+export async function fetchBatchIdentity(
+  supabase: SupabaseClient,
+  batchId: string,
+): Promise<{ dataSourceId: string | null; layoutVersion: string | null }> {
+  const { data, error } = await supabase
+    .from("import_batches")
+    .select("data_source_id, layout_version")
+    .eq("id", batchId)
+    .maybeSingle();
+  if (error) {
+    console.warn(`[Import] Não foi possível ler identidade do lote ${batchId}: ${error.message}`);
+    return { dataSourceId: null, layoutVersion: null };
+  }
+  return {
+    dataSourceId: (data?.data_source_id as string | null) ?? null,
+    layoutVersion: (data?.layout_version as string | null) ?? null,
+  };
+}
+
 export async function closeBatchSuccess(
   supabase: SupabaseClient,
   batchId: string,

@@ -436,6 +436,7 @@ export type Database = {
           consolidation_processed_at: string | null
           consolidation_status: string | null
           contract_number: string | null
+          data_source_id: string | null
           destination_address: string
           end_time: string | null
           full_geocode_address: string | null
@@ -451,6 +452,8 @@ export type Database = {
           pais: string | null
           registration_date: string
           service_order: string
+          source_layout_version: string | null
+          source_record_id: string | null
           start_time: string | null
           street_name: string | null
           technician_id: string
@@ -470,6 +473,7 @@ export type Database = {
           consolidation_processed_at?: string | null
           consolidation_status?: string | null
           contract_number?: string | null
+          data_source_id?: string | null
           destination_address: string
           end_time?: string | null
           full_geocode_address?: string | null
@@ -485,6 +489,8 @@ export type Database = {
           pais?: string | null
           registration_date: string
           service_order: string
+          source_layout_version?: string | null
+          source_record_id?: string | null
           start_time?: string | null
           street_name?: string | null
           technician_id: string
@@ -504,6 +510,7 @@ export type Database = {
           consolidation_processed_at?: string | null
           consolidation_status?: string | null
           contract_number?: string | null
+          data_source_id?: string | null
           destination_address?: string
           end_time?: string | null
           full_geocode_address?: string | null
@@ -519,6 +526,8 @@ export type Database = {
           pais?: string | null
           registration_date?: string
           service_order?: string
+          source_layout_version?: string | null
+          source_record_id?: string | null
           start_time?: string | null
           street_name?: string | null
           technician_id?: string
@@ -532,6 +541,13 @@ export type Database = {
             columns: ["address_id"]
             isOneToOne: false
             referencedRelation: "addresses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "raw_attendances_data_source_id_fkey"
+            columns: ["data_source_id"]
+            isOneToOne: false
+            referencedRelation: "data_sources"
             referencedColumns: ["id"]
           },
           {

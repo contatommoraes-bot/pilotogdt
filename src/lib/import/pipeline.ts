@@ -24,6 +24,7 @@ export async function runImportPipeline(
   supabase: SupabaseClient,
   adapted: AdapterResult,
   batchId?: string,
+  sourceIdentity?: { dataSourceId?: string | null; layoutVersion?: string | null },
 ): Promise<ImportReport> {
   const t0 = Date.now();
 
@@ -139,6 +140,9 @@ export async function runImportPipeline(
       neighborhood: p.neighborhood,
       full_geocode_address: p.full_geocode_address,
       ...(batchId ? { import_batch_id: batchId } : {}),
+      ...(sourceIdentity?.dataSourceId ? { data_source_id: sourceIdentity.dataSourceId } : {}),
+      ...(sourceIdentity?.layoutVersion ? { source_layout_version: sourceIdentity.layoutVersion } : {}),
+      // source_record_id permanece NULL para Connect nesta etapa.
     });
   }
 
