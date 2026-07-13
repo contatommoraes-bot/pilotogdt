@@ -190,6 +190,45 @@ export type Database = {
         }
         Relationships: []
       }
+      downtime_codes: {
+        Row: {
+          active: boolean
+          classification: string
+          code: string
+          created_at: string
+          description: string
+          id: string
+          is_expurgo: boolean
+          notes: string | null
+          requires_cop_validation: boolean
+          updated_at: string
+        }
+        Insert: {
+          active?: boolean
+          classification?: string
+          code: string
+          created_at?: string
+          description: string
+          id?: string
+          is_expurgo?: boolean
+          notes?: string | null
+          requires_cop_validation?: boolean
+          updated_at?: string
+        }
+        Update: {
+          active?: boolean
+          classification?: string
+          code?: string
+          created_at?: string
+          description?: string
+          id?: string
+          is_expurgo?: boolean
+          notes?: string | null
+          requires_cop_validation?: boolean
+          updated_at?: string
+        }
+        Relationships: []
+      }
       import_batches: {
         Row: {
           created_at: string
@@ -864,6 +903,7 @@ export type Database = {
           created_at: string
           details: Json
           id: string
+          target_downtime_code_id: string | null
           target_operational_area_id: string | null
           target_technician_id: string | null
           target_user_profile_id: string | null
@@ -875,6 +915,7 @@ export type Database = {
           created_at?: string
           details?: Json
           id?: string
+          target_downtime_code_id?: string | null
           target_operational_area_id?: string | null
           target_technician_id?: string | null
           target_user_profile_id?: string | null
@@ -886,6 +927,7 @@ export type Database = {
           created_at?: string
           details?: Json
           id?: string
+          target_downtime_code_id?: string | null
           target_operational_area_id?: string | null
           target_technician_id?: string | null
           target_user_profile_id?: string | null
@@ -896,6 +938,13 @@ export type Database = {
             columns: ["actor_profile_id"]
             isOneToOne: false
             referencedRelation: "user_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "user_audit_log_target_downtime_code_id_fkey"
+            columns: ["target_downtime_code_id"]
+            isOneToOne: false
+            referencedRelation: "downtime_codes"
             referencedColumns: ["id"]
           },
           {
@@ -915,6 +964,38 @@ export type Database = {
           {
             foreignKeyName: "user_audit_log_target_user_profile_id_fkey"
             columns: ["target_user_profile_id"]
+            isOneToOne: false
+            referencedRelation: "user_profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      user_extra_permissions: {
+        Row: {
+          granted_at: string
+          granted_by: string | null
+          id: string
+          permission: string
+          user_profile_id: string
+        }
+        Insert: {
+          granted_at?: string
+          granted_by?: string | null
+          id?: string
+          permission: string
+          user_profile_id: string
+        }
+        Update: {
+          granted_at?: string
+          granted_by?: string | null
+          id?: string
+          permission?: string
+          user_profile_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_extra_permissions_user_profile_id_fkey"
+            columns: ["user_profile_id"]
             isOneToOne: false
             referencedRelation: "user_profiles"
             referencedColumns: ["id"]
@@ -1119,6 +1200,34 @@ export type Database = {
           neighborhood: string
         }[]
       }
+      rpc_downtime_code_create: {
+        Args: {
+          _classification: string
+          _code: string
+          _description: string
+          _is_expurgo: boolean
+          _notes: string
+          _reason: string
+          _requires_cop: boolean
+        }
+        Returns: string
+      }
+      rpc_downtime_code_set_active: {
+        Args: { _active: boolean; _id: string; _reason: string }
+        Returns: undefined
+      }
+      rpc_downtime_code_update: {
+        Args: {
+          _classification: string
+          _description: string
+          _id: string
+          _is_expurgo: boolean
+          _notes: string
+          _reason: string
+          _requires_cop: boolean
+        }
+        Returns: undefined
+      }
       rpc_operational_area_create: {
         Args: {
           _city: string
@@ -1154,6 +1263,10 @@ export type Database = {
           _state: string
         }
         Returns: undefined
+      }
+      user_has_extra_permission: {
+        Args: { _permission: string; _uid: string }
+        Returns: boolean
       }
     }
     Enums: {

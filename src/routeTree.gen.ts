@@ -22,6 +22,7 @@ import { Route as AuthenticatedPhase5TestRouteImport } from './routes/_authentic
 import { Route as AuthenticatedOperationalAreasRouteImport } from './routes/_authenticated/operational-areas'
 import { Route as AuthenticatedMyOperationRouteImport } from './routes/_authenticated/my-operation'
 import { Route as AuthenticatedImportRouteImport } from './routes/_authenticated/import'
+import { Route as AuthenticatedDowntimeCodesRouteImport } from './routes/_authenticated/downtime-codes'
 import { Route as AuthenticatedConsolidatedRoutesRouteImport } from './routes/_authenticated/consolidated-routes'
 import { Route as AuthenticatedAccountRouteImport } from './routes/_authenticated/account'
 import { Route as Char91DotwellKnownChar93OauthProtectedResourceRouteImport } from './routes/[.well-known]/oauth-protected-resource'
@@ -96,6 +97,12 @@ const AuthenticatedImportRoute = AuthenticatedImportRouteImport.update({
   path: '/import',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedDowntimeCodesRoute =
+  AuthenticatedDowntimeCodesRouteImport.update({
+    id: '/downtime-codes',
+    path: '/downtime-codes',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedConsolidatedRoutesRoute =
   AuthenticatedConsolidatedRoutesRouteImport.update({
     id: '/consolidated-routes',
@@ -140,6 +147,7 @@ export interface FileRoutesByFullPath {
   '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRoute
   '/account': typeof AuthenticatedAccountRoute
   '/consolidated-routes': typeof AuthenticatedConsolidatedRoutesRoute
+  '/downtime-codes': typeof AuthenticatedDowntimeCodesRoute
   '/import': typeof AuthenticatedImportRoute
   '/my-operation': typeof AuthenticatedMyOperationRoute
   '/operational-areas': typeof AuthenticatedOperationalAreasRoute
@@ -160,6 +168,7 @@ export interface FileRoutesByTo {
   '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRoute
   '/account': typeof AuthenticatedAccountRoute
   '/consolidated-routes': typeof AuthenticatedConsolidatedRoutesRoute
+  '/downtime-codes': typeof AuthenticatedDowntimeCodesRoute
   '/import': typeof AuthenticatedImportRoute
   '/my-operation': typeof AuthenticatedMyOperationRoute
   '/operational-areas': typeof AuthenticatedOperationalAreasRoute
@@ -182,6 +191,7 @@ export interface FileRoutesById {
   '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRoute
   '/_authenticated/account': typeof AuthenticatedAccountRoute
   '/_authenticated/consolidated-routes': typeof AuthenticatedConsolidatedRoutesRoute
+  '/_authenticated/downtime-codes': typeof AuthenticatedDowntimeCodesRoute
   '/_authenticated/import': typeof AuthenticatedImportRoute
   '/_authenticated/my-operation': typeof AuthenticatedMyOperationRoute
   '/_authenticated/operational-areas': typeof AuthenticatedOperationalAreasRoute
@@ -204,6 +214,7 @@ export interface FileRouteTypes {
     | '/.well-known/oauth-protected-resource'
     | '/account'
     | '/consolidated-routes'
+    | '/downtime-codes'
     | '/import'
     | '/my-operation'
     | '/operational-areas'
@@ -224,6 +235,7 @@ export interface FileRouteTypes {
     | '/.well-known/oauth-protected-resource'
     | '/account'
     | '/consolidated-routes'
+    | '/downtime-codes'
     | '/import'
     | '/my-operation'
     | '/operational-areas'
@@ -245,6 +257,7 @@ export interface FileRouteTypes {
     | '/.well-known/oauth-protected-resource'
     | '/_authenticated/account'
     | '/_authenticated/consolidated-routes'
+    | '/_authenticated/downtime-codes'
     | '/_authenticated/import'
     | '/_authenticated/my-operation'
     | '/_authenticated/operational-areas'
@@ -362,6 +375,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedImportRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/downtime-codes': {
+      id: '/_authenticated/downtime-codes'
+      path: '/downtime-codes'
+      fullPath: '/downtime-codes'
+      preLoaderRoute: typeof AuthenticatedDowntimeCodesRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/consolidated-routes': {
       id: '/_authenticated/consolidated-routes'
       path: '/consolidated-routes'
@@ -410,6 +430,7 @@ declare module '@tanstack/react-router' {
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedAccountRoute: typeof AuthenticatedAccountRoute
   AuthenticatedConsolidatedRoutesRoute: typeof AuthenticatedConsolidatedRoutesRoute
+  AuthenticatedDowntimeCodesRoute: typeof AuthenticatedDowntimeCodesRoute
   AuthenticatedImportRoute: typeof AuthenticatedImportRoute
   AuthenticatedMyOperationRoute: typeof AuthenticatedMyOperationRoute
   AuthenticatedOperationalAreasRoute: typeof AuthenticatedOperationalAreasRoute
@@ -423,6 +444,7 @@ interface AuthenticatedRouteRouteChildren {
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAccountRoute: AuthenticatedAccountRoute,
   AuthenticatedConsolidatedRoutesRoute: AuthenticatedConsolidatedRoutesRoute,
+  AuthenticatedDowntimeCodesRoute: AuthenticatedDowntimeCodesRoute,
   AuthenticatedImportRoute: AuthenticatedImportRoute,
   AuthenticatedMyOperationRoute: AuthenticatedMyOperationRoute,
   AuthenticatedOperationalAreasRoute: AuthenticatedOperationalAreasRoute,

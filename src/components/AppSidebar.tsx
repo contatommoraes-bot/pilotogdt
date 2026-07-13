@@ -1,5 +1,5 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { Home, Upload, Map, Users, BarChart3, LogOut, Shield, UsersRound, UserCog, LayoutDashboard, MapPin } from "lucide-react";
+import { Home, Upload, Map, Users, BarChart3, LogOut, Shield, UsersRound, UserCog, LayoutDashboard, MapPin, ListChecks } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -33,6 +33,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/consolidated-routes", label: "Consolidado", icon: BarChart3 },
   { to: "/team", label: "Gestão de Equipes", icon: UsersRound, managementOnly: true },
   { to: "/operational-areas", label: "Áreas Operacionais", icon: MapPin, managementOnly: true },
+  { to: "/downtime-codes", label: "Códigos de Baixa", icon: ListChecks, managementOnly: true },
   { to: "/users", label: "Gestão de Usuários", icon: Shield, adminOnly: true },
   { to: "/account", label: "Minha Conta", icon: UserCog },
 ];
