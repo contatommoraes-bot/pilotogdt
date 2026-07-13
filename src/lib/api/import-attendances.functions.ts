@@ -3,7 +3,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { assertCanAct } from "./_authz";
 import { adaptConnectRows, type RawExcelRow } from "@/lib/import/adapters/connect";
 import { runImportPipeline } from "@/lib/import/pipeline";
-import { openBatch, closeBatchSuccess, closeBatchError } from "@/lib/import/batch";
+import { openBatch, closeBatchSuccess, closeBatchError, fetchBatchIdentity } from "@/lib/import/batch";
 import type { ImportReport } from "@/lib/import/types";
 
 // Re-exports para preservar a API pública consumida pelas telas atuais
