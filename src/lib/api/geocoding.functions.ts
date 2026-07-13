@@ -561,13 +561,30 @@ export const updateAddressGeocoding = createServerFn({ method: "POST" })
 
     const { data: current } = await supabase
       .from("addresses")
-      .select("latitude, longitude, manual_correction")
+      .select("latitude, longitude, manual_correction, city, state")
       .eq("id", data.addressId)
       .single();
 
     if (current?.manual_correction && !data.isManual) {
       return { success: false, message: "Endereço possui correção manual." };
     }
+
+    // Ajuste MVP: correção manual também respeita a área operacional configurada.
+    // Se a cidade/UF do endereço não tem área ativa cadastrada, OU a coord cai
+    // fora da caixa, rejeitamos com mensagem clara.
+    if (data.isManual) {
+      const areaCheck = await validateCoordAgainstArea(
+        supabase,
+        current?.city,
+        current?.state,
+        data.latitude,
+        data.longitude,
+      );
+      if (!areaCheck.ok) {
+        return { success: false, message: areaCheck.message, reason: areaCheck.reason };
+      }
+    }
+
 
     if (data.isManual) {
       const { data: userData } = await supabase.auth.getUser();
