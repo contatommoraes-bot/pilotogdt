@@ -497,6 +497,7 @@ export type Database = {
           street_name: string | null
           technician_id: string
           technician_name_original: string
+          tipo_os_raw: string | null
           uf: string | null
           work_order: string | null
         }
@@ -534,6 +535,7 @@ export type Database = {
           street_name?: string | null
           technician_id: string
           technician_name_original: string
+          tipo_os_raw?: string | null
           uf?: string | null
           work_order?: string | null
         }
@@ -571,6 +573,7 @@ export type Database = {
           street_name?: string | null
           technician_id?: string
           technician_name_original?: string
+          tipo_os_raw?: string | null
           uf?: string | null
           work_order?: string | null
         }
@@ -848,6 +851,39 @@ export type Database = {
           },
         ]
       }
+      service_groups: {
+        Row: {
+          active: boolean
+          created_at: string
+          grupo_os: string
+          id: string
+          notes: string | null
+          segmento: string | null
+          tipo_os: string
+          updated_at: string
+        }
+        Insert: {
+          active?: boolean
+          created_at?: string
+          grupo_os: string
+          id?: string
+          notes?: string | null
+          segmento?: string | null
+          tipo_os: string
+          updated_at?: string
+        }
+        Update: {
+          active?: boolean
+          created_at?: string
+          grupo_os?: string
+          id?: string
+          notes?: string | null
+          segmento?: string | null
+          tipo_os?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       technicians: {
         Row: {
           base_address: string | null
@@ -905,6 +941,7 @@ export type Database = {
           id: string
           target_downtime_code_id: string | null
           target_operational_area_id: string | null
+          target_service_group_id: string | null
           target_technician_id: string | null
           target_user_profile_id: string | null
         }
@@ -917,6 +954,7 @@ export type Database = {
           id?: string
           target_downtime_code_id?: string | null
           target_operational_area_id?: string | null
+          target_service_group_id?: string | null
           target_technician_id?: string | null
           target_user_profile_id?: string | null
         }
@@ -929,6 +967,7 @@ export type Database = {
           id?: string
           target_downtime_code_id?: string | null
           target_operational_area_id?: string | null
+          target_service_group_id?: string | null
           target_technician_id?: string | null
           target_user_profile_id?: string | null
         }
@@ -952,6 +991,13 @@ export type Database = {
             columns: ["target_operational_area_id"]
             isOneToOne: false
             referencedRelation: "operational_areas"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "user_audit_log_target_service_group_id_fkey"
+            columns: ["target_service_group_id"]
+            isOneToOne: false
+            referencedRelation: "service_groups"
             referencedColumns: ["id"]
           },
           {
@@ -1262,6 +1308,34 @@ export type Database = {
           _reason: string
           _state: string
         }
+        Returns: undefined
+      }
+      rpc_service_group_create: {
+        Args: {
+          _grupo_os: string
+          _notes: string
+          _reason: string
+          _segmento: string
+          _tipo_os: string
+        }
+        Returns: string
+      }
+      rpc_service_group_set_active: {
+        Args: { _active: boolean; _id: string; _reason: string }
+        Returns: undefined
+      }
+      rpc_service_group_update: {
+        Args: {
+          _grupo_os: string
+          _id: string
+          _notes: string
+          _reason: string
+          _segmento: string
+        }
+        Returns: undefined
+      }
+      rpc_service_group_update_tipo_os: {
+        Args: { _id: string; _reason: string; _tipo_os: string }
         Returns: undefined
       }
       user_has_extra_permission: {
