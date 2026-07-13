@@ -138,6 +138,7 @@ export async function runImportPipeline(
       house_number: p.house_number,
       neighborhood: p.neighborhood,
       full_geocode_address: p.full_geocode_address,
+      ...(batchId ? { import_batch_id: batchId } : {}),
     });
   }
 
