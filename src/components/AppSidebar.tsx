@@ -1,5 +1,5 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { Home, Upload, Map, Users, BarChart3, LogOut, Shield, UsersRound, UserCog, LayoutDashboard, MapPin } from "lucide-react";
+import { Home, Upload, Map, Users, BarChart3, LogOut, Shield, UsersRound, UserCog, LayoutDashboard, MapPin, ListChecks } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
