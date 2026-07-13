@@ -94,7 +94,7 @@ export const createDowntimeCode = createServerFn({ method: "POST" })
       _classification: data.classification,
       _requires_cop: data.requires_cop,
       _is_expurgo: data.is_expurgo,
-      _notes: data.notes ?? null,
+      _notes: data.notes ?? "",
       _reason: data.reason,
     });
     if (error) throw new Error(error.message);
