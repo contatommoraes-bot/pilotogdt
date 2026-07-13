@@ -864,6 +864,7 @@ export type Database = {
           created_at: string
           details: Json
           id: string
+          target_operational_area_id: string | null
           target_technician_id: string | null
           target_user_profile_id: string | null
         }
@@ -874,6 +875,7 @@ export type Database = {
           created_at?: string
           details?: Json
           id?: string
+          target_operational_area_id?: string | null
           target_technician_id?: string | null
           target_user_profile_id?: string | null
         }
@@ -884,6 +886,7 @@ export type Database = {
           created_at?: string
           details?: Json
           id?: string
+          target_operational_area_id?: string | null
           target_technician_id?: string | null
           target_user_profile_id?: string | null
         }
@@ -893,6 +896,13 @@ export type Database = {
             columns: ["actor_profile_id"]
             isOneToOne: false
             referencedRelation: "user_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "user_audit_log_target_operational_area_id_fkey"
+            columns: ["target_operational_area_id"]
+            isOneToOne: false
+            referencedRelation: "operational_areas"
             referencedColumns: ["id"]
           },
           {
@@ -1108,6 +1118,42 @@ export type Database = {
           house_number: string
           neighborhood: string
         }[]
+      }
+      rpc_operational_area_create: {
+        Args: {
+          _city: string
+          _lat_max: number
+          _lat_min: number
+          _lng_max: number
+          _lng_min: number
+          _name: string
+          _reason: string
+          _state: string
+        }
+        Returns: string
+      }
+      rpc_operational_area_set_active: {
+        Args: {
+          _active: boolean
+          _force?: boolean
+          _id: string
+          _reason: string
+        }
+        Returns: undefined
+      }
+      rpc_operational_area_update: {
+        Args: {
+          _city: string
+          _id: string
+          _lat_max: number
+          _lat_min: number
+          _lng_max: number
+          _lng_min: number
+          _name: string
+          _reason: string
+          _state: string
+        }
+        Returns: undefined
       }
     }
     Enums: {
