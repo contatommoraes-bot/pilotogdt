@@ -14,19 +14,33 @@ export type ConsolidationReport = {
   totalAnomalies: number;
   durationMs: number;
   alreadyConsolidatedSkipped: number;
+  discardedAlreadyConsolidatedWO: number;
+  rawMarkedConsolidated: number;
 };
 
 export const previewConsolidation = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     const { supabase } = context;
-    const [pending, done] = await Promise.all([
-      supabase.from("raw_attendances").select("id", { count: "exact", head: true }).is("operational_visit_id", null),
-      supabase.from("raw_attendances").select("id", { count: "exact", head: true }).not("operational_visit_id", "is", null),
+    const [pending, done, discarded] = await Promise.all([
+      supabase
+        .from("raw_attendances")
+        .select("id", { count: "exact", head: true })
+        .is("operational_visit_id", null)
+        .or("consolidation_status.is.null,consolidation_status.eq.pending"),
+      supabase
+        .from("raw_attendances")
+        .select("id", { count: "exact", head: true })
+        .not("operational_visit_id", "is", null),
+      supabase
+        .from("raw_attendances")
+        .select("id", { count: "exact", head: true })
+        .eq("consolidation_status", "discarded"),
     ]);
     return {
       newRawCount: pending.count || 0,
       alreadyConsolidatedCount: done.count || 0,
+      discardedCount: discarded.count || 0,
     };
   });
 
