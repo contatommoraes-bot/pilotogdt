@@ -23,6 +23,7 @@ import type { AdapterResult, ImportReport } from "./types";
 export async function runImportPipeline(
   supabase: SupabaseClient,
   adapted: AdapterResult,
+  batchId?: string,
 ): Promise<ImportReport> {
   const t0 = Date.now();
 
