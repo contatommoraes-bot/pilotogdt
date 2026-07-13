@@ -470,6 +470,7 @@ function ImportPage() {
                   <Stat label="Endereços criados" value={consolidationReport.addressesCreated} />
                   <Stat label="Endereços reutilizados" value={consolidationReport.addressesReused} />
                   <Stat label="Vínculos atualizados" value={consolidationReport.linksUpdated} />
+                  <Stat label="Descartados (WO já consolidada em outro técnico/data)" value={consolidationReport.discardedAlreadyConsolidatedWO} />
                   <Stat label="Anomalias detectadas (>10 OS)" value={consolidationReport.totalAnomalies} />
                   <div className="rounded-lg border p-3">
                     <dt className="text-xs text-muted-foreground">Tempo de processamento</dt>
