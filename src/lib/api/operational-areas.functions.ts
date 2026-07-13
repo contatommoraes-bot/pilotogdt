@@ -129,7 +129,7 @@ export const updateOperationalArea = createServerFn({ method: "POST" })
       _lat_max: data.lat_max,
       _lng_min: data.lng_min,
       _lng_max: data.lng_max,
-      _reason: data.reason ?? null,
+      _reason: data.reason ?? "",
     });
     if (error) throw new Error(error.message);
     return { ok: true };
