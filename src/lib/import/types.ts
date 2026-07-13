@@ -33,6 +33,12 @@ export type NormalizedAttendance = {
   house_number: string | null;
   neighborhood: string | null;
   full_geocode_address: string | null;
+  /**
+   * Metadado opcional: Tipo OS bruto vindo do Connect (normalizado
+   * upper/trim/strip acentos). NÃO participa do attendance_hash nem
+   * da deduplicação. `NULL` quando ausente do arquivo importado.
+   */
+  tipo_os_raw: string | null;
 };
 
 /**
