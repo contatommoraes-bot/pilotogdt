@@ -52,7 +52,7 @@ export const importAttendances = createServerFn({ method: "POST" })
 
     // 1) Abre lote. Se falhar aqui, aborta antes de gravar em raw_attendances.
     const batchId = await openBatch(context.supabase, {
-      sourceCode: "connect",
+      sourceCode: 'connect',
       layoutVersion: data.layoutVersion ?? "connect-v1",
       fileName: data.fileName ?? null,
       fileHash: data.fileHash ?? null,
