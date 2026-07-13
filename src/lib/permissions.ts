@@ -33,17 +33,17 @@ const RULES: Record<Role, Set<ActionKey>> = {
   admin: new Set([
     "import","consolidate","manage_base","fix_geo","retry_geocode",
     "calculate_route","add_manual_stop","exclude_waypoint","edit_sequence",
-    "approve_route","reopen_route","manage_users","manage_teams",
+    "approve_route","reopen_route","manage_users","manage_teams","manage_operational_areas",
   ]),
   gerencia: new Set([
     "import","consolidate","manage_base","fix_geo","retry_geocode",
     "calculate_route","add_manual_stop","exclude_waypoint","edit_sequence",
-    "approve_route","reopen_route","manage_teams",
+    "approve_route","reopen_route","manage_teams","manage_operational_areas",
   ]),
   coordenacao: new Set([
     "import","consolidate","manage_base","fix_geo","retry_geocode",
     "calculate_route","add_manual_stop","exclude_waypoint","edit_sequence",
-    "approve_route","reopen_route","manage_teams",
+    "approve_route","reopen_route","manage_teams","manage_operational_areas",
   ]),
   supervisao: new Set([
     "manage_base","fix_geo","retry_geocode","calculate_route",
