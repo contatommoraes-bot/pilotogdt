@@ -432,15 +432,25 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
     });
 
     if (coords) {
-      // Validação Geográfica
-      if (!isValidCoordinate(coords.lat, coords.lng)) {
-        console.warn(`[Geocoding] Coordenada rejeitada para ${data.addressId}: (${coords.lat}, ${coords.lng}) fora da área operacional.`);
-        
+      // Validação Geográfica parametrizada por área operacional (city/state).
+      const areaCheck = await validateCoordAgainstArea(
+        supabase,
+        addr.city,
+        addr.state,
+        coords.lat,
+        coords.lng,
+      );
+
+      if (!areaCheck.ok) {
+        console.warn(
+          `[Geocoding] Coord rejeitada para ${data.addressId} (${coords.lat}, ${coords.lng}): ${areaCheck.reason} — ${areaCheck.message}`,
+        );
+
         await supabase
           .from("addresses")
           .update({
             geocoding_status: 'failed',
-            last_error: "Coordenada rejeitada: resultado fora da área operacional esperada.",
+            last_error: areaCheck.message,
             last_attempt_at: new Date().toISOString(),
             retry_count: (addr.retry_count || 0) + 1,
             audit_query: coords.query_used,
@@ -448,9 +458,10 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
             geocoding_details: coords.nominatim_details
           })
           .eq("id", data.addressId);
-          
-        return { success: false, message: "Coordenada fora da área operacional" };
+
+        return { success: false, message: areaCheck.message, reason: areaCheck.reason };
       }
+
 
       // Comparação de cidade para detectar divergência
       let status: string = 'completed';
