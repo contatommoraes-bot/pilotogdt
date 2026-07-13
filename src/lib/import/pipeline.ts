@@ -139,6 +139,7 @@ export async function runImportPipeline(
       house_number: p.house_number,
       neighborhood: p.neighborhood,
       full_geocode_address: p.full_geocode_address,
+      tipo_os_raw: p.tipo_os_raw ?? null,
       ...(batchId ? { import_batch_id: batchId } : {}),
       ...(sourceIdentity?.dataSourceId ? { data_source_id: sourceIdentity.dataSourceId } : {}),
       ...(sourceIdentity?.layoutVersion ? { source_layout_version: sourceIdentity.layoutVersion } : {}),
