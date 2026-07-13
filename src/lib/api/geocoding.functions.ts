@@ -4,24 +4,82 @@ import { assertCanAct, assertCanSeeTechnician } from "./_authz";
 
 
 /**
- * Área operacional esperada (Belém/Ananindeua/Marituba)
+ * Validação geográfica parametrizada por área operacional (public.operational_areas).
+ * Substitui a antiga OPERATIONAL_AREA fixa da Grande Belém.
+ *
+ * Resultados possíveis:
+ *  - { ok: true, area }               -> coord dentro da caixa da cidade/UF
+ *  - { ok: false, reason: 'NO_AREA' } -> não há área operacional ativa para (city, state)
+ *  - { ok: false, reason: 'OUT_OF_AREA', area } -> coord fora da caixa
  */
-export const OPERATIONAL_AREA = {
-  lat: { min: -1.70, max: -1.00 },
-  lng: { min: -48.80, max: -48.20 }
-};
+export type AreaValidation =
+  | { ok: true; area: { id: string; name: string; city: string; state: string } }
+  | { ok: false; reason: "NO_AREA"; message: string }
+  | { ok: false; reason: "OUT_OF_AREA"; message: string; area: { id: string; name: string; city: string; state: string } };
 
-/**
- * Valida se uma coordenada está dentro da área operacional.
- */
-export function isValidCoordinate(lat: number, lng: number): boolean {
-  return (
-    lat >= OPERATIONAL_AREA.lat.min &&
-    lat <= OPERATIONAL_AREA.lat.max &&
-    lng >= OPERATIONAL_AREA.lng.min &&
-    lng <= OPERATIONAL_AREA.lng.max
+export async function validateCoordAgainstArea(
+  supabase: any,
+  city: string | null | undefined,
+  state: string | null | undefined,
+  lat: number,
+  lng: number,
+): Promise<AreaValidation> {
+  const c = (city || "").toUpperCase().trim();
+  const s = (state || "").toUpperCase().trim();
+
+  if (!c || !s) {
+    return {
+      ok: false,
+      reason: "NO_AREA",
+      message: "Cidade sem área operacional configurada. Cadastre a área antes de corrigir GEO.",
+    };
+  }
+
+  const { data: areas, error } = await supabase
+    .from("operational_areas")
+    .select("id, name, city, state, lat_min, lat_max, lng_min, lng_max")
+    .eq("active", true);
+
+  if (error) {
+    // Falha ao consultar → tratar como sem configuração para não aceitar automaticamente.
+    console.error("[validateCoordAgainstArea] Falha ao consultar operational_areas:", error);
+    return {
+      ok: false,
+      reason: "NO_AREA",
+      message: "Cidade sem área operacional configurada. Cadastre a área antes de corrigir GEO.",
+    };
+  }
+
+  const match = (areas || []).find(
+    (a: any) => (a.city || "").toUpperCase() === c && (a.state || "").toUpperCase() === s,
   );
+
+  if (!match) {
+    return {
+      ok: false,
+      reason: "NO_AREA",
+      message: `Cidade sem área operacional configurada (${c}/${s}). Cadastre a área antes de corrigir GEO.`,
+    };
+  }
+
+  const inside =
+    lat >= match.lat_min && lat <= match.lat_max && lng >= match.lng_min && lng <= match.lng_max;
+
+  if (!inside) {
+    return {
+      ok: false,
+      reason: "OUT_OF_AREA",
+      message: `Coordenada fora da área operacional de ${match.city}/${match.state}.`,
+      area: { id: match.id, name: match.name, city: match.city, state: match.state },
+    };
+  }
+
+  return {
+    ok: true,
+    area: { id: match.id, name: match.name, city: match.city, state: match.state },
+  };
 }
+
 
 /**
  * Normaliza um logradouro expandindo abreviações comuns.
