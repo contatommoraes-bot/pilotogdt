@@ -164,52 +164,77 @@ export default function TechniciansBasePage() {
     return parts.join(", ");
   }
 
-  async function handleLinkAddress(addressId: string) {
+  function handleLinkAddress(addressId: string) {
     if (!selectedTech) return;
     if (!canEditBase) { toast.error(READ_ONLY_MESSAGE); return; }
-
-    try {
-      await setBaseAddressFn({ data: { technicianId: selectedTech.id, addressId } });
-      toast.success("Endereço vinculado como base.");
-      setAddressSearch("");
-      setAddresses([]);
-      await fetchTechnicians();
-    } catch (err: any) {
-      toast.error("Erro ao vincular: " + err.message);
-    }
+    setPendingLink({ kind: "existing", addressId });
+    setReasonText("");
+    setReasonOpen(true);
   }
 
-  async function handleCreateAndLink() {
+  function handleCreateAndLink() {
     if (!selectedTech) return;
     if (!canEditBase) { toast.error(READ_ONLY_MESSAGE); return; }
-
     const fullAddress = buildManualAddress();
     if (!fullAddress) {
       toast.error("Preencha ao menos logradouro e cidade.");
       return;
     }
-    setCreatingAddress(true);
+    setPendingLink({ kind: "new" });
+    setReasonText("Cadastro inicial da base");
+    setReasonOpen(true);
+  }
+
+  async function confirmReasonAndLink() {
+    if (!selectedTech || !pendingLink) return;
+    const reason = reasonText.trim();
+    if (reason.length < 3 || reason.length > 500) {
+      toast.error("Motivo deve ter entre 3 e 500 caracteres.");
+      return;
+    }
+    setSubmittingLink(true);
     try {
-      const result = await findOrCreateAddressFn({ data: { fullAddress } });
-      if (result.reused) toast.info("Endereço já existia. Reutilizado.");
-      await setBaseAddressFn({ data: { technicianId: selectedTech.id, addressId: result.id } });
-      toast.success("Endereço vinculado. Tentando geocodificar...");
-      let geoOk = false;
-      try {
-        const geoRes: any = await processGeocodingFn({ data: { addressId: result.id } });
-        geoOk = !!geoRes?.success;
-      } catch (e) {
-        // ignore
-      }
-      setManualForm({ logradouro: "", numero: "", bairro: "", cidade: "", uf: "", cep: "" });
-      await fetchTechnicians();
-      if (geoOk) {
-        toast.success("Base OK — GEO encontrada.");
+      if (pendingLink.kind === "existing") {
+        await setBaseAddressFn({
+          data: { technicianId: selectedTech.id, addressId: pendingLink.addressId, reason },
+        });
+        toast.success("Endereço vinculado como base.");
+        setAddressSearch("");
+        setAddresses([]);
+        await fetchTechnicians();
       } else {
-        toast.warning("Sem GEO automática. Informe latitude/longitude manualmente.");
-        setManualGeoOpen(true);
-        setManualCoords({ lat: "", lng: "", reason: "Cadastro inicial da base" });
+        const fullAddress = buildManualAddress();
+        setCreatingAddress(true);
+        try {
+          const result = await findOrCreateAddressFn({ data: { fullAddress } });
+          if (result.reused) toast.info("Endereço já existia. Reutilizado.");
+          await setBaseAddressFn({
+            data: { technicianId: selectedTech.id, addressId: result.id, reason },
+          });
+          toast.success("Endereço vinculado. Tentando geocodificar...");
+          let geoOk = false;
+          try {
+            const geoRes: any = await processGeocodingFn({ data: { addressId: result.id } });
+            geoOk = !!geoRes?.success;
+          } catch {
+            /* ignore */
+          }
+          setManualForm({ logradouro: "", numero: "", bairro: "", cidade: "", uf: "", cep: "" });
+          await fetchTechnicians();
+          if (geoOk) {
+            toast.success("Base OK — GEO encontrada.");
+          } else {
+            toast.warning("Sem GEO automática. Informe latitude/longitude manualmente.");
+            setManualGeoOpen(true);
+            setManualCoords({ lat: "", lng: "", reason: "Cadastro inicial da base" });
+          }
+        } finally {
+          setCreatingAddress(false);
+        }
       }
+      setReasonOpen(false);
+      setPendingLink(null);
+      setReasonText("");
     } catch (err: any) {
       const msg = err?.message || String(err);
       if (msg.includes("duplicate key") || msg.includes("addresses_normalized_address_unique")) {
@@ -218,9 +243,17 @@ export default function TechniciansBasePage() {
         toast.error("Erro: " + msg);
       }
     } finally {
-      setCreatingAddress(false);
+      setSubmittingLink(false);
     }
   }
+
+  function cancelReason() {
+    if (submittingLink) return;
+    setReasonOpen(false);
+    setPendingLink(null);
+    setReasonText("");
+  }
+
 
   async function handleSaveManualGeo() {
     if (!selectedTech?.base_address_id) {
