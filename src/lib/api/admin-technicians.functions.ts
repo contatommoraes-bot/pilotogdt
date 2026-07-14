@@ -180,6 +180,30 @@ export const updateTechnicianAdmin = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
+export const setTechnicianBaseAddressAdmin = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(
+    (d: { id: string; address_id: string | null; reason: string }) => {
+      if (!d.id) throw new Error("id é obrigatório.");
+      const r = (d.reason ?? "").trim();
+      if (r.length < 3 || r.length > 500)
+        throw new Error("Motivo obrigatório (3 a 500 caracteres).");
+      return { ...d, reason: r };
+    },
+  )
+  .handler(async ({ data, context }) => {
+    const { error } = await context.supabase.rpc(
+      "rpc_technician_set_base_address_admin",
+      {
+        _id: data.id,
+        _address_id: data.address_id as string,
+        _reason: data.reason,
+      } as any,
+    );
+    if (error) throw new Error(error.message);
+    return { ok: true };
+  });
+
 export type TechnicianAuditEntry = {
   id: string;
   actor_user_id: string | null;
