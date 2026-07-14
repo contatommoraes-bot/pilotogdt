@@ -222,13 +222,40 @@ export const listTechnicianAudit = createServerFn({ method: "POST" })
     return d;
   })
   .handler(async ({ data, context }): Promise<TechnicianAuditEntry[]> => {
-    const { data: rows, error } = await context.supabase.rpc("rpc_technician_audit", {
+    const { data: res, error } = await context.supabase.rpc("rpc_technician_audit", {
       _technician_id: data.id,
       _limit: data.limit ?? 50,
       _offset: data.offset ?? 0,
     } as any);
     if (error) throw new Error(error.message);
-    return ((rows as any[]) ?? []) as TechnicianAuditEntry[];
+    // RPC returns { total, limit, offset, rows: [...] } — extract rows.
+    const raw = res as any;
+    const rows: any[] = Array.isArray(raw) ? raw : Array.isArray(raw?.rows) ? raw.rows : [];
+    const profileIds = Array.from(
+      new Set(rows.map((r) => r.actor_profile_id).filter(Boolean)),
+    ) as string[];
+    const profileMap = new Map<string, { email: string | null; full_name: string | null }>();
+    if (profileIds.length > 0) {
+      const { data: profs } = await context.supabase
+        .from("user_profiles")
+        .select("id, email, full_name")
+        .in("id", profileIds);
+      for (const p of (profs ?? []) as any[]) {
+        profileMap.set(p.id, { email: p.email, full_name: p.full_name });
+      }
+    }
+    return rows.map((r) => ({
+      id: r.id,
+      actor_user_id: r.actor_user_id ?? null,
+      actor_profile_id: r.actor_profile_id ?? null,
+      action: r.action,
+      created_at: r.created_at,
+      details: r.details,
+      actor_email: r.actor_profile_id ? profileMap.get(r.actor_profile_id)?.email ?? null : null,
+      actor_full_name: r.actor_profile_id
+        ? profileMap.get(r.actor_profile_id)?.full_name ?? null
+        : null,
+    })) as TechnicianAuditEntry[];
   });
 
 export type EligibleProfile = {
