@@ -445,6 +445,9 @@ function TechnicianDetailsSheet({
                       Definir coordenador
                     </Button>
                   )}
+                  <Button size="sm" variant="outline" onClick={() => setModal("base")}>
+                    Endereço base
+                  </Button>
                   <Button size="sm" variant="outline" onClick={() => setModal("admin")}>
                     Editar admin.
                   </Button>
@@ -465,6 +468,9 @@ function TechnicianDetailsSheet({
             )}
             {modal === "admin" && (
               <AdminEditModal row={row} onClose={() => setModal(null)} />
+            )}
+            {modal === "base" && (
+              <BaseAddressModal row={row} onClose={() => setModal(null)} />
             )}
           </>
         )}
