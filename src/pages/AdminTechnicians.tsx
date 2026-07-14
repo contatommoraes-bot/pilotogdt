@@ -77,7 +77,7 @@ export default function AdminTechniciansPage() {
   const { data: me, isLoading: meLoading } = useCurrentProfile();
   const canView =
     me?.status === "active" &&
-    ["admin", "gerencia", "coordenacao", "supervisao", "supervisor", "consulta"].includes(
+    ["admin", "gerencia", "coordenacao", "supervisao", "supervisor"].includes(
       String(me?.role),
     );
 
