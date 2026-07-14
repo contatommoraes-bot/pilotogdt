@@ -96,6 +96,17 @@ export default function TechniciansBasePage() {
   const [manualGeoOpen, setManualGeoOpen] = useState(false);
   const [manualCoords, setManualCoords] = useState({ lat: "", lng: "", reason: "" });
 
+  // Base-address reason dialog
+  const [reasonOpen, setReasonOpen] = useState(false);
+  const [reasonText, setReasonText] = useState("");
+  const [pendingLink, setPendingLink] = useState<
+    | { kind: "existing"; addressId: string }
+    | { kind: "new" }
+    | null
+  >(null);
+  const [submittingLink, setSubmittingLink] = useState(false);
+
+
   useEffect(() => {
     fetchTechnicians();
   }, []);
