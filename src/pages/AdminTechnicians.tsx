@@ -859,3 +859,155 @@ function AuditPanel({ id }: { id: string }) {
     </div>
   );
 }
+
+/* ================== ENDEREÇO BASE (ADMIN) ================== */
+
+type AddrHit = {
+  id: string;
+  full_address: string;
+  latitude: number | null;
+  longitude: number | null;
+  geocoding_status: string | null;
+};
+
+function BaseAddressModal({ row, onClose }: { row: AdminTechnicianRow; onClose: () => void }) {
+  const fn = useServerFn(setTechnicianBaseAddressAdmin);
+  const [reason, setReason] = useState("");
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<AddrHit[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [targetId, setTargetId] = useState<string | null>(row.base_address_id ?? null);
+  const [targetLabel, setTargetLabel] = useState<string>("");
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadCurrent() {
+      if (!row.base_address_id) {
+        setTargetLabel("");
+        return;
+      }
+      const { data } = await supabase
+        .from("addresses")
+        .select("full_address")
+        .eq("id", row.base_address_id)
+        .maybeSingle();
+      if (!cancelled) setTargetLabel(data?.full_address || row.base_address_id);
+    }
+    loadCurrent();
+    return () => { cancelled = true; };
+  }, [row.base_address_id]);
+
+  const mut = useMutateAndRefresh(
+    (v: { id: string; address_id: string | null; reason: string }) => fn({ data: v }),
+    onClose,
+  );
+
+  async function runSearch() {
+    if (query.trim().length < 3) { setHits([]); return; }
+    setSearching(true);
+    const { data } = await supabase
+      .from("addresses")
+      .select("id, full_address, latitude, longitude, geocoding_status")
+      .ilike("full_address", `%${query.trim()}%`)
+      .limit(8);
+    setHits((data as AddrHit[]) || []);
+    setSearching(false);
+  }
+
+  const current = row.base_address_id ?? null;
+  const target = targetId ?? null;
+  const noChange = current === target;
+  const canSubmit =
+    !noChange && reason.trim().length >= 3 && reason.trim().length <= 500 && !mut.isPending;
+
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Alterar endereço base (administrativo)</DialogTitle>
+          <DialogDescription>
+            Alteração exclusivamente via RPC administrativa auditada. KM, rotas e snapshots
+            já registrados <b>não são recalculados</b>. Endereço inalterado não gera UPDATE
+            nem registro de auditoria.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <div className="rounded-md border p-2 text-xs">
+            <div className="text-muted-foreground">Endereço atual:</div>
+            <div className="font-medium">{targetLabel || (current ? current : "— Sem endereço base —")}</div>
+          </div>
+
+          <div className="space-y-1">
+            <Label>Buscar endereço existente</Label>
+            <div className="flex gap-2">
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && runSearch()}
+                placeholder="Trecho do endereço (mín. 3 caracteres)"
+              />
+              <Button variant="outline" onClick={runSearch} disabled={searching}>
+                {searching ? "…" : "Buscar"}
+              </Button>
+            </div>
+            {hits.length > 0 && (
+              <div className="mt-2 max-h-48 overflow-y-auto rounded border">
+                {hits.map((h) => {
+                  const selected = h.id === target;
+                  return (
+                    <button
+                      key={h.id}
+                      type="button"
+                      onClick={() => { setTargetId(h.id); setTargetLabel(h.full_address); }}
+                      className={`block w-full px-2 py-1 text-left text-xs hover:bg-muted ${selected ? "bg-muted" : ""}`}
+                    >
+                      <div className="font-medium">{h.full_address}</div>
+                      <div className="text-muted-foreground">
+                        {h.latitude != null && h.longitude != null
+                          ? `lat ${h.latitude}, lng ${h.longitude}`
+                          : "sem coordenadas"} · {h.geocoding_status || "—"}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={current == null}
+              onClick={() => { setTargetId(null); setTargetLabel(""); }}
+            >
+              Remover endereço base
+            </Button>
+            {targetId !== (row.base_address_id ?? null) && (
+              <span className="text-[11px] text-muted-foreground">
+                Novo alvo: {targetId ? (targetLabel || targetId) : "— Sem endereço —"}
+              </span>
+            )}
+          </div>
+
+          <ReasonField value={reason} onChange={setReason} disabled={mut.isPending} />
+
+          {noChange && (
+            <div className="rounded border border-amber-500/40 bg-amber-500/5 p-2 text-[11px] text-amber-700">
+              Endereço inalterado — nenhuma gravação será feita.
+            </div>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={mut.isPending}>Cancelar</Button>
+          <Button
+            disabled={!canSubmit}
+            onClick={() => mut.mutate({ id: row.id, address_id: target, reason: reason.trim() })}
+          >
+            {mut.isPending ? "Salvando…" : "Confirmar alteração"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
