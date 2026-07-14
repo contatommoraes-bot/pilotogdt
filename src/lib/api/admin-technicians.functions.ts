@@ -143,7 +143,7 @@ export const setTechnicianCoordinator = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { error } = await context.supabase.rpc("rpc_technician_set_coordinator", {
       _id: data.id,
-      _coordinator_profile_id: data.coordinator_profile_id,
+      _coordinator_profile_id: data.coordinator_profile_id as any,
       _reason: data.reason,
     });
     if (error) throw new Error(error.message);
