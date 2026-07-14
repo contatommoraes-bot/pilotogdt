@@ -1,0 +1,1 @@
+REVOKE EXECUTE ON FUNCTION public.rpc_technician_access_info(uuid) FROM PUBLIC, anon;
