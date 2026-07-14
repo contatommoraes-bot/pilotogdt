@@ -648,9 +648,10 @@ export const setTechnicianBaseAddress = createServerFn({ method: "POST" })
     }
     const { error } = await supabase.rpc("rpc_technician_set_base_address_op", {
       _id: data.technicianId,
-      _address_id: data.addressId,
+      _address_id: data.addressId as string,
       _reason: reason,
     });
+
     if (error) throw error;
     return { success: true };
   });
