@@ -430,7 +430,9 @@ function UserList() {
       </CardContent>
 
       <AccessLinkDialog data={linkDialog} onClose={() => setLinkDialog(null)} />
+      <ExtraPermissionsDialog user={permsUser} onClose={() => setPermsUser(null)} />
     </Card>
+
   );
 }
 
