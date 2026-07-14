@@ -736,6 +736,47 @@ export default function TechniciansBasePage() {
           </div>
         </div>
       </div>
+
+      <Dialog open={reasonOpen} onOpenChange={(open) => (open ? setReasonOpen(true) : cancelReason())}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Motivo da alteração da base</DialogTitle>
+            <DialogDescription>
+              Informe o motivo (3 a 500 caracteres). O registro será auditado.
+            </DialogDescription>
+          </DialogHeader>
+          <Textarea
+            value={reasonText}
+            onChange={(e) => setReasonText(e.target.value)}
+            placeholder="Ex.: Transferência de base para nova unidade"
+            rows={4}
+            maxLength={500}
+            disabled={submittingLink}
+          />
+          <p className="text-xs text-muted-foreground">
+            {reasonText.trim().length}/500 caracteres
+          </p>
+          <DialogFooter>
+            <Button variant="outline" onClick={cancelReason} disabled={submittingLink}>
+              Cancelar
+            </Button>
+            <Button
+              onClick={confirmReasonAndLink}
+              disabled={submittingLink || reasonText.trim().length < 3}
+            >
+              {submittingLink ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+                  Salvando...
+                </>
+              ) : (
+                "Confirmar"
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </AppShell>
   );
 }
+
