@@ -292,3 +292,41 @@ export const listEligibleCoordinators = createServerFn({ method: "GET" })
     if (error) throw new Error(error.message);
     return (data ?? []) as EligibleProfile[];
   });
+
+export type TechnicianAccessProfile = {
+  id: string;
+  full_name: string | null;
+  email: string | null;
+  role: string;
+  status: string;
+  assigned_at?: string;
+};
+
+export type TechnicianAccessInfo = {
+  responsible: Omit<TechnicianAccessProfile, "assigned_at"> | null;
+  access: TechnicianAccessProfile[];
+};
+
+/**
+ * Retorna o supervisor responsável oficial (0..1) e a lista de supervisores
+ * com acesso (relação muitos-para-muitos vinda de Gestão de Equipes).
+ */
+export const getTechnicianAccessInfo = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: { id: string }) => {
+    if (!d.id) throw new Error("id é obrigatório.");
+    return d;
+  })
+  .handler(async ({ data, context }): Promise<TechnicianAccessInfo> => {
+    const { data: res, error } = await context.supabase.rpc(
+      "rpc_technician_access_info",
+      { _technician_id: data.id } as any,
+    );
+    if (error) throw new Error(error.message);
+    const raw = res as any;
+    return {
+      responsible: raw?.responsible ?? null,
+      access: Array.isArray(raw?.access) ? raw.access : [],
+    };
+  });
+
