@@ -382,7 +382,7 @@ function PendingSummary({ row }: { row: AdminTechnicianRow }) {
 
 /* ================== DETALHES ================== */
 
-type ModalKey = null | "active" | "supervisor" | "coordinator" | "admin";
+type ModalKey = null | "active" | "supervisor" | "coordinator" | "admin" | "base";
 
 function TechnicianDetailsSheet({
   id, canManage, isMgmt, onClose, rows,
