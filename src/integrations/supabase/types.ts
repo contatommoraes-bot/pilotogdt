@@ -1293,11 +1293,11 @@ export type Database = {
       }
       rpc_admin_technicians_list: {
         Args: {
-          _active?: boolean
+          _dir?: string
+          _filters?: Json
           _limit?: number
           _offset?: number
-          _operational_area_id?: string
-          _search?: string
+          _sort?: string
         }
         Returns: Json
       }
