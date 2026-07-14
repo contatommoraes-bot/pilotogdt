@@ -434,13 +434,15 @@ function TechnicianDetailsSheet({
                 </>
               )}
 
+              <TechnicianAccessPanel technicianId={row.id} />
+
               {canManage && (
                 <div className="flex flex-wrap gap-2 border-t pt-4">
                   <Button size="sm" variant="outline" onClick={() => setModal("active")}>
                     {row.active ? "Desativar" : "Ativar"}
                   </Button>
                   <Button size="sm" variant="outline" onClick={() => setModal("supervisor")}>
-                    Definir supervisor
+                    Definir supervisor responsável
                   </Button>
                   <Button size="sm" variant="outline" onClick={() => setModal("coordinator")}>
                     Definir coordenador
