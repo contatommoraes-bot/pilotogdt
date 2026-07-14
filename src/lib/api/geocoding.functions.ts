@@ -639,20 +639,23 @@ export const updateAddressGeocoding = createServerFn({ method: "POST" })
 
 export const setTechnicianBaseAddress = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((data: { technicianId: string; addressId: string }) => data)
+  .inputValidator((data: { technicianId: string; addressId: string | null; reason: string }) => data)
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = context;
-    await assertCanAct(supabase, userId, "manage_base");
-    await assertCanSeeTechnician(supabase, userId, data.technicianId);
-    const { error } = await supabase
+    const { supabase } = context;
+    const reason = (data.reason ?? "").trim();
+    if (reason.length < 3 || reason.length > 500) {
+      throw new Error("Motivo obrigatório (3 a 500 caracteres).");
+    }
+    const { error } = await supabase.rpc("rpc_technician_set_base_address_op", {
+      _id: data.technicianId,
+      _address_id: data.addressId as string,
+      _reason: reason,
+    });
 
-      .from("technicians")
-      .update({ base_address_id: data.addressId })
-      .eq("id", data.technicianId);
-    
     if (error) throw error;
     return { success: true };
   });
+
 
 /**
  * Força a re-geocodificação de um endereço usando uma cidade específica.

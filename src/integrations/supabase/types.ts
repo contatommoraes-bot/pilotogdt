@@ -1291,6 +1291,16 @@ export type Database = {
           neighborhood: string
         }[]
       }
+      rpc_admin_technicians_list: {
+        Args: {
+          _active?: boolean
+          _limit?: number
+          _offset?: number
+          _operational_area_id?: string
+          _search?: string
+        }
+        Returns: Json
+      }
       rpc_downtime_code_create: {
         Args: {
           _classification: string
@@ -1382,6 +1392,10 @@ export type Database = {
       rpc_service_group_update_tipo_os: {
         Args: { _id: string; _reason: string; _tipo_os: string }
         Returns: undefined
+      }
+      rpc_technician_audit: {
+        Args: { _limit?: number; _offset?: number; _technician_id: string }
+        Returns: Json
       }
       rpc_technician_set_active: {
         Args: { _active: boolean; _id: string; _reason: string }

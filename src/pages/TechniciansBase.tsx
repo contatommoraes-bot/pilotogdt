@@ -7,7 +7,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Loader2, Search, MapPin, Plus, XCircle, CheckCircle2, AlertTriangle, RefreshCw } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
 import {
+
   setTechnicianBaseAddress,
   updateAddressGeocoding,
   findOrCreateAddress,
@@ -96,6 +99,17 @@ export default function TechniciansBasePage() {
   const [manualGeoOpen, setManualGeoOpen] = useState(false);
   const [manualCoords, setManualCoords] = useState({ lat: "", lng: "", reason: "" });
 
+  // Base-address reason dialog
+  const [reasonOpen, setReasonOpen] = useState(false);
+  const [reasonText, setReasonText] = useState("");
+  const [pendingLink, setPendingLink] = useState<
+    | { kind: "existing"; addressId: string }
+    | { kind: "new" }
+    | null
+  >(null);
+  const [submittingLink, setSubmittingLink] = useState(false);
+
+
   useEffect(() => {
     fetchTechnicians();
   }, []);
@@ -153,52 +167,77 @@ export default function TechniciansBasePage() {
     return parts.join(", ");
   }
 
-  async function handleLinkAddress(addressId: string) {
+  function handleLinkAddress(addressId: string) {
     if (!selectedTech) return;
     if (!canEditBase) { toast.error(READ_ONLY_MESSAGE); return; }
-
-    try {
-      await setBaseAddressFn({ data: { technicianId: selectedTech.id, addressId } });
-      toast.success("Endereço vinculado como base.");
-      setAddressSearch("");
-      setAddresses([]);
-      await fetchTechnicians();
-    } catch (err: any) {
-      toast.error("Erro ao vincular: " + err.message);
-    }
+    setPendingLink({ kind: "existing", addressId });
+    setReasonText("");
+    setReasonOpen(true);
   }
 
-  async function handleCreateAndLink() {
+  function handleCreateAndLink() {
     if (!selectedTech) return;
     if (!canEditBase) { toast.error(READ_ONLY_MESSAGE); return; }
-
     const fullAddress = buildManualAddress();
     if (!fullAddress) {
       toast.error("Preencha ao menos logradouro e cidade.");
       return;
     }
-    setCreatingAddress(true);
+    setPendingLink({ kind: "new" });
+    setReasonText("Cadastro inicial da base");
+    setReasonOpen(true);
+  }
+
+  async function confirmReasonAndLink() {
+    if (!selectedTech || !pendingLink) return;
+    const reason = reasonText.trim();
+    if (reason.length < 3 || reason.length > 500) {
+      toast.error("Motivo deve ter entre 3 e 500 caracteres.");
+      return;
+    }
+    setSubmittingLink(true);
     try {
-      const result = await findOrCreateAddressFn({ data: { fullAddress } });
-      if (result.reused) toast.info("Endereço já existia. Reutilizado.");
-      await setBaseAddressFn({ data: { technicianId: selectedTech.id, addressId: result.id } });
-      toast.success("Endereço vinculado. Tentando geocodificar...");
-      let geoOk = false;
-      try {
-        const geoRes: any = await processGeocodingFn({ data: { addressId: result.id } });
-        geoOk = !!geoRes?.success;
-      } catch (e) {
-        // ignore
-      }
-      setManualForm({ logradouro: "", numero: "", bairro: "", cidade: "", uf: "", cep: "" });
-      await fetchTechnicians();
-      if (geoOk) {
-        toast.success("Base OK — GEO encontrada.");
+      if (pendingLink.kind === "existing") {
+        await setBaseAddressFn({
+          data: { technicianId: selectedTech.id, addressId: pendingLink.addressId, reason },
+        });
+        toast.success("Endereço vinculado como base.");
+        setAddressSearch("");
+        setAddresses([]);
+        await fetchTechnicians();
       } else {
-        toast.warning("Sem GEO automática. Informe latitude/longitude manualmente.");
-        setManualGeoOpen(true);
-        setManualCoords({ lat: "", lng: "", reason: "Cadastro inicial da base" });
+        const fullAddress = buildManualAddress();
+        setCreatingAddress(true);
+        try {
+          const result = await findOrCreateAddressFn({ data: { fullAddress } });
+          if (result.reused) toast.info("Endereço já existia. Reutilizado.");
+          await setBaseAddressFn({
+            data: { technicianId: selectedTech.id, addressId: result.id, reason },
+          });
+          toast.success("Endereço vinculado. Tentando geocodificar...");
+          let geoOk = false;
+          try {
+            const geoRes: any = await processGeocodingFn({ data: { addressId: result.id } });
+            geoOk = !!geoRes?.success;
+          } catch {
+            /* ignore */
+          }
+          setManualForm({ logradouro: "", numero: "", bairro: "", cidade: "", uf: "", cep: "" });
+          await fetchTechnicians();
+          if (geoOk) {
+            toast.success("Base OK — GEO encontrada.");
+          } else {
+            toast.warning("Sem GEO automática. Informe latitude/longitude manualmente.");
+            setManualGeoOpen(true);
+            setManualCoords({ lat: "", lng: "", reason: "Cadastro inicial da base" });
+          }
+        } finally {
+          setCreatingAddress(false);
+        }
       }
+      setReasonOpen(false);
+      setPendingLink(null);
+      setReasonText("");
     } catch (err: any) {
       const msg = err?.message || String(err);
       if (msg.includes("duplicate key") || msg.includes("addresses_normalized_address_unique")) {
@@ -207,9 +246,17 @@ export default function TechniciansBasePage() {
         toast.error("Erro: " + msg);
       }
     } finally {
-      setCreatingAddress(false);
+      setSubmittingLink(false);
     }
   }
+
+  function cancelReason() {
+    if (submittingLink) return;
+    setReasonOpen(false);
+    setPendingLink(null);
+    setReasonText("");
+  }
+
 
   async function handleSaveManualGeo() {
     if (!selectedTech?.base_address_id) {
@@ -692,6 +739,47 @@ export default function TechniciansBasePage() {
           </div>
         </div>
       </div>
+
+      <Dialog open={reasonOpen} onOpenChange={(open) => (open ? setReasonOpen(true) : cancelReason())}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Motivo da alteração da base</DialogTitle>
+            <DialogDescription>
+              Informe o motivo (3 a 500 caracteres). O registro será auditado.
+            </DialogDescription>
+          </DialogHeader>
+          <Textarea
+            value={reasonText}
+            onChange={(e) => setReasonText(e.target.value)}
+            placeholder="Ex.: Transferência de base para nova unidade"
+            rows={4}
+            maxLength={500}
+            disabled={submittingLink}
+          />
+          <p className="text-xs text-muted-foreground">
+            {reasonText.trim().length}/500 caracteres
+          </p>
+          <DialogFooter>
+            <Button variant="outline" onClick={cancelReason} disabled={submittingLink}>
+              Cancelar
+            </Button>
+            <Button
+              onClick={confirmReasonAndLink}
+              disabled={submittingLink || reasonText.trim().length < 3}
+            >
+              {submittingLink ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+                  Salvando...
+                </>
+              ) : (
+                "Confirmar"
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </AppShell>
   );
 }
+
