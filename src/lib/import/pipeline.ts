@@ -52,10 +52,15 @@ export async function runImportPipeline(
     new Map(
       prepared.map((p) => [
         p.normalized_technician,
-        { normalized_name: p.normalized_technician, technician_name: p.technician_name_original },
+        {
+          normalized_name: p.normalized_technician,
+          technician_name: p.technician_name_original,
+          registration_source: "import" as const,
+        },
       ]),
     ).values(),
   );
+
 
   const { data: existingTechs, error: techSelErr } = await supabase
     .from("technicians")
