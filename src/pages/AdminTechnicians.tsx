@@ -548,6 +548,7 @@ function TechnicianAccessPanel({ technicianId }: { technicianId: string }) {
   }
 
   const resp = q.data?.responsible ?? null;
+  const coord = q.data?.coordinator ?? null;
   const access = q.data?.access ?? [];
 
   return (
@@ -563,6 +564,19 @@ function TechnicianAccessPanel({ technicianId }: { technicianId: string }) {
           </div>
         ) : (
           <span className="text-xs text-muted-foreground">Sem supervisor responsável.</span>
+        )}
+      </DetailBlock>
+      <DetailBlock label="Coordenador responsável (oficial)">
+        {coord ? (
+          <div className="text-xs">
+            <div className="font-medium">{coord.full_name || coord.email || coord.id}</div>
+            <div className="text-muted-foreground">
+              {coord.email || "—"} · {coord.role}
+              {coord.status !== "active" ? ` · ${coord.status}` : ""}
+            </div>
+          </div>
+        ) : (
+          <span className="text-xs text-muted-foreground">Sem coordenador responsável.</span>
         )}
       </DetailBlock>
       <DetailBlock label={`Supervisores com acesso (${access.length})`}>
@@ -620,6 +634,7 @@ function useMutateAndRefresh<T>(fn: (v: T) => Promise<any>, onSuccess: () => voi
       toast.success("Alteração registrada.");
       qc.invalidateQueries({ queryKey: ["admin-technicians"] });
       qc.invalidateQueries({ queryKey: ["technician-audit"] });
+      qc.invalidateQueries({ queryKey: ["technician-access-info"] });
       onSuccess();
     },
     onError: (e: Error) => toast.error(e.message),

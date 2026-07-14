@@ -304,6 +304,7 @@ export type TechnicianAccessProfile = {
 
 export type TechnicianAccessInfo = {
   responsible: Omit<TechnicianAccessProfile, "assigned_at"> | null;
+  coordinator: Omit<TechnicianAccessProfile, "assigned_at"> | null;
   access: TechnicianAccessProfile[];
 };
 
@@ -326,6 +327,7 @@ export const getTechnicianAccessInfo = createServerFn({ method: "POST" })
     const raw = res as any;
     return {
       responsible: raw?.responsible ?? null,
+      coordinator: raw?.coordinator ?? null,
       access: Array.isArray(raw?.access) ? raw.access : [],
     };
   });
