@@ -30,6 +30,7 @@ import {
   setTechnicianActive,
   setTechnicianSupervisor,
   setTechnicianCoordinator,
+  setTechnicianBaseAddressAdmin,
   updateTechnicianAdmin,
   listTechnicianAudit,
   listEligibleSupervisors,
@@ -40,6 +41,7 @@ import {
   type PendingKey,
 } from "@/lib/api/admin-technicians.functions";
 import { listOperationalAreas } from "@/lib/api/operational-areas.functions";
+import { supabase } from "@/integrations/supabase/client";
 
 const PENDING_LABELS: Record<PendingKey, string> = {
   no_base_address: "Sem endereço base",
