@@ -634,6 +634,7 @@ function useMutateAndRefresh<T>(fn: (v: T) => Promise<any>, onSuccess: () => voi
       toast.success("Alteração registrada.");
       qc.invalidateQueries({ queryKey: ["admin-technicians"] });
       qc.invalidateQueries({ queryKey: ["technician-audit"] });
+      qc.invalidateQueries({ queryKey: ["technician-access-info"] });
       onSuccess();
     },
     onError: (e: Error) => toast.error(e.message),
