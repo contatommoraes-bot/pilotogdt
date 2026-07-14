@@ -194,6 +194,8 @@ function UserList() {
   const [resetBusyId, setResetBusyId] = useState<string | null>(null);
   const [linkBusyId, setLinkBusyId] = useState<string | null>(null);
   const [linkDialog, setLinkDialog] = useState<{ email: string; url: string; type: string } | null>(null);
+  const [permsUser, setPermsUser] = useState<UserProfileRow | null>(null);
+
 
   const updateMut = useMutation({
     mutationFn: (d: { id: string; role?: AppRole; status?: UserStatus }) => update({ data: d }),
