@@ -280,6 +280,18 @@ export const generateAccessLink = createServerFn({ method: "POST" })
         action: "access_link_generated",
         target_user_profile_id: target?.id ?? null,
         details: { email: data.email, type: effectiveType, requested_type: data.type, already_registered: !!existingUser },
+      });
+    } catch (auditErr) {
+      console.warn("[generateAccessLink] audit failed", auditErr);
+    }
+
+    console.log("[generateAccessLink] success", { effectiveType });
+    return {
+      ok: true,
+      action_link: finalLink,
+      type: effectiveType,
+      already_registered: !!existingUser,
+    };
   });
 
 export interface ExtraPermissionRow {
@@ -341,18 +353,5 @@ export const setUserExtraPermission = createServerFn({ method: "POST" })
     return res as { ok: boolean; permission: string; active: boolean };
   });
 
-
-    } catch (auditErr) {
-      console.warn("[generateAccessLink] audit failed", auditErr);
-    }
-
-    console.log("[generateAccessLink] success", { effectiveType });
-    return {
-      ok: true,
-      action_link: finalLink,
-      type: effectiveType,
-      already_registered: !!existingUser,
-    };
-  });
 
 
