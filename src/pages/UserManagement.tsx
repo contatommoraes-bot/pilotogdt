@@ -401,7 +401,17 @@ function UserList() {
 
                             </DropdownMenuContent>
                           </DropdownMenu>
+                          {u.role === "coordenacao" && u.status === "active" && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setPermsUser(u)}
+                            >
+                              Permissões extras
+                            </Button>
+                          )}
                         </div>
+
                       </TableCell>
                     </TableRow>
                   );
