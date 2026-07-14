@@ -1383,6 +1383,37 @@ export type Database = {
         Args: { _id: string; _reason: string; _tipo_os: string }
         Returns: undefined
       }
+      rpc_technician_set_active: {
+        Args: { _active: boolean; _id: string; _reason: string }
+        Returns: undefined
+      }
+      rpc_technician_set_base_address_admin: {
+        Args: { _address_id: string; _id: string; _reason: string }
+        Returns: undefined
+      }
+      rpc_technician_set_base_address_op: {
+        Args: { _address_id: string; _id: string; _reason: string }
+        Returns: undefined
+      }
+      rpc_technician_set_coordinator: {
+        Args: { _coordinator_profile_id: string; _id: string; _reason: string }
+        Returns: undefined
+      }
+      rpc_technician_set_supervisor: {
+        Args: { _id: string; _reason: string; _supervisor_profile_id: string }
+        Returns: undefined
+      }
+      rpc_technician_update_admin: {
+        Args: {
+          _id: string
+          _login: string
+          _notes: string
+          _operational_area_id: string
+          _reason: string
+          _segmento: string
+        }
+        Returns: undefined
+      }
       user_has_extra_permission: {
         Args: { _permission: string; _uid: string }
         Returns: boolean
