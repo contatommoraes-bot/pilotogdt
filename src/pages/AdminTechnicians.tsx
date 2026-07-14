@@ -522,6 +522,72 @@ function FlagsPanel({ row }: { row: AdminTechnicianRow }) {
   );
 }
 
+function TechnicianAccessPanel({ technicianId }: { technicianId: string }) {
+  const fn = useServerFn(getTechnicianAccessInfo);
+  const q = useQuery<TechnicianAccessInfo>({
+    queryKey: ["technician-access-info", technicianId],
+    queryFn: () => fn({ data: { id: technicianId } }),
+    staleTime: 30_000,
+  });
+
+  if (q.isLoading) {
+    return (
+      <DetailBlock label="Responsabilidade e acesso">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Loader2 className="h-3 w-3 animate-spin" /> Carregando…
+        </div>
+      </DetailBlock>
+    );
+  }
+  if (q.error) {
+    return (
+      <DetailBlock label="Responsabilidade e acesso">
+        <div className="text-xs text-destructive">{(q.error as Error).message}</div>
+      </DetailBlock>
+    );
+  }
+
+  const resp = q.data?.responsible ?? null;
+  const access = q.data?.access ?? [];
+
+  return (
+    <div className="space-y-3">
+      <DetailBlock label="Supervisor responsável (oficial)">
+        {resp ? (
+          <div className="text-xs">
+            <div className="font-medium">{resp.full_name || resp.email || resp.id}</div>
+            <div className="text-muted-foreground">
+              {resp.email || "—"} · {resp.role}
+              {resp.status !== "active" ? ` · ${resp.status}` : ""}
+            </div>
+          </div>
+        ) : (
+          <span className="text-xs text-muted-foreground">Sem supervisor responsável.</span>
+        )}
+      </DetailBlock>
+      <DetailBlock label={`Supervisores com acesso (${access.length})`}>
+        {access.length === 0 ? (
+          <span className="text-xs text-muted-foreground">
+            Nenhum vínculo ativo em Gestão de Equipes.
+          </span>
+        ) : (
+          <ul className="space-y-1 text-xs">
+            {access.map((a) => (
+              <li key={a.id} className="flex flex-col">
+                <span className="font-medium">{a.full_name || a.email || a.id}</span>
+                <span className="text-muted-foreground">
+                  {a.email || "—"} · {a.role}
+                  {a.status !== "active" ? ` · ${a.status}` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </DetailBlock>
+    </div>
+  );
+}
+
 /* ================== MODAIS ================== */
 
 function ReasonField({
