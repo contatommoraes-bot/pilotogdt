@@ -440,11 +440,9 @@ function TechnicianDetailsSheet({
                   <Button size="sm" variant="outline" onClick={() => setModal("supervisor")}>
                     Definir supervisor
                   </Button>
-                  {isMgmt && (
-                    <Button size="sm" variant="outline" onClick={() => setModal("coordinator")}>
-                      Definir coordenador
-                    </Button>
-                  )}
+                  <Button size="sm" variant="outline" onClick={() => setModal("coordinator")}>
+                    Definir coordenador
+                  </Button>
                   <Button size="sm" variant="outline" onClick={() => setModal("base")}>
                     Endereço base
                   </Button>
