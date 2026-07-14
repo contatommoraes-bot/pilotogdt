@@ -294,4 +294,64 @@ export const generateAccessLink = createServerFn({ method: "POST" })
     };
   });
 
+export interface ExtraPermissionRow {
+  permission: string;
+  active: boolean;
+  grant_reason: string | null;
+  granted_by: string | null;
+  granted_at: string | null;
+  revoke_reason: string | null;
+  revoked_by: string | null;
+  revoked_at: string | null;
+  updated_at: string;
+}
+
+/** Admin: list extra permissions of a target user_profile. */
+export const listUserExtraPermissions = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: { user_profile_id: string }) => {
+    if (!d?.user_profile_id) throw new Error("user_profile_id obrigatório");
+    return d;
+  })
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+    const { data: rows, error } = await supabase.rpc("rpc_admin_extra_permission_list", {
+      _target_profile_id: data.user_profile_id,
+    });
+    if (error) throw new Error(error.message);
+    return (rows ?? []) as ExtraPermissionRow[];
+  });
+
+/** Admin: grant or revoke an extra permission (currently only manage_technicians). */
+export const setUserExtraPermission = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(
+    (d: {
+      user_profile_id: string;
+      permission: "manage_technicians";
+      grant: boolean;
+      reason: string;
+    }) => {
+      if (!d?.user_profile_id) throw new Error("user_profile_id obrigatório");
+      if (d.permission !== "manage_technicians")
+        throw new Error("Permissão não suportada nesta versão");
+      const reason = (d.reason ?? "").trim();
+      if (reason.length < 3 || reason.length > 500)
+        throw new Error("Motivo obrigatório (3 a 500 caracteres).");
+      return { ...d, reason };
+    },
+  )
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+    const { data: res, error } = await supabase.rpc("rpc_admin_extra_permission_set", {
+      _target_profile_id: data.user_profile_id,
+      _permission: data.permission,
+      _grant: data.grant,
+      _reason: data.reason,
+    });
+    if (error) throw new Error(error.message);
+    return res as { ok: boolean; permission: string; active: boolean };
+  });
+
+
 

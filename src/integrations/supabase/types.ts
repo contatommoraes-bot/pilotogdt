@@ -1063,24 +1063,42 @@ export type Database = {
       }
       user_extra_permissions: {
         Row: {
+          active: boolean
+          grant_reason: string | null
           granted_at: string
           granted_by: string | null
           id: string
           permission: string
+          revoke_reason: string | null
+          revoked_at: string | null
+          revoked_by: string | null
+          updated_at: string
           user_profile_id: string
         }
         Insert: {
+          active?: boolean
+          grant_reason?: string | null
           granted_at?: string
           granted_by?: string | null
           id?: string
           permission: string
+          revoke_reason?: string | null
+          revoked_at?: string | null
+          revoked_by?: string | null
+          updated_at?: string
           user_profile_id: string
         }
         Update: {
+          active?: boolean
+          grant_reason?: string | null
           granted_at?: string
           granted_by?: string | null
           id?: string
           permission?: string
+          revoke_reason?: string | null
+          revoked_at?: string | null
+          revoked_by?: string | null
+          updated_at?: string
           user_profile_id?: string
         }
         Relationships: [
@@ -1290,6 +1308,29 @@ export type Database = {
           house_number: string
           neighborhood: string
         }[]
+      }
+      rpc_admin_extra_permission_list: {
+        Args: { _target_profile_id: string }
+        Returns: {
+          active: boolean
+          grant_reason: string
+          granted_at: string
+          granted_by: string
+          permission: string
+          revoke_reason: string
+          revoked_at: string
+          revoked_by: string
+          updated_at: string
+        }[]
+      }
+      rpc_admin_extra_permission_set: {
+        Args: {
+          _grant: boolean
+          _permission: string
+          _reason: string
+          _target_profile_id: string
+        }
+        Returns: Json
       }
       rpc_admin_technicians_list: {
         Args: {

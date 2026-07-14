@@ -36,7 +36,11 @@ import {
   type AppRole,
   type UserProfileRow,
   type UserStatus,
+  listUserExtraPermissions,
+  setUserExtraPermission,
+  type ExtraPermissionRow,
 } from "@/lib/api/user-management.functions";
+import { Textarea } from "@/components/ui/textarea";
 import { Copy, Link2, ChevronDown } from "lucide-react";
 import {
   Dialog,
@@ -190,6 +194,8 @@ function UserList() {
   const [resetBusyId, setResetBusyId] = useState<string | null>(null);
   const [linkBusyId, setLinkBusyId] = useState<string | null>(null);
   const [linkDialog, setLinkDialog] = useState<{ email: string; url: string; type: string } | null>(null);
+  const [permsUser, setPermsUser] = useState<UserProfileRow | null>(null);
+
 
   const updateMut = useMutation({
     mutationFn: (d: { id: string; role?: AppRole; status?: UserStatus }) => update({ data: d }),
@@ -395,7 +401,17 @@ function UserList() {
 
                             </DropdownMenuContent>
                           </DropdownMenu>
+                          {u.role === "coordenacao" && u.status === "active" && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setPermsUser(u)}
+                            >
+                              Permissões extras
+                            </Button>
+                          )}
                         </div>
+
                       </TableCell>
                     </TableRow>
                   );
@@ -414,7 +430,9 @@ function UserList() {
       </CardContent>
 
       <AccessLinkDialog data={linkDialog} onClose={() => setLinkDialog(null)} />
+      <ExtraPermissionsDialog user={permsUser} onClose={() => setPermsUser(null)} />
     </Card>
+
   );
 }
 
@@ -478,3 +496,138 @@ function StatusBadge({ status }: { status: UserStatus }) {
   const v = map[status];
   return <Badge variant={v.variant}>{v.label}</Badge>;
 }
+
+function ExtraPermissionsDialog({
+  user,
+  onClose,
+}: {
+  user: UserProfileRow | null;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const listFn = useServerFn(listUserExtraPermissions);
+  const setFn = useServerFn(setUserExtraPermission);
+  const open = !!user;
+  const [reason, setReason] = useState("");
+
+  const eligible = user?.role === "coordenacao" && user?.status === "active";
+
+  const { data: perms, isLoading, refetch } = useQuery({
+    queryKey: ["user-extra-permissions", user?.id],
+    queryFn: () => listFn({ data: { user_profile_id: user!.id } }),
+    enabled: open,
+  });
+
+  const current = (perms ?? []).find((p) => p.permission === "manage_technicians");
+  const isActive = !!current?.active;
+
+  const mut = useMutation({
+    mutationFn: (grant: boolean) =>
+      setFn({
+        data: {
+          user_profile_id: user!.id,
+          permission: "manage_technicians",
+          grant,
+          reason,
+        },
+      }),
+    onSuccess: (_, grant) => {
+      toast.success(grant ? "Permissão concedida." : "Permissão revogada.");
+      setReason("");
+      refetch();
+      qc.invalidateQueries({ queryKey: ["users-list"] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) { setReason(""); onClose(); } }}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Permissões extras</DialogTitle>
+          <DialogDescription>
+            {user ? `${user.full_name ?? user.email} · ${ROLE_LABELS[user.role]}` : ""}
+          </DialogDescription>
+        </DialogHeader>
+
+        {!eligible ? (
+          <p className="text-sm text-muted-foreground">
+            manage_technicians só pode produzir efeito para o perfil Coordenação ativo.
+            Ajuste o perfil e o status antes de conceder permissões extras.
+          </p>
+        ) : (
+          <div className="space-y-4">
+            <div className="rounded-md border p-3 text-sm">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="font-medium">manage_technicians</div>
+                  <div className="text-xs text-muted-foreground">
+                    Permite ao Coordenador executar ações administrativas nos técnicos do
+                    próprio escopo.
+                  </div>
+                </div>
+                <Badge variant={isActive ? "default" : "secondary"}>
+                  {isActive ? "Ativa" : "Inativa"}
+                </Badge>
+              </div>
+              {current && (
+                <div className="mt-2 text-xs text-muted-foreground space-y-0.5">
+                  {isActive ? (
+                    <>
+                      <div>Concedida em: {current.granted_at ? new Date(current.granted_at).toLocaleString("pt-BR") : "—"}</div>
+                      {current.grant_reason && <div>Motivo: {current.grant_reason}</div>}
+                    </>
+                  ) : current.revoked_at ? (
+                    <>
+                      <div>Revogada em: {new Date(current.revoked_at).toLocaleString("pt-BR")}</div>
+                      {current.revoke_reason && <div>Motivo: {current.revoke_reason}</div>}
+                    </>
+                  ) : null}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <Label>Motivo (obrigatório, 3–500 caracteres)</Label>
+              <Textarea
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="Ex.: Delegação temporária para atender demanda X."
+                rows={3}
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={onClose}>
+                Cancelar
+              </Button>
+              {isActive ? (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={mut.isPending || reason.trim().length < 3}
+                  onClick={() => mut.mutate(false)}
+                >
+                  {mut.isPending ? "Revogando..." : "Revogar permissão"}
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  disabled={mut.isPending || reason.trim().length < 3}
+                  onClick={() => mut.mutate(true)}
+                >
+                  {mut.isPending ? "Concedendo..." : "Conceder permissão"}
+                </Button>
+              )}
+            </div>
+
+            {isLoading && (
+              <p className="text-xs text-muted-foreground">Carregando estado atual...</p>
+            )}
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
