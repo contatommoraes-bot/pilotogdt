@@ -1434,6 +1434,10 @@ export type Database = {
         Args: { _id: string; _reason: string; _tipo_os: string }
         Returns: undefined
       }
+      rpc_technician_access_info: {
+        Args: { _technician_id: string }
+        Returns: Json
+      }
       rpc_technician_audit: {
         Args: { _limit?: number; _offset?: number; _technician_id: string }
         Returns: Json
