@@ -36,7 +36,11 @@ import {
   type AppRole,
   type UserProfileRow,
   type UserStatus,
+  listUserExtraPermissions,
+  setUserExtraPermission,
+  type ExtraPermissionRow,
 } from "@/lib/api/user-management.functions";
+import { Textarea } from "@/components/ui/textarea";
 import { Copy, Link2, ChevronDown } from "lucide-react";
 import {
   Dialog,
