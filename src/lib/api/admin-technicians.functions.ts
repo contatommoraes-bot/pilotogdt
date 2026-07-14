@@ -327,6 +327,7 @@ export const getTechnicianAccessInfo = createServerFn({ method: "POST" })
     const raw = res as any;
     return {
       responsible: raw?.responsible ?? null,
+      coordinator: raw?.coordinator ?? null,
       access: Array.isArray(raw?.access) ? raw.access : [],
     };
   });
