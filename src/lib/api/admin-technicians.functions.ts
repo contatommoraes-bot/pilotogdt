@@ -304,6 +304,7 @@ export type TechnicianAccessProfile = {
 
 export type TechnicianAccessInfo = {
   responsible: Omit<TechnicianAccessProfile, "assigned_at"> | null;
+  coordinator: Omit<TechnicianAccessProfile, "assigned_at"> | null;
   access: TechnicianAccessProfile[];
 };
 
