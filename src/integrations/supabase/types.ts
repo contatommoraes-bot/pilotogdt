@@ -886,38 +886,62 @@ export type Database = {
       }
       technicians: {
         Row: {
+          active: boolean
           base_address: string | null
           base_address_id: string | null
+          coordinator_profile_id: string | null
           created_at: string
           geocode_status: Database["public"]["Enums"]["geocode_status_enum"]
           id: string
           lat: number | null
           lng: number | null
+          login: string | null
           normalized_name: string
+          notes: string | null
+          operational_area_id: string | null
+          registration_source: string
+          segmento: string | null
+          supervisor_profile_id: string | null
           technician_name: string
           updated_at: string
         }
         Insert: {
+          active?: boolean
           base_address?: string | null
           base_address_id?: string | null
+          coordinator_profile_id?: string | null
           created_at?: string
           geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
           id?: string
           lat?: number | null
           lng?: number | null
+          login?: string | null
           normalized_name: string
+          notes?: string | null
+          operational_area_id?: string | null
+          registration_source?: string
+          segmento?: string | null
+          supervisor_profile_id?: string | null
           technician_name: string
           updated_at?: string
         }
         Update: {
+          active?: boolean
           base_address?: string | null
           base_address_id?: string | null
+          coordinator_profile_id?: string | null
           created_at?: string
           geocode_status?: Database["public"]["Enums"]["geocode_status_enum"]
           id?: string
           lat?: number | null
           lng?: number | null
+          login?: string | null
           normalized_name?: string
+          notes?: string | null
+          operational_area_id?: string | null
+          registration_source?: string
+          segmento?: string | null
+          supervisor_profile_id?: string | null
           technician_name?: string
           updated_at?: string
         }
@@ -927,6 +951,27 @@ export type Database = {
             columns: ["base_address_id"]
             isOneToOne: false
             referencedRelation: "addresses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "technicians_coordinator_profile_fk"
+            columns: ["coordinator_profile_id"]
+            isOneToOne: false
+            referencedRelation: "user_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "technicians_operational_area_fk"
+            columns: ["operational_area_id"]
+            isOneToOne: false
+            referencedRelation: "operational_areas"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "technicians_supervisor_profile_fk"
+            columns: ["supervisor_profile_id"]
+            isOneToOne: false
+            referencedRelation: "user_profiles"
             referencedColumns: ["id"]
           },
         ]
