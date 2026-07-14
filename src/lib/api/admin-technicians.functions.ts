@@ -125,7 +125,7 @@ export const setTechnicianSupervisor = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { error } = await context.supabase.rpc("rpc_technician_set_supervisor", {
       _id: data.id,
-      _supervisor_profile_id: data.supervisor_profile_id,
+      _supervisor_profile_id: data.supervisor_profile_id as any,
       _reason: data.reason,
     });
     if (error) throw new Error(error.message);
