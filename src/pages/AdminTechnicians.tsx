@@ -35,10 +35,12 @@ import {
   listTechnicianAudit,
   listEligibleSupervisors,
   listEligibleCoordinators,
+  getTechnicianAccessInfo,
   type AdminTechnicianRow,
   type AdminTechniciansListResult,
   type AdminTechniciansFilters,
   type PendingKey,
+  type TechnicianAccessInfo,
 } from "@/lib/api/admin-technicians.functions";
 import { listOperationalAreas } from "@/lib/api/operational-areas.functions";
 import { supabase } from "@/integrations/supabase/client";
