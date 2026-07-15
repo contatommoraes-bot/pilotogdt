@@ -2010,21 +2010,59 @@ DECLARE
     'rpc_admin_user_reconcile_complete','rpc_admin_user_reconcile_fail',
     'rpc_admin_user_ambiguous_metadata_flag'
   ];
-  v_sig TEXT; v_fn TEXT;
+  v_sig TEXT;
+  v_auth_sig_by_name JSONB := jsonb_build_object(
+    'rpc_admin_user_invite_reserve','public.rpc_admin_user_invite_reserve(text,text,app_role,text,boolean,text)',
+    'rpc_admin_user_invite_cancel','public.rpc_admin_user_invite_cancel(uuid,text)',
+    'rpc_admin_user_invite_renew','public.rpc_admin_user_invite_renew(uuid,text)',
+    'rpc_admin_user_update_full_name','public.rpc_admin_user_update_full_name(uuid,text,text)',
+    'rpc_admin_user_change_role','public.rpc_admin_user_change_role(uuid,app_role,text,boolean,boolean)',
+    'rpc_admin_user_ban_start','public.rpc_admin_user_ban_start(uuid,text,text)',
+    'rpc_admin_user_unban_start','public.rpc_admin_user_unban_start(uuid,text,text)',
+    'rpc_admin_user_access_link_start','public.rpc_admin_user_access_link_start(uuid,text,text,text)',
+    'rpc_admin_user_change_status','public.rpc_admin_user_change_status(uuid,text,text,text)',
+    'rpc_admin_user_grant_extra_permission','public.rpc_admin_user_grant_extra_permission(uuid,text,text)',
+    'rpc_admin_user_revoke_extra_permission','public.rpc_admin_user_revoke_extra_permission(uuid,text,text)',
+    'rpc_admin_user_reconcile_start','public.rpc_admin_user_reconcile_start(timestamptz,timestamptz,integer)',
+    'rpc_admin_user_watchdog_start','public.rpc_admin_user_watchdog_start(text,uuid)',
+    'rpc_admin_user_assign_technician','public.rpc_admin_user_assign_technician(uuid,uuid,text)',
+    'rpc_admin_user_unassign_technician','public.rpc_admin_user_unassign_technician(uuid,uuid,text)',
+    'rpc_admin_user_password_reset_start','public.rpc_admin_user_password_reset_start(uuid,text,text)',
+    'rpc_admin_user_finalize_first_access','public.rpc_admin_user_finalize_first_access()',
+    'rpc_get_my_access_state','public.rpc_get_my_access_state()',
+    'rpc_admin_list_user_profiles','public.rpc_admin_list_user_profiles(integer,integer)',
+    'rpc_admin_get_user_role_history','public.rpc_admin_get_user_role_history(uuid)',
+    'rpc_admin_get_user_audit','public.rpc_admin_get_user_audit(uuid,integer)',
+    'rpc_admin_list_invitations','public.rpc_admin_list_invitations(text)'
+  );
+  v_service_sig_by_name JSONB := jsonb_build_object(
+    'rpc_admin_user_ban_confirm','public.rpc_admin_user_ban_confirm(uuid,jsonb)',
+    'rpc_admin_user_ban_fail','public.rpc_admin_user_ban_fail(uuid,text)',
+    'rpc_admin_user_unban_confirm','public.rpc_admin_user_unban_confirm(uuid,jsonb)',
+    'rpc_admin_user_unban_fail','public.rpc_admin_user_unban_fail(uuid,text)',
+    'rpc_admin_user_password_reset_confirm','public.rpc_admin_user_password_reset_confirm(uuid,jsonb)',
+    'rpc_admin_user_access_link_complete','public.rpc_admin_user_access_link_complete(uuid,jsonb)',
+    'rpc_admin_user_access_link_fail','public.rpc_admin_user_access_link_fail(uuid,text)',
+    'rpc_admin_user_post_invite_start','public.rpc_admin_user_post_invite_start(uuid,uuid)',
+    'rpc_admin_user_reconcile_complete','public.rpc_admin_user_reconcile_complete(uuid,jsonb)',
+    'rpc_admin_user_reconcile_fail','public.rpc_admin_user_reconcile_fail(uuid,text)',
+    'rpc_admin_user_ambiguous_metadata_flag','public.rpc_admin_user_ambiguous_metadata_flag(uuid,uuid,jsonb,text)'
+  );
+  v_k TEXT; v_v TEXT;
 BEGIN
-  -- OWNER postgres + REVOKE ALL FROM PUBLIC (aplicado APENAS às 33 assinaturas literais)
+  -- S14: REVOKE por assinatura literal em cada função (não por proname).
   FOREACH v_sig IN ARRAY v_signatures LOOP
     EXECUTE format('ALTER FUNCTION %s OWNER TO postgres', v_sig);
-    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', v_sig);
+    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated, service_role', v_sig);
   END LOOP;
 
-  -- GRANT EXECUTE por classe (assinatura completa é encontrada por nome único aqui;
-  -- caso de nome único no schema, PostgreSQL aceita nome sem args para GRANT EXECUTE)
-  FOREACH v_fn IN ARRAY v_auth_grant LOOP
-    EXECUTE format('GRANT EXECUTE ON FUNCTION public.%I TO authenticated', v_fn);
+  -- GRANT EXECUTE por assinatura completa, nunca por nome. Se a assinatura
+  -- não existir no catálogo, o EXECUTE format falha e a migration aborta.
+  FOR v_k, v_v IN SELECT * FROM jsonb_each_text(v_auth_sig_by_name) LOOP
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated', v_v);
   END LOOP;
-  FOREACH v_fn IN ARRAY v_service_only LOOP
-    EXECUTE format('GRANT EXECUTE ON FUNCTION public.%I TO service_role', v_fn);
+  FOR v_k, v_v IN SELECT * FROM jsonb_each_text(v_service_sig_by_name) LOOP
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', v_v);
   END LOOP;
 END
 $q$;
