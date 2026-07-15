@@ -1725,27 +1725,56 @@ CREATE POLICY extra_permissions_whitelist_read ON public.extra_permissions_white
 -- =============================================================================
 -- §M. ACL — sem GRANT ALL, sem TRUNCATE/TRIGGER/REFERENCES para service_role
 -- =============================================================================
+-- S13: service_role sem DML direto sobre tabelas de gestão. Toda mutação
+-- ocorre por RPCs C* (SECURITY DEFINER, owner=postgres) em §G.
+-- authenticated recebe SELECT apenas nas leituras necessárias por policies.
 DO $acl$
-DECLARE t TEXT;
-BEGIN
-  FOR t IN SELECT unnest(ARRAY[
+DECLARE
+  t TEXT;
+  v_read_only_for_authn TEXT[] := ARRAY[
+    'user_profiles','user_roles','user_role_history',
+    'user_audit_log','audit_action_registry',
+    'role_action_whitelist','extra_permissions_whitelist',
+    'user_extra_permissions'
+  ];
+  v_service_read_only TEXT[] := ARRAY[
     'user_profiles','user_roles','user_role_history',
     'user_status_change_ops','user_auth_pending_ops','user_watchdog_ops',
-    'user_access_link_ops','user_audit_log',
+    'user_access_link_ops','user_audit_log','user_op_attempts',
     'audit_action_registry','role_action_whitelist','extra_permissions_whitelist',
     'user_extra_permissions'
-  ]) LOOP
+  ];
+BEGIN
+  -- 1) REVOKE ALL de todos os papéis em todas as tabelas gerenciadas.
+  FOREACH t IN ARRAY v_service_read_only LOOP
     EXECUTE format('REVOKE ALL ON public.%I FROM PUBLIC, anon, authenticated, service_role', t);
+  END LOOP;
+
+  -- 2) authenticated: SELECT nas tabelas legíveis via policies.
+  FOREACH t IN ARRAY v_read_only_for_authn LOOP
     EXECUTE format('GRANT SELECT ON public.%I TO authenticated', t);
-    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO service_role', t);
-    -- NENHUM TRUNCATE / TRIGGER / REFERENCES a service_role.
+  END LOOP;
+
+  -- 3) service_role: SELECT apenas. Nenhum INSERT/UPDATE/DELETE/TRUNCATE/TRIGGER/REFERENCES.
+  --    Toda mutação passa por RPCs C* com SECURITY DEFINER.
+  FOREACH t IN ARRAY v_service_read_only LOOP
+    EXECUTE format('GRANT SELECT ON public.%I TO service_role', t);
   END LOOP;
 END
 $acl$;
 
--- admin_internal.user_invitation_requests não é exposta via PostgREST.
-REVOKE ALL ON admin_internal.user_invitation_requests FROM PUBLIC, anon, authenticated;
-GRANT SELECT, INSERT, UPDATE ON admin_internal.user_invitation_requests TO service_role;
+-- admin_internal.user_invitation_requests não é exposta via PostgREST nem sofre
+-- DML direto de service_role. Mutação exclusivamente por RPCs em admin_internal.
+REVOKE ALL ON admin_internal.user_invitation_requests
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON admin_internal.user_invitation_requests TO service_role;
+-- Idem para tabelas de suporte em admin_internal.
+REVOKE ALL ON admin_internal.metadata_incidents
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON admin_internal.metadata_incidents TO service_role;
+REVOKE ALL ON admin_internal.invitation_reconcile_ops
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON admin_internal.invitation_reconcile_ops TO service_role;
 
 -- =============================================================================
 -- §N. Triggers históricos adaptados: mark_mutation_source antes de auditar
