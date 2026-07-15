@@ -448,8 +448,10 @@ DROP TRIGGER IF EXISTS trg_user_op_attempts_terminal_guard ON public.user_op_att
 CREATE OR REPLACE FUNCTION admin_internal.op_attempts_terminal_guard()
 RETURNS TRIGGER LANGUAGE plpgsql AS $$
 BEGIN
-  IF OLD.state IN ('confirmed','failed','abandoned') AND OLD.state IS DISTINCT FROM NEW.state THEN
-    RAISE EXCEPTION 'user_op_attempts: terminal state % é imutável', OLD.state;
+  -- Item 7 do r3-a.1: qualquer UPDATE em estado terminal é rejeitado,
+  -- mesmo que o NEW seja idêntico ao OLD. Não há caminho de reescrita.
+  IF OLD.state IN ('confirmed','failed','abandoned') THEN
+    RAISE EXCEPTION 'user_op_attempts: terminal state % é imutável (nenhum UPDATE permitido)', OLD.state;
   END IF;
   RETURN NEW;
 END $$;
