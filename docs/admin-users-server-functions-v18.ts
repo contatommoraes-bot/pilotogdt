@@ -556,8 +556,8 @@ export const adminUserReconcileStart = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { data: start, error: startErr } = await callAuthedRpc(context, recordCall("rpc_admin_user_reconcile_start"), {
-      _window_from: data.window_from,
-      _window_to: data.window_to,
+      _window_start: data.window_from, // r3-b.1 item 4
+      _window_end: data.window_to,     // r3-b.1 item 4
       _page_size: data.page_size,
     });
     if (startErr) throw startErr;
