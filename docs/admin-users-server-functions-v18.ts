@@ -163,17 +163,65 @@ export const adminUserInviteReserve = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((raw: unknown) => inviteReserveSchema.parse(raw))
   .handler(async ({ data, context }) => {
+    // r3-b.1 item 4: parâmetro canônico _requested_role.
     const { data: out, error } = await callAuthedRpc(context, recordCall("rpc_admin_user_invite_reserve"), {
       _email: data.email,
       _full_name: data.full_name,
-      _role: data.role,
+      _requested_role: data.role,
       _reason: data.reason,
       _confirm_admin_change: data.confirm_admin_change,
       _idempotency_key: data.idempotency_key ?? null,
     });
     if (error) throw error;
-    // Item 8: retorno TS usa o mesmo campo `invitation_id` que a coluna SQL.
-    return out as { invitation_id: string; ok: boolean; replayed?: boolean };
+    // Contrato r3-b.1 item 5: convite/cancel/renew usam `invitation_id`
+    // (mesmo nome da coluna SQL). A RPC hoje retorna { id }; a server function
+    // normaliza. Após o r3-b.1 SQL, o retorno passa a ser { invitation_id }.
+    const raw = out as { invitation_id?: string; id?: string; ok: boolean; replayed?: boolean };
+    const invitation_id = raw.invitation_id ?? raw.id!;
+    const reservation = { invitation_id, ok: raw.ok, replayed: raw.replayed };
+
+    // r3-b.1 item 6: convite real. Após reservar, dispara auth.admin.inviteUserByEmail
+    // com attempts multi-linha. Somente display_name + gdt_invitation_id em metadata.
+    const admin = await loadAdmin();
+    const attemptOpen = await admin.rpc(recordCall("rpc_admin_user_attempt_open"), {
+      _parent_table: "user_invitation_requests",
+      _parent_op_id: invitation_id,
+      _kind: "invite",
+      _idempotency_key: data.idempotency_key ?? null,
+      _snapshot: { started_at: new Date().toISOString() },
+    });
+    if (attemptOpen.error) throw attemptOpen.error;
+    const attemptId = (attemptOpen.data as { attempt_id: string }).attempt_id;
+    try {
+      const inviteRes = await admin.auth.admin.inviteUserByEmail(data.email, {
+        data: {
+          gdt_invitation_id: invitation_id,
+          display_name: data.full_name,
+        },
+      });
+      if (inviteRes.error) throw inviteRes.error;
+      const authUserId = inviteRes.data?.user?.id;
+      if (!authUserId) throw new Error("auth_user_missing_after_invite");
+      // Fecha o attempt com o snapshot Auth real.
+      await admin.rpc(recordCall("rpc_admin_user_attempt_close"), {
+        _attempt_id: attemptId,
+        _state: "confirmed",
+        _outcome: { auth_verified: true, auth_user_id: authUserId },
+        _error: null,
+      });
+      return { ...reservation, auth_user_id: authUserId };
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      // Attempt failed → op-pai permanece aberta (item 10). Reconcile/retry
+      // ficam responsáveis. Flag de metadata ambíguo quando aplicável.
+      await admin.rpc(recordCall("rpc_admin_user_attempt_close"), {
+        _attempt_id: attemptId,
+        _state: "failed",
+        _outcome: null,
+        _error: message,
+      });
+      throw e;
+    }
   });
 
 const inviteCancelSchema = z.object({
