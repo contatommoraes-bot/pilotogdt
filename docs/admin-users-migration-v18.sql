@@ -342,6 +342,63 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_auth_idem
   ON public.user_auth_pending_ops(idempotency_key) WHERE idempotency_key IS NOT NULL;
 ALTER TABLE public.user_auth_pending_ops ENABLE ROW LEVEL SECURITY;
 
+-- §C.5.1 Attempts multi-linha vinculadas à op-pai (S12).
+-- Cada chamada externa (Auth Admin API) grava uma linha. attempts++ vive aqui.
+-- A op-pai (status_change_ops, auth_pending_ops, access_link_ops) mantém
+-- apenas o estado consolidado; contagem de tentativas deriva desta tabela.
+CREATE TABLE IF NOT EXISTS public.user_op_attempts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  op_kind TEXT NOT NULL CHECK (op_kind IN (
+    'invite','ban','unban','password_reset','access_link','reconcile')),
+  parent_op_id UUID NOT NULL,
+  parent_table TEXT NOT NULL CHECK (parent_table IN (
+    'user_invitation_requests','user_status_change_ops',
+    'user_auth_pending_ops','user_access_link_ops',
+    'invitation_reconcile_ops')),
+  attempt_no INT NOT NULL,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  finished_at TIMESTAMPTZ,
+  state TEXT NOT NULL DEFAULT 'started'
+    CHECK (state IN ('started','confirmed','failed','abandoned')),
+  auth_error TEXT,
+  auth_snapshot JSONB,
+  actor_user_id UUID REFERENCES auth.users(id),
+  actor_profile_id UUID REFERENCES public.user_profiles(id),
+  idempotency_key TEXT,
+  UNIQUE (parent_table, parent_op_id, attempt_no)
+);
+CREATE INDEX IF NOT EXISTS ix_user_op_attempts_parent
+  ON public.user_op_attempts(parent_table, parent_op_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_user_op_attempts_idem
+  ON public.user_op_attempts(idempotency_key)
+  WHERE idempotency_key IS NOT NULL;
+ALTER TABLE public.user_op_attempts ENABLE ROW LEVEL SECURITY;
+-- Append-only: uma vez confirmed/failed/abandoned, não pode ser reescrito.
+DROP TRIGGER IF EXISTS trg_user_op_attempts_terminal_guard ON public.user_op_attempts;
+CREATE OR REPLACE FUNCTION admin_internal.op_attempts_terminal_guard()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.state IN ('confirmed','failed','abandoned') AND OLD.state IS DISTINCT FROM NEW.state THEN
+    RAISE EXCEPTION 'user_op_attempts: terminal state % é imutável', OLD.state;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER trg_user_op_attempts_terminal_guard
+  BEFORE UPDATE ON public.user_op_attempts
+  FOR EACH ROW EXECUTE FUNCTION admin_internal.op_attempts_terminal_guard();
+ALTER FUNCTION admin_internal.op_attempts_terminal_guard() OWNER TO postgres;
+
+-- S12: colunas de rastreio individual nas ops-pai (attempt_id apenas
+-- referencia a última tentativa aberta; contagem definitiva vem da tabela acima).
+ALTER TABLE public.user_status_change_ops
+  ADD COLUMN IF NOT EXISTS current_attempt_id UUID REFERENCES public.user_op_attempts(id),
+  ADD COLUMN IF NOT EXISTS retries INT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS abandoned BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.user_auth_pending_ops
+  ADD COLUMN IF NOT EXISTS current_attempt_id UUID REFERENCES public.user_op_attempts(id),
+  ADD COLUMN IF NOT EXISTS retries INT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS abandoned BOOLEAN NOT NULL DEFAULT FALSE;
+
 CREATE TABLE IF NOT EXISTS public.user_watchdog_ops (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   target_profile_id UUID REFERENCES public.user_profiles(id),
