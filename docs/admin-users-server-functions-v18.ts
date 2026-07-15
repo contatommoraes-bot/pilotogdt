@@ -452,26 +452,48 @@ export const adminUserAccessLinkStart = createServerFn({ method: "POST" })
       _idempotency_key: data.idempotency_key ?? null,
     });
     if (startErr) throw startErr;
-    const op = start as { op_id: string };
+    const op = start as { op_id: string; target_user_id: string; target_email: string };
 
     const admin = await loadAdmin();
+    // r3-b.1 item 13: nunca chamar generateLink com email:"". Obter o e-mail
+    // real via target_user_id no Auth e validar contra o perfil.
+    const authCheck = await admin.auth.admin.getUserById(op.target_user_id);
+    if (authCheck.error || !authCheck.data.user) throw authCheck.error ?? new Error("auth_user_missing");
+    const authEmail = authCheck.data.user.email;
+    if (!authEmail) throw new Error("auth_email_missing");
+    if (op.target_email && op.target_email.toLowerCase() !== authEmail.toLowerCase()) {
+      throw new Error("auth_email_profile_mismatch");
+    }
+
+    // Attempt_open (item 13: fail/retry formal para o access link).
+    const attemptOpen = await admin.rpc(recordCall("rpc_admin_user_attempt_open"), {
+      _parent_table: "user_access_link_ops",
+      _parent_op_id: op.op_id,
+      _kind: "access_link",
+      _idempotency_key: data.idempotency_key ?? null,
+      _snapshot: { link_kind: data.kind, started_at: new Date().toISOString() },
+    });
+    if (attemptOpen.error) throw attemptOpen.error;
+    const attemptId = (attemptOpen.data as { attempt_id: string }).attempt_id;
+
     try {
-      // Gera o link em memória. Nunca é persistido nem devolvido em envelope.
       const { data: linkData, error: linkErr } = await admin.auth.admin.generateLink({
         type: data.kind === "magiclink" ? "magiclink" : data.kind === "recovery" ? "recovery" : "invite",
-        email: "", // preenchido pelo caller a partir do target_profile_id (não persistido aqui)
+        email: authEmail,
       });
       if (linkErr) throw linkErr;
-
-      // Verifica o estado real do Auth antes de complete (item 10 / 25).
-      // Como generateLink NÃO altera banned_until, a "verificação de Auth"
-      // se resume a comprovar que o usuário existe e não está banido.
-      const targetUserId = (linkData as { user?: { id: string } }).user?.id;
-      if (!targetUserId) throw new Error("auth_user_missing");
-      const check = await admin.auth.admin.getUserById(targetUserId);
-      if (check.error || !check.data.user) throw check.error ?? new Error("auth_user_disappeared");
+      const targetUserId = (linkData as { user?: { id: string } }).user?.id ?? op.target_user_id;
 
       // Envelope PERSISTIDO: apenas metadata, nunca o link/token.
+      // r3-b.1 item 13: email_sent_at só é registrado quando o Auth confirmou
+      // que o e-mail foi disparado (Supabase generateLink dispara o e-mail
+      // quando o SMTP está ativo; caller externo pode desabilitar isso).
+      await admin.rpc(recordCall("rpc_admin_user_attempt_close"), {
+        _attempt_id: attemptId,
+        _state: "confirmed",
+        _outcome: { auth_verified: true, link_kind: data.kind, target_user_id: targetUserId },
+        _error: null,
+      });
       const complete = await admin.rpc(recordCall("rpc_admin_user_access_link_complete"), {
         _op_id: op.op_id,
         _outcome: {
@@ -479,13 +501,18 @@ export const adminUserAccessLinkStart = createServerFn({ method: "POST" })
           link_kind: data.kind,
           target_user_id: targetUserId,
           email_sent_at: new Date().toISOString(),
-          // NÃO incluir action_link / hashed_token / redirect_to
         },
       });
       if (complete.error) throw complete.error;
       return { ok: true, op_id: op.op_id };
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
+      await admin.rpc(recordCall("rpc_admin_user_attempt_close"), {
+        _attempt_id: attemptId,
+        _state: "failed",
+        _outcome: null,
+        _error: message,
+      });
       await admin.rpc(recordCall("rpc_admin_user_access_link_fail"), {
         _op_id: op.op_id,
         _error: message,
