@@ -1868,22 +1868,23 @@ BEGIN
   IF v_op.state NOT IN ('started','in_progress') THEN
     RAISE EXCEPTION 'op_not_open';
   END IF;
+  -- r3-b.1 item 3: colunas canônicas (window_start/window_end/last_seen_created_at).
   SELECT jsonb_agg(row_to_json(t))
     INTO v_page
     FROM (
       SELECT r.id AS invitation_id, r.email, r.state, r.created_at
         FROM admin_internal.user_invitation_requests r
-       WHERE r.created_at >= v_op.window_from
-         AND r.created_at <  v_op.window_to
-         AND (v_op.cursor_created_at IS NULL OR r.created_at > v_op.cursor_created_at)
+       WHERE r.created_at >= v_op.window_start
+         AND r.created_at <  v_op.window_end
+         AND (v_op.last_seen_created_at IS NULL OR r.created_at > v_op.last_seen_created_at)
        ORDER BY r.created_at ASC
        LIMIT COALESCE(v_op.page_size, 100)
     ) t;
   UPDATE admin_internal.invitation_reconcile_ops
      SET state='in_progress',
-         cursor_created_at = COALESCE(
+         last_seen_created_at = COALESCE(
            (SELECT MAX((el->>'created_at')::timestamptz) FROM jsonb_array_elements(COALESCE(v_page,'[]'::jsonb)) el),
-           cursor_created_at),
+           last_seen_created_at),
          updated_at = now()
    WHERE id=_op_id;
   RETURN jsonb_build_object('ok', true, 'op_id', _op_id, 'page', COALESCE(v_page,'[]'::jsonb));
