@@ -1,4 +1,4 @@
-# admin-users-v18-manifest.md (revisão r3-a.1)
+# admin-users-v18-manifest.md (revisão r3-a.2)
 
 Pacote documental v18-r3-a.1. **Inerte**. Nenhum arquivo fora de `docs/` foi
 modificado. Nenhum SQL foi executado. Nenhuma migration real foi criada em
