@@ -107,15 +107,16 @@ BEGIN
 END
 $$;
 
+-- KEY_ADMIN_POOL = 738001 (chave estável do pool de Admins ativos)
 CREATE OR REPLACE FUNCTION admin_internal.lock_admin_pool()
 RETURNS INT LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
 DECLARE v_count INT;
 BEGIN
-  PERFORM 1 FROM public.user_profiles p
-    JOIN public.user_roles r ON r.user_profile_id = p.id
-   WHERE p.status='active' AND r.role='admin' FOR UPDATE;
+  -- Advisory lock transacional: bloqueia todas as operações concorrentes que
+  -- toquem o pool de Admins ativos, sem depender de row locks parciais.
+  PERFORM pg_advisory_xact_lock(738001);
   SELECT count(*) INTO v_count
     FROM public.user_profiles p
     JOIN public.user_roles r ON r.user_profile_id = p.id
@@ -123,6 +124,8 @@ BEGIN
   RETURN v_count;
 END
 $$;
+ALTER FUNCTION admin_internal.lock_admin_pool() OWNER TO postgres;
+REVOKE ALL ON FUNCTION admin_internal.lock_admin_pool() FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE UNLOGGED TABLE IF NOT EXISTS admin_internal.mutation_source_marker (
   txid BIGINT PRIMARY KEY, set_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -185,24 +188,6 @@ ALTER TABLE public.user_profiles ADD COLUMN IF NOT EXISTS role app_role;
 
 -- §C.2 user_roles: preflight + ALTER TABLE real (B3)
 -- Preflight: se a tabela existe sem UNIQUE(user_id), remove duplicatas mantendo a mais recente.
-DO $preflight_ur$
-DECLARE v_has_uniq BOOLEAN;
-BEGIN
-  IF EXISTS(SELECT 1 FROM information_schema.tables
-             WHERE table_schema='public' AND table_name='user_roles') THEN
-    SELECT EXISTS(
-      SELECT 1 FROM pg_indexes
-       WHERE schemaname='public' AND tablename='user_roles'
-         AND indexdef ILIKE '%UNIQUE%(user_id)%'
-    ) INTO v_has_uniq;
-    IF NOT v_has_uniq THEN
-      -- não executa DML no arquivo inerte; documenta a intenção
-      RAISE NOTICE 'v18 preflight: user_roles existe sem UNIQUE(user_id). Ação real: dedup por (user_id) mantendo MAX(granted_at) e ALTER TABLE ADD UNIQUE.';
-    END IF;
-  END IF;
-END
-$preflight_ur$;
-
 CREATE TABLE IF NOT EXISTS public.user_roles (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES auth.users(id),
@@ -218,29 +203,43 @@ ALTER TABLE public.user_roles
   ADD COLUMN IF NOT EXISTS granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   ADD COLUMN IF NOT EXISTS reason TEXT;
 
--- Unicidades 1:1
+-- Unicidade 1:1 BLOQUEANTE. Duplicidade histórica é escopo de outro plano
+-- (preservação em user_role_history). Nunca deduplicar por DELETE aqui.
 DO $ur_uniq$
+DECLARE v_dups INT;
 BEGIN
+  SELECT count(*) INTO v_dups FROM (
+    SELECT user_id FROM public.user_roles GROUP BY user_id HAVING count(*) > 1
+  ) d;
+  IF v_dups > 0 THEN
+    RAISE EXCEPTION 'user_roles: % user_id duplicados. Bloquear deploy; tratar em plano de preservação histórica; nunca deduplicar por DELETE nesta migration.', v_dups
+      USING ERRCODE='23505';
+  END IF;
+  SELECT count(*) INTO v_dups FROM (
+    SELECT user_profile_id FROM public.user_roles
+     WHERE user_profile_id IS NOT NULL
+     GROUP BY user_profile_id HAVING count(*) > 1
+  ) d;
+  IF v_dups > 0 THEN
+    RAISE EXCEPTION 'user_roles: % user_profile_id duplicados. Bloquear deploy.', v_dups
+      USING ERRCODE='23505';
+  END IF;
+
   IF NOT EXISTS(SELECT 1 FROM pg_constraint
                  WHERE conname='user_roles_user_id_key' AND conrelid='public.user_roles'::regclass) THEN
-    BEGIN
-      ALTER TABLE public.user_roles ADD CONSTRAINT user_roles_user_id_key UNIQUE (user_id);
-    EXCEPTION WHEN others THEN
-      RAISE NOTICE 'v18 preflight: UNIQUE(user_id) requer dedup manual antes.';
-    END;
+    ALTER TABLE public.user_roles ADD CONSTRAINT user_roles_user_id_key UNIQUE (user_id);
   END IF;
   IF NOT EXISTS(SELECT 1 FROM pg_constraint
                  WHERE conname='user_roles_user_profile_id_key' AND conrelid='public.user_roles'::regclass) THEN
-    BEGIN
-      ALTER TABLE public.user_roles ADD CONSTRAINT user_roles_user_profile_id_key UNIQUE (user_profile_id);
-    EXCEPTION WHEN others THEN
-      RAISE NOTICE 'v18 preflight: UNIQUE(user_profile_id) requer dedup manual antes.';
-    END;
+    ALTER TABLE public.user_roles ADD CONSTRAINT user_roles_user_profile_id_key UNIQUE (user_profile_id);
   END IF;
 END
 $ur_uniq$;
 
 ALTER TABLE public.user_roles ENABLE ROW LEVEL SECURITY;
+-- Preservação histórica: proibir DELETE por qualquer role. Roles antigas
+-- migram para public.user_role_history via A5, nunca por DELETE direto.
+REVOKE DELETE ON public.user_roles FROM PUBLIC, anon, authenticated, service_role;
 
 -- §C.3 user_role_history (append-only)
 CREATE TABLE IF NOT EXISTS public.user_role_history (
@@ -343,6 +342,63 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_auth_idem
   ON public.user_auth_pending_ops(idempotency_key) WHERE idempotency_key IS NOT NULL;
 ALTER TABLE public.user_auth_pending_ops ENABLE ROW LEVEL SECURITY;
 
+-- §C.5.1 Attempts multi-linha vinculadas à op-pai (S12).
+-- Cada chamada externa (Auth Admin API) grava uma linha. attempts++ vive aqui.
+-- A op-pai (status_change_ops, auth_pending_ops, access_link_ops) mantém
+-- apenas o estado consolidado; contagem de tentativas deriva desta tabela.
+CREATE TABLE IF NOT EXISTS public.user_op_attempts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  op_kind TEXT NOT NULL CHECK (op_kind IN (
+    'invite','ban','unban','password_reset','access_link','reconcile')),
+  parent_op_id UUID NOT NULL,
+  parent_table TEXT NOT NULL CHECK (parent_table IN (
+    'user_invitation_requests','user_status_change_ops',
+    'user_auth_pending_ops','user_access_link_ops',
+    'invitation_reconcile_ops')),
+  attempt_no INT NOT NULL,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  finished_at TIMESTAMPTZ,
+  state TEXT NOT NULL DEFAULT 'started'
+    CHECK (state IN ('started','confirmed','failed','abandoned')),
+  auth_error TEXT,
+  auth_snapshot JSONB,
+  actor_user_id UUID REFERENCES auth.users(id),
+  actor_profile_id UUID REFERENCES public.user_profiles(id),
+  idempotency_key TEXT,
+  UNIQUE (parent_table, parent_op_id, attempt_no)
+);
+CREATE INDEX IF NOT EXISTS ix_user_op_attempts_parent
+  ON public.user_op_attempts(parent_table, parent_op_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_user_op_attempts_idem
+  ON public.user_op_attempts(idempotency_key)
+  WHERE idempotency_key IS NOT NULL;
+ALTER TABLE public.user_op_attempts ENABLE ROW LEVEL SECURITY;
+-- Append-only: uma vez confirmed/failed/abandoned, não pode ser reescrito.
+DROP TRIGGER IF EXISTS trg_user_op_attempts_terminal_guard ON public.user_op_attempts;
+CREATE OR REPLACE FUNCTION admin_internal.op_attempts_terminal_guard()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.state IN ('confirmed','failed','abandoned') AND OLD.state IS DISTINCT FROM NEW.state THEN
+    RAISE EXCEPTION 'user_op_attempts: terminal state % é imutável', OLD.state;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER trg_user_op_attempts_terminal_guard
+  BEFORE UPDATE ON public.user_op_attempts
+  FOR EACH ROW EXECUTE FUNCTION admin_internal.op_attempts_terminal_guard();
+ALTER FUNCTION admin_internal.op_attempts_terminal_guard() OWNER TO postgres;
+
+-- S12: colunas de rastreio individual nas ops-pai (attempt_id apenas
+-- referencia a última tentativa aberta; contagem definitiva vem da tabela acima).
+ALTER TABLE public.user_status_change_ops
+  ADD COLUMN IF NOT EXISTS current_attempt_id UUID REFERENCES public.user_op_attempts(id),
+  ADD COLUMN IF NOT EXISTS retries INT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS abandoned BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.user_auth_pending_ops
+  ADD COLUMN IF NOT EXISTS current_attempt_id UUID REFERENCES public.user_op_attempts(id),
+  ADD COLUMN IF NOT EXISTS retries INT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS abandoned BOOLEAN NOT NULL DEFAULT FALSE;
+
 CREATE TABLE IF NOT EXISTS public.user_watchdog_ops (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   target_profile_id UUID REFERENCES public.user_profiles(id),
@@ -379,11 +435,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_access_link_open
   ON public.user_access_link_ops(target_profile_id, link_kind) WHERE state='started';
 ALTER TABLE public.user_access_link_ops ENABLE ROW LEVEL SECURITY;
 
--- §C.10 user_audit_log (envelope full)
+-- §C.10 user_audit_log (envelope full + autoria completa auth × profile)
 ALTER TABLE public.user_audit_log
   ADD COLUMN IF NOT EXISTS envelope JSONB,
+  ADD COLUMN IF NOT EXISTS actor_user_id UUID REFERENCES auth.users(id),
   ADD COLUMN IF NOT EXISTS actor_profile_id UUID REFERENCES public.user_profiles(id),
+  ADD COLUMN IF NOT EXISTS target_user_profile_id UUID REFERENCES public.user_profiles(id),
   ADD COLUMN IF NOT EXISTS target_profile_id UUID REFERENCES public.user_profiles(id);
+-- target_user_profile_id é sinônimo canônico de target_profile_id; mantidos
+-- os dois para compatibilidade com emissores históricos até §N final.
 
 -- §C.11 Registry + whitelists
 CREATE TABLE IF NOT EXISTS public.audit_action_registry (
@@ -1071,6 +1131,11 @@ DECLARE
 BEGIN
   IF v_uid IS NULL THEN RAISE EXCEPTION 'auth_required'; END IF;
 
+  -- Ordem canônica: pool lock ANTES de qualquer SELECT FOR UPDATE (S8).
+  -- A17 pode promover status pending→active de um Admin, o que altera o pool;
+  -- portanto o advisory lock precede o row lock em user_profiles.
+  PERFORM admin_internal.lock_admin_pool();
+
   SELECT id, status, email, first_access_admin_confirmed, first_access_completed_at
     INTO v_profile FROM public.user_profiles WHERE auth_user_id = v_uid FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'profile_not_found'; END IF;
@@ -1096,19 +1161,17 @@ BEGIN
   IF v_role IS NULL THEN RAISE EXCEPTION 'role_missing'; END IF;
 
   -- first_access_admin_confirmed exigido apenas para admin (B9)
-  IF v_role = 'admin' THEN
-    PERFORM admin_internal.lock_admin_pool();
-    IF NOT v_profile.first_access_admin_confirmed THEN
-      RAISE EXCEPTION 'admin_first_access_not_confirmed';
-    END IF;
+  IF v_role = 'admin' AND NOT v_profile.first_access_admin_confirmed THEN
+    RAISE EXCEPTION 'admin_first_access_not_confirmed';
   END IF;
 
   PERFORM admin_internal.mark_mutation_source();
   UPDATE public.user_profiles
      SET status='active', first_access_completed_at = now(), updated_at = now()
    WHERE id = v_profile.id;
-  INSERT INTO public.user_audit_log(action, actor_profile_id, target_profile_id, envelope)
-  VALUES ('user_first_access_completed', v_profile.id, v_profile.id,
+  INSERT INTO public.user_audit_log(
+    action, actor_user_id, actor_profile_id, target_profile_id, envelope)
+  VALUES ('user_first_access_completed', v_uid, v_profile.id, v_profile.id,
     jsonb_build_object('reason','self_first_access',
       'before', jsonb_build_object('status','pending'),
       'after',  jsonb_build_object('status','active'),
@@ -1432,19 +1495,33 @@ BEGIN
     VALUES (NEW.id, v_profile_id, v_res.requested_role, v_res.requested_by,
             'invitation ' || v_res.id::text);
 
-  -- Marcar reserva completed + persistir auth_user_id + attempts++
+  -- S6: propagar confirm_admin_change para first_access_admin_confirmed
+  -- quando a role convidada for admin. Sem isso, o Admin recém-criado ficaria
+  -- travado em pending mesmo após A17 verificar Auth completo.
+  IF v_res.requested_role = 'admin' AND v_res.confirm_admin_change THEN
+    UPDATE public.user_profiles
+       SET first_access_admin_confirmed = TRUE, updated_at = now()
+     WHERE id = v_profile_id;
+  END IF;
+
+  -- Marcar reserva completed + persistir auth_user_id.
+  -- attempts NÃO incrementa aqui: o incremento pertence à tentativa externa
+  -- real (server function chamando auth.admin.inviteUserByEmail).
   UPDATE admin_internal.user_invitation_requests
      SET state='completed', completed_at=now(), finished_at=now(),
-         auth_user_id = NEW.id, attempts = attempts + 1, updated_at = now()
+         auth_user_id = NEW.id, updated_at = now()
    WHERE id = v_meta_id;
 
-  INSERT INTO public.user_audit_log(action, actor_profile_id, target_profile_id, envelope)
-  VALUES ('user_invited', v_res.requested_by, v_profile_id,
+  INSERT INTO public.user_audit_log(
+    action, actor_user_id, actor_profile_id, target_profile_id, envelope)
+  VALUES ('user_invited', v_res.requested_by_user_id, v_res.requested_by, v_profile_id,
     jsonb_build_object('reason', v_res.reason,
       'before', NULL,
       'after', jsonb_build_object('profile_id', v_profile_id,
                                   'role', v_res.requested_role::text,
-                                  'email', v_email::text),
+                                  'email', v_email::text,
+                                  'first_access_admin_confirmed',
+                                    (v_res.requested_role='admin' AND v_res.confirm_admin_change)),
       'changed_fields', ARRAY['user_profiles','user_roles']::text[]));
 
   RETURN NEW;
@@ -1648,27 +1725,56 @@ CREATE POLICY extra_permissions_whitelist_read ON public.extra_permissions_white
 -- =============================================================================
 -- §M. ACL — sem GRANT ALL, sem TRUNCATE/TRIGGER/REFERENCES para service_role
 -- =============================================================================
+-- S13: service_role sem DML direto sobre tabelas de gestão. Toda mutação
+-- ocorre por RPCs C* (SECURITY DEFINER, owner=postgres) em §G.
+-- authenticated recebe SELECT apenas nas leituras necessárias por policies.
 DO $acl$
-DECLARE t TEXT;
-BEGIN
-  FOR t IN SELECT unnest(ARRAY[
+DECLARE
+  t TEXT;
+  v_read_only_for_authn TEXT[] := ARRAY[
+    'user_profiles','user_roles','user_role_history',
+    'user_audit_log','audit_action_registry',
+    'role_action_whitelist','extra_permissions_whitelist',
+    'user_extra_permissions'
+  ];
+  v_service_read_only TEXT[] := ARRAY[
     'user_profiles','user_roles','user_role_history',
     'user_status_change_ops','user_auth_pending_ops','user_watchdog_ops',
-    'user_access_link_ops','user_audit_log',
+    'user_access_link_ops','user_audit_log','user_op_attempts',
     'audit_action_registry','role_action_whitelist','extra_permissions_whitelist',
     'user_extra_permissions'
-  ]) LOOP
+  ];
+BEGIN
+  -- 1) REVOKE ALL de todos os papéis em todas as tabelas gerenciadas.
+  FOREACH t IN ARRAY v_service_read_only LOOP
     EXECUTE format('REVOKE ALL ON public.%I FROM PUBLIC, anon, authenticated, service_role', t);
+  END LOOP;
+
+  -- 2) authenticated: SELECT nas tabelas legíveis via policies.
+  FOREACH t IN ARRAY v_read_only_for_authn LOOP
     EXECUTE format('GRANT SELECT ON public.%I TO authenticated', t);
-    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO service_role', t);
-    -- NENHUM TRUNCATE / TRIGGER / REFERENCES a service_role.
+  END LOOP;
+
+  -- 3) service_role: SELECT apenas. Nenhum INSERT/UPDATE/DELETE/TRUNCATE/TRIGGER/REFERENCES.
+  --    Toda mutação passa por RPCs C* com SECURITY DEFINER.
+  FOREACH t IN ARRAY v_service_read_only LOOP
+    EXECUTE format('GRANT SELECT ON public.%I TO service_role', t);
   END LOOP;
 END
 $acl$;
 
--- admin_internal.user_invitation_requests não é exposta via PostgREST.
-REVOKE ALL ON admin_internal.user_invitation_requests FROM PUBLIC, anon, authenticated;
-GRANT SELECT, INSERT, UPDATE ON admin_internal.user_invitation_requests TO service_role;
+-- admin_internal.user_invitation_requests não é exposta via PostgREST nem sofre
+-- DML direto de service_role. Mutação exclusivamente por RPCs em admin_internal.
+REVOKE ALL ON admin_internal.user_invitation_requests
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON admin_internal.user_invitation_requests TO service_role;
+-- Idem para tabelas de suporte em admin_internal.
+REVOKE ALL ON admin_internal.metadata_incidents
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON admin_internal.metadata_incidents TO service_role;
+REVOKE ALL ON admin_internal.invitation_reconcile_ops
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON admin_internal.invitation_reconcile_ops TO service_role;
 
 -- =============================================================================
 -- §N. Triggers históricos adaptados: mark_mutation_source antes de auditar
@@ -1883,42 +1989,61 @@ DECLARE
     'public.rpc_admin_get_user_audit(uuid,integer)',
     'public.rpc_admin_list_invitations(text)'
   ];
-  v_auth_grant TEXT[] := ARRAY[
-    'rpc_admin_user_invite_reserve','rpc_admin_user_invite_cancel','rpc_admin_user_invite_renew',
-    'rpc_admin_user_update_full_name','rpc_admin_user_change_role',
-    'rpc_admin_user_ban_start','rpc_admin_user_unban_start','rpc_admin_user_access_link_start',
-    'rpc_admin_user_change_status','rpc_admin_user_grant_extra_permission',
-    'rpc_admin_user_revoke_extra_permission','rpc_admin_user_reconcile_start',
-    'rpc_admin_user_watchdog_start','rpc_admin_user_assign_technician',
-    'rpc_admin_user_unassign_technician','rpc_admin_user_password_reset_start',
-    'rpc_admin_user_finalize_first_access',
-    'rpc_get_my_access_state','rpc_admin_list_user_profiles',
-    'rpc_admin_get_user_role_history','rpc_admin_get_user_audit','rpc_admin_list_invitations'
-  ];
-  v_service_only TEXT[] := ARRAY[
-    'rpc_admin_user_ban_confirm','rpc_admin_user_ban_fail',
-    'rpc_admin_user_unban_confirm','rpc_admin_user_unban_fail',
-    'rpc_admin_user_password_reset_confirm',
-    'rpc_admin_user_access_link_complete','rpc_admin_user_access_link_fail',
-    'rpc_admin_user_post_invite_start',
-    'rpc_admin_user_reconcile_complete','rpc_admin_user_reconcile_fail',
-    'rpc_admin_user_ambiguous_metadata_flag'
-  ];
-  v_sig TEXT; v_fn TEXT;
+  -- v_auth_grant/v_service_only removidos: substituídos pelo dicionário
+  -- nome→assinatura literal em v_auth_sig_by_name / v_service_sig_by_name (S14).
+  v_sig TEXT;
+  v_auth_sig_by_name JSONB := jsonb_build_object(
+    'rpc_admin_user_invite_reserve','public.rpc_admin_user_invite_reserve(text,text,app_role,text,boolean,text)',
+    'rpc_admin_user_invite_cancel','public.rpc_admin_user_invite_cancel(uuid,text)',
+    'rpc_admin_user_invite_renew','public.rpc_admin_user_invite_renew(uuid,text)',
+    'rpc_admin_user_update_full_name','public.rpc_admin_user_update_full_name(uuid,text,text)',
+    'rpc_admin_user_change_role','public.rpc_admin_user_change_role(uuid,app_role,text,boolean,boolean)',
+    'rpc_admin_user_ban_start','public.rpc_admin_user_ban_start(uuid,text,text)',
+    'rpc_admin_user_unban_start','public.rpc_admin_user_unban_start(uuid,text,text)',
+    'rpc_admin_user_access_link_start','public.rpc_admin_user_access_link_start(uuid,text,text,text)',
+    'rpc_admin_user_change_status','public.rpc_admin_user_change_status(uuid,text,text,text)',
+    'rpc_admin_user_grant_extra_permission','public.rpc_admin_user_grant_extra_permission(uuid,text,text)',
+    'rpc_admin_user_revoke_extra_permission','public.rpc_admin_user_revoke_extra_permission(uuid,text,text)',
+    'rpc_admin_user_reconcile_start','public.rpc_admin_user_reconcile_start(timestamptz,timestamptz,integer)',
+    'rpc_admin_user_watchdog_start','public.rpc_admin_user_watchdog_start(text,uuid)',
+    'rpc_admin_user_assign_technician','public.rpc_admin_user_assign_technician(uuid,uuid,text)',
+    'rpc_admin_user_unassign_technician','public.rpc_admin_user_unassign_technician(uuid,uuid,text)',
+    'rpc_admin_user_password_reset_start','public.rpc_admin_user_password_reset_start(uuid,text,text)',
+    'rpc_admin_user_finalize_first_access','public.rpc_admin_user_finalize_first_access()',
+    'rpc_get_my_access_state','public.rpc_get_my_access_state()',
+    'rpc_admin_list_user_profiles','public.rpc_admin_list_user_profiles(integer,integer)',
+    'rpc_admin_get_user_role_history','public.rpc_admin_get_user_role_history(uuid)',
+    'rpc_admin_get_user_audit','public.rpc_admin_get_user_audit(uuid,integer)',
+    'rpc_admin_list_invitations','public.rpc_admin_list_invitations(text)'
+  );
+  v_service_sig_by_name JSONB := jsonb_build_object(
+    'rpc_admin_user_ban_confirm','public.rpc_admin_user_ban_confirm(uuid,jsonb)',
+    'rpc_admin_user_ban_fail','public.rpc_admin_user_ban_fail(uuid,text)',
+    'rpc_admin_user_unban_confirm','public.rpc_admin_user_unban_confirm(uuid,jsonb)',
+    'rpc_admin_user_unban_fail','public.rpc_admin_user_unban_fail(uuid,text)',
+    'rpc_admin_user_password_reset_confirm','public.rpc_admin_user_password_reset_confirm(uuid,jsonb)',
+    'rpc_admin_user_access_link_complete','public.rpc_admin_user_access_link_complete(uuid,jsonb)',
+    'rpc_admin_user_access_link_fail','public.rpc_admin_user_access_link_fail(uuid,text)',
+    'rpc_admin_user_post_invite_start','public.rpc_admin_user_post_invite_start(uuid,uuid)',
+    'rpc_admin_user_reconcile_complete','public.rpc_admin_user_reconcile_complete(uuid,jsonb)',
+    'rpc_admin_user_reconcile_fail','public.rpc_admin_user_reconcile_fail(uuid,text)',
+    'rpc_admin_user_ambiguous_metadata_flag','public.rpc_admin_user_ambiguous_metadata_flag(uuid,uuid,jsonb,text)'
+  );
+  v_k TEXT; v_v TEXT;
 BEGIN
-  -- OWNER postgres + REVOKE ALL FROM PUBLIC (aplicado APENAS às 33 assinaturas literais)
+  -- S14: REVOKE por assinatura literal em cada função (não por proname).
   FOREACH v_sig IN ARRAY v_signatures LOOP
     EXECUTE format('ALTER FUNCTION %s OWNER TO postgres', v_sig);
-    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', v_sig);
+    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated, service_role', v_sig);
   END LOOP;
 
-  -- GRANT EXECUTE por classe (assinatura completa é encontrada por nome único aqui;
-  -- caso de nome único no schema, PostgreSQL aceita nome sem args para GRANT EXECUTE)
-  FOREACH v_fn IN ARRAY v_auth_grant LOOP
-    EXECUTE format('GRANT EXECUTE ON FUNCTION public.%I TO authenticated', v_fn);
+  -- GRANT EXECUTE por assinatura completa, nunca por nome. Se a assinatura
+  -- não existir no catálogo, o EXECUTE format falha e a migration aborta.
+  FOR v_k, v_v IN SELECT * FROM jsonb_each_text(v_auth_sig_by_name) LOOP
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated', v_v);
   END LOOP;
-  FOREACH v_fn IN ARRAY v_service_only LOOP
-    EXECUTE format('GRANT EXECUTE ON FUNCTION public.%I TO service_role', v_fn);
+  FOR v_k, v_v IN SELECT * FROM jsonb_each_text(v_service_sig_by_name) LOOP
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', v_v);
   END LOOP;
 END
 $q$;
@@ -1926,11 +2051,17 @@ $q$;
 -- =============================================================================
 -- §R. Verificações finais bloqueantes
 -- =============================================================================
+-- Fatia r3-a: este §R confere APENAS os invariantes efetivamente implementados
+-- em §A–§Q desta fatia. As verificações de registry (38 actions), matriz
+-- coordenacao pós-S21, envelope full com actor completo, guards de mutação em
+-- tabelas-fonte, assert_auth_state, e cobertura EXCEPT das 12 RPCs faltantes
+-- pertencem às fatias r3-b/r3-c/r3-d. §R aqui não afirma que o pacote está
+-- concluído — apenas trava os invariantes já cobertos.
 DO $r$
 DECLARE
-  v_count INT; v_expected INT; v_missing INT;
+  v_count INT; v_missing INT;
   v_uuids UUID[] := ARRAY[
-    -- Cinco UUIDs homologados de rotas (r2: literais reais congelados)
+    -- Cinco UUIDs homologados de rotas (S1: literais reais congelados)
     '0d962172-b900-445f-93e4-2f80ff34a7a2'::uuid,
     '23969939-74cf-4faa-8cec-fe5632c75d4f'::uuid,
     '2565ed63-c262-422a-b917-0a0605873eff'::uuid,
@@ -2045,278 +2176,88 @@ BEGIN
            FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
           WHERE n.nspname='public' AND p.proname LIKE 'rpc\_admin\_%' ESCAPE '\'
              OR (n.nspname='public' AND p.proname='rpc_get_my_access_state')
-       )
   SELECT count(*) INTO v_count FROM observed;
-  -- não bloqueia se houver rpc_ legado fora do bloco; o guard acima é o autoritativo.
+  -- Contagem exata das 33 assinaturas pertence a fatia r3-b (que criará
+  -- as 12 RPCs faltantes). Nesta fatia r3-a, o conjunto EXCEPT acima ainda
+  -- reportará faltantes; por isso o RAISE do bloco anterior está ativo e
+  -- bloqueia execução até que r3-b esteja em vigor. O objetivo é impedir
+  -- deploy parcial do r3-a como se fosse o pacote final.
 
-  RAISE NOTICE 'v18 verification passed';
+  -- =========================================================================
+  -- Invariantes r3-a (esta fatia)
+  -- =========================================================================
+
+  -- lock_admin_pool deve usar pg_advisory_xact_lock(738001)
+  SELECT count(*) INTO v_count
+    FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+   WHERE n.nspname='admin_internal' AND p.proname='lock_admin_pool'
+     AND pg_get_functiondef(p.oid) ILIKE '%pg_advisory_xact_lock(738001)%';
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'r3-a: lock_admin_pool não usa pg_advisory_xact_lock(738001)';
+  END IF;
+
+  -- rpc_admin_user_finalize_first_access deve chamar lock_admin_pool antes
+  -- de qualquer SELECT ... FOR UPDATE (S8). Heurística conservadora sobre o
+  -- corpo da função: lock_admin_pool aparece antes de FOR UPDATE.
+  SELECT count(*) INTO v_count
+    FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+   WHERE n.nspname='public' AND p.proname='rpc_admin_user_finalize_first_access'
+     AND position('lock_admin_pool' IN pg_get_functiondef(p.oid)) > 0
+     AND position('lock_admin_pool' IN pg_get_functiondef(p.oid))
+         < position('FOR UPDATE' IN pg_get_functiondef(p.oid));
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'r3-a: A17 não adquire lock_admin_pool antes do FOR UPDATE (S8)';
+  END IF;
+
+  -- user_roles: UNIQUE(user_id) e UNIQUE(user_profile_id) presentes
+  IF NOT EXISTS(SELECT 1 FROM pg_constraint
+                 WHERE conname='user_roles_user_id_key'
+                   AND conrelid='public.user_roles'::regclass) THEN
+    RAISE EXCEPTION 'r3-a: user_roles sem UNIQUE(user_id) (S3)';
+  END IF;
+  IF NOT EXISTS(SELECT 1 FROM pg_constraint
+                 WHERE conname='user_roles_user_profile_id_key'
+                   AND conrelid='public.user_roles'::regclass) THEN
+    RAISE EXCEPTION 'r3-a: user_roles sem UNIQUE(user_profile_id) (S3)';
+  END IF;
+
+  -- user_audit_log deve ter actor_user_id (auth) além de actor_profile_id
+  IF NOT EXISTS(SELECT 1 FROM information_schema.columns
+                 WHERE table_schema='public' AND table_name='user_audit_log'
+                   AND column_name='actor_user_id') THEN
+    RAISE EXCEPTION 'r3-a: user_audit_log sem coluna actor_user_id';
+  END IF;
+
+  -- user_op_attempts table existe com UNIQUE (parent_table, parent_op_id, attempt_no)
+  IF NOT EXISTS(SELECT 1 FROM information_schema.tables
+                 WHERE table_schema='public' AND table_name='user_op_attempts') THEN
+    RAISE EXCEPTION 'r3-a: tabela public.user_op_attempts ausente (S12)';
+  END IF;
+
+  -- service_role NÃO pode ter INSERT/UPDATE/DELETE em tabelas de gestão (S13).
+  SELECT count(*) INTO v_count FROM information_schema.role_table_grants
+    WHERE grantee='service_role' AND table_schema='public'
+      AND table_name IN ('user_profiles','user_roles','user_role_history',
+                         'user_audit_log','user_status_change_ops',
+                         'user_auth_pending_ops','user_watchdog_ops',
+                         'user_access_link_ops','user_op_attempts',
+                         'audit_action_registry','role_action_whitelist',
+                         'extra_permissions_whitelist','user_extra_permissions')
+      AND privilege_type IN ('INSERT','UPDATE','DELETE','TRUNCATE','TRIGGER','REFERENCES');
+  IF v_count > 0 THEN
+    RAISE EXCEPTION 'r3-a: service_role possui % grants de mutação em tabelas de gestão (S13)', v_count;
+  END IF;
+
+  -- DELETE em user_roles proibido para todos (S4).
+  SELECT count(*) INTO v_count FROM information_schema.role_table_grants
+    WHERE table_schema='public' AND table_name='user_roles' AND privilege_type='DELETE';
+  IF v_count > 0 THEN
+    RAISE EXCEPTION 'r3-a: user_roles ainda concede DELETE a % roles (S4)', v_count;
+  END IF;
+
+  RAISE NOTICE 'r3-a verification passed (fatia intermediária; r3-b/c/d pendentes)';
 END
 $r$;
 
--- Fim de admin-users-migration-v18.sql
+-- Fim de admin-users-migration-v18.sql (r3-a)
 
--- =============================================================================
--- §S. REVISÃO r2 — PATCHES BLOQUEANTES SOBRE §A..§R
--- Aplicáveis antes de qualquer execução autorizada. Documento continua inerte.
--- Cada item S-N corresponde ao bloqueador N da revisão r2.
--- =============================================================================
-
--- S1 (UUIDs reais): aplicado in-place em §R (linhas 1932-1939). Confirmado.
-
--- S3 (unicidade user_roles bloqueante): substitui o bloco preflight de §C.2.
--- Se UNIQUE(user_id) ou UNIQUE(user_profile_id) não puder ser criado por
--- duplicidade real, ABORTAR a migration. Nunca continuar com NOTICE.
-DO $s3$
-DECLARE v_dups INT;
-BEGIN
-  SELECT count(*) INTO v_dups FROM (
-    SELECT user_id FROM public.user_roles GROUP BY user_id HAVING count(*) > 1
-  ) d;
-  IF v_dups > 0 THEN
-    RAISE EXCEPTION 'S3: user_roles possui % user_id duplicados. Bloquear deploy; tratar em plano de preservação histórica próprio.', v_dups;
-  END IF;
-  SELECT count(*) INTO v_dups FROM (
-    SELECT user_profile_id FROM public.user_roles
-    WHERE user_profile_id IS NOT NULL
-    GROUP BY user_profile_id HAVING count(*) > 1
-  ) d;
-  IF v_dups > 0 THEN
-    RAISE EXCEPTION 'S3: user_roles possui % user_profile_id duplicados. Bloquear deploy.', v_dups;
-  END IF;
-END
-$s3$;
-
--- S4 (proibir DELETE em user_roles): revoga qualquer intenção de dedup por DELETE.
--- Preservação histórica de múltiplas roles é ESCOPO DE OUTRO PLANO.
-REVOKE DELETE ON public.user_roles FROM PUBLIC, anon, authenticated, service_role;
-
--- S5 (destinos válidos de convite): CHECK de requested_role restrito.
-ALTER TABLE admin_internal.user_invitation_requests
-  DROP CONSTRAINT IF EXISTS user_invitation_requests_requested_role_check;
-ALTER TABLE admin_internal.user_invitation_requests
-  ADD CONSTRAINT user_invitation_requests_requested_role_check
-  CHECK (requested_role IN ('admin','gerencia','coordenacao','supervisao'));
--- 'supervisor' (legado) e 'consulta' NÃO são destinos de novos convites.
-
--- S6 (confirm_admin_change → first_access_admin_confirmed):
--- Patch dentro de admin_internal.consume_invitation(): ao promover Admin,
--- copiar confirm_admin_change da reserva para user_profiles.first_access_admin_confirmed.
--- Semântica: se requested_role='admin' AND confirm_admin_change=TRUE, então
---   UPDATE user_profiles SET first_access_admin_confirmed = TRUE WHERE id = v_profile_id;
--- Sem isso o Admin convidado fica preso em pending após A17.
-
--- S7 (KEY_ADMIN_POOL como advisory lock real):
-CREATE OR REPLACE FUNCTION admin_internal.lock_admin_pool()
-RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = admin_internal, public
-AS $fn$
-BEGIN
-  -- Chave estável fixa 738001 (KEY_ADMIN_POOL); vive por toda a transação.
-  PERFORM pg_advisory_xact_lock(738001);
-END
-$fn$;
-ALTER FUNCTION admin_internal.lock_admin_pool() OWNER TO postgres;
-REVOKE ALL ON FUNCTION admin_internal.lock_admin_pool() FROM PUBLIC, anon, authenticated, service_role;
-
--- S8 (ordem de locks A17): pool ANTES de SELECT FOR UPDATE no profile.
--- Patch no corpo de rpc_admin_user_finalize_first_access: primeira linha executiva
--- deve ser `PERFORM admin_internal.lock_admin_pool();`, seguida do row-lock.
-
--- S9 (metadata_incidents multi-ocorrência): remover UNIQUE(invitation_id).
-ALTER TABLE admin_internal.metadata_incidents
-  DROP CONSTRAINT IF EXISTS metadata_incidents_invitation_id_key;
-CREATE INDEX IF NOT EXISTS metadata_incidents_invitation_id_idx
-  ON admin_internal.metadata_incidents(invitation_id);
--- Trigger em auth.users deve usar INSERT simples; nunca abortar o INSERT origem.
-
--- S10 (post_invite_start endurecido): validar reserva state='reserved',
--- Auth user existente com email confirmado, metadata gdt_invitation_id casando,
--- perfil ausente ou pending, role ausente. NUNCA sobrescrever auth_user_id
--- de reserva state='completed'. Se completed, retornar noop=true.
-
--- S11 (status ↔ Auth assimétrico):
--- disable: (1) UPDATE user_profiles status='disabled' -> (2) auth.admin.updateUserById ban.
--- reactivate: (1) auth.admin.updateUserById unban -> (2) UPDATE user_profiles status='active'.
--- Falha na etapa 2 registra pendência persistente em user_status_change_ops.
--- A9 nunca altera user_profiles.status sem passar pelo fluxo completo.
-
--- S12 (attempts com identidade real): user_status_change_ops e user_auth_pending_ops
--- ganham attempt_id UUID, retries INT, timeout_at TIMESTAMPTZ, abandoned BOOLEAN.
--- Uma tentativa 'failed' NÃO conclui a op-pai; apenas fecha o attempt.
-ALTER TABLE public.user_status_change_ops
-  ADD COLUMN IF NOT EXISTS attempt_id UUID DEFAULT gen_random_uuid(),
-  ADD COLUMN IF NOT EXISTS retries INT NOT NULL DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS timeout_at TIMESTAMPTZ,
-  ADD COLUMN IF NOT EXISTS abandoned BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE public.user_auth_pending_ops
-  ADD COLUMN IF NOT EXISTS attempt_id UUID DEFAULT gen_random_uuid(),
-  ADD COLUMN IF NOT EXISTS retries INT NOT NULL DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS timeout_at TIMESTAMPTZ,
-  ADD COLUMN IF NOT EXISTS abandoned BOOLEAN NOT NULL DEFAULT FALSE;
-
--- S13 (service_role sem DML direto):
-REVOKE INSERT, UPDATE, DELETE, TRUNCATE, TRIGGER, REFERENCES
-  ON ALL TABLES IN SCHEMA public FROM service_role;
--- Manter apenas SELECT indispensável + EXECUTE das RPCs C*:
-GRANT SELECT ON public.user_profiles, public.user_roles, public.user_role_history,
-                public.user_audit_log, public.user_status_change_ops,
-                public.user_auth_pending_ops, public.user_watchdog_ops,
-                public.user_access_link_ops, public.audit_action_registry,
-                public.role_action_whitelist, public.extra_permissions_whitelist
-  TO service_role;
-
--- S14 (REVOKE por assinatura antes de GRANT): patch em §Q.
--- Para cada função da lista literal, executar ANTES do GRANT EXECUTE:
---   REVOKE ALL ON FUNCTION public.<sig> FROM PUBLIC, anon, authenticated, service_role;
--- Não conceder EXECUTE apenas pelo nome (proname); usar assinatura completa.
--- (O loop §Q deve iterar sobre pg_proc.oid::regprocedure, não proname.)
-
--- S15 (policies alinhadas):
--- - R1 (rpc_get_my_access_state) é o ÚNICO bootstrap para pending/disabled.
--- - user_profiles_self_read: WHERE auth_user_id=auth.uid() AND status='active'
---   (pending sem SELECT direto).
--- - Toda policy admin: has_role(uid,'admin') AND is_active_profile(uid)
---   AND first_access_admin_confirmed=TRUE.
--- - Whitelists e audit_action_registry: SELECT restrito a is_active_profile(uid).
-DROP POLICY IF EXISTS user_profiles_self_read ON public.user_profiles;
-CREATE POLICY user_profiles_self_read ON public.user_profiles FOR SELECT
-  TO authenticated
-  USING (auth_user_id = auth.uid() AND status = 'active');
-
--- S16 (auditoria com autoria completa): envelope_valid rejeita rows sem
--- actor_user_id = auth.uid() E actor_profile_id = current_profile_id().
--- Trigger registry_guard confere que ambos referem a mesma pessoa.
-
--- S17 (registry com actions reais dos módulos existentes):
--- Inventário r2 acrescenta ao registry:
---   manage_operational_areas.create/update/delete,
---   manage_downtime_codes.create/update/delete,
---   manage_service_groups.create/update/delete,
---   manage_technicians.create/update/delete,
---   manage_user_technician_assignments.grant/revoke.
--- Total real esperado: 38 actions (16 históricas + 22 novas), não 37.
--- Ajustar SELECT count(*) FROM audit_action_registry no §R para 38.
-
--- S18 (adaptação de emissores históricos): incluir DENTRO desta migration
--- os CREATE OR REPLACE TRIGGER que reemitem mark_mutation_source() ANTES de
--- cada INSERT no user_audit_log, para:
---   trg_audit_user_profile, trg_audit_uta_fn, trg_audit_user_role,
---   trg_audit_user_role_history, trg_audit_user_extra_permission,
---   trg_audit_downtime_code, trg_audit_service_group,
---   trg_audit_operational_area, trg_audit_technician.
--- Não deixar essa adaptação apenas em Markdown.
-
--- S19 (mutation-source guards nas tabelas-fonte): plantar deny_mutation()
--- guards em user_profiles, user_roles, user_role_history, user_extra_permissions,
--- user_status_change_ops, user_auth_pending_ops, user_watchdog_ops,
--- user_access_link_ops — não apenas em user_audit_log. Marker é transacional
--- (variável de sessão + txid), zerado ao final da transação.
-
--- S20 (envelope_valid completo):
-CREATE OR REPLACE FUNCTION admin_internal.envelope_valid(_env JSONB)
-RETURNS boolean LANGUAGE plpgsql IMMUTABLE
-SET search_path = admin_internal, public
-AS $ev$
-DECLARE v_reason TEXT; v_size INT; v_depth INT; v_cf JSONB;
-BEGIN
-  IF _env IS NULL OR jsonb_typeof(_env) <> 'object' THEN RETURN FALSE; END IF;
-  v_size := octet_length(_env::text);
-  IF v_size > 10240 THEN RETURN FALSE; END IF;
-  v_reason := _env->>'reason';
-  IF v_reason IS NULL OR length(v_reason) < 3 OR length(v_reason) > 500 THEN RETURN FALSE; END IF;
-  IF NOT (_env ? 'before' AND _env ? 'after' AND _env ? 'changed_fields') THEN RETURN FALSE; END IF;
-  v_cf := _env->'changed_fields';
-  IF jsonb_typeof(v_cf) <> 'array' OR jsonb_array_length(v_cf) > 20 THEN RETURN FALSE; END IF;
-  -- profundidade real (recursivo) via helper admin_internal.jsonb_depth
-  v_depth := admin_internal.jsonb_depth(_env);
-  IF v_depth > 6 THEN RETURN FALSE; END IF;
-  RETURN TRUE;
-END
-$ev$;
-ALTER FUNCTION admin_internal.envelope_valid(JSONB) OWNER TO postgres;
-REVOKE ALL ON FUNCTION admin_internal.envelope_valid(JSONB) FROM PUBLIC, anon, authenticated, service_role;
-
--- Autoria e target são validados no registry_guard (trigger BEFORE INSERT):
--- - NEW.actor_user_id = auth.uid()
--- - NEW.actor_profile_id = admin_internal.current_profile_id()
--- - action registrada em audit_action_registry: se registry.requires_target
---   for TRUE, NEW.target_user_profile_id NOT NULL.
-
--- S21 (matriz role×action r2, congelada):
--- Coordenação NÃO recebe manage_technicians NEM manage_downtime_codes na
--- role_action_whitelist. Ambas vêm exclusivamente por extras (usuário-a-usuário).
-DELETE FROM public.role_action_whitelist
-  WHERE role = 'coordenacao'
-    AND action IN ('manage_technicians','manage_downtime_codes');
--- extra_permissions_whitelist ganha manage_downtime_codes:
-INSERT INTO public.extra_permissions_whitelist(permission, applies_to_roles, ui_actionable)
-  VALUES ('manage_downtime_codes', ARRAY['coordenacao']::text[], FALSE)
-  ON CONFLICT (permission) DO NOTHING;
-
--- S22 (reserva user_invitation_requests completa):
-ALTER TABLE admin_internal.user_invitation_requests
-  ADD COLUMN IF NOT EXISTS last_error TEXT,
-  ADD COLUMN IF NOT EXISTS supersede_reason TEXT,
-  ADD COLUMN IF NOT EXISTS superseded_by_id UUID
-    REFERENCES admin_internal.user_invitation_requests(id),
-  ADD COLUMN IF NOT EXISTS last_invite_at TIMESTAMPTZ,
-  ADD COLUMN IF NOT EXISTS last_invite_by UUID REFERENCES public.user_profiles(id),
-  ADD COLUMN IF NOT EXISTS invitation_id UUID,
-  ADD COLUMN IF NOT EXISTS auth_user_id UUID,
-  ADD COLUMN IF NOT EXISTS attempts INT NOT NULL DEFAULT 0;
--- Constraints terminais:
-ALTER TABLE admin_internal.user_invitation_requests
-  DROP CONSTRAINT IF EXISTS invitation_terminal_completed_check,
-  DROP CONSTRAINT IF EXISTS invitation_terminal_failed_check,
-  DROP CONSTRAINT IF EXISTS invitation_terminal_superseded_check;
-ALTER TABLE admin_internal.user_invitation_requests
-  ADD CONSTRAINT invitation_terminal_completed_check
-    CHECK (state <> 'completed' OR auth_user_id IS NOT NULL),
-  ADD CONSTRAINT invitation_terminal_failed_check
-    CHECK (state <> 'failed' OR last_error IS NOT NULL),
-  ADD CONSTRAINT invitation_terminal_superseded_check
-    CHECK (state <> 'superseded' OR (supersede_reason IS NOT NULL AND superseded_by_id IS NOT NULL));
--- attempts só incrementa em tentativa externa real (Auth.admin.invite/generateLink).
--- Nunca por replay idempotente com mesma idempotency_key.
-
--- S23 (access link endurecido): entrada é APENAS target_profile_id.
--- RPC C_generate_access_link valida:
---   perfil existe, status='active' ou 'pending', Auth user existe e não banido,
---   e-mail casa com profile.email, tipo derivado (invite se sem senha, senão recovery),
---   solicitante Admin ativo com first_access_admin_confirmed.
--- action_link NUNCA é persistido no user_audit_log nem em user_access_link_ops.
--- Envelope de auditoria contém apenas {reason, target, effective_type}, sem link.
-
--- S24 (reconciliação real de convite):
--- admin_internal.reconcile_invitation(_invitation_id UUID) OU (_email CITEXT):
---   1. SELECT reserva FOR UPDATE;
---   2. IF state='completed' THEN return noop;
---   3. Buscar auth.users por metadata gdt_invitation_id = reserva.id;
---   4. Se ausente: state='failed', last_error='auth_user_missing';
---   5. Se encontrado mas e-mail diverge: metadata_incidents INSERT, state='failed';
---   6. Se OK: chamar consume_invitation, state='completed', auth_user_id=?, invitation_id=?;
---   7. Emitir user_audit_log 'invitation_reconciled'.
--- invitation_reconcile_ops registra cada execução (idempotência via last_run_at).
-
--- S25 (conclusões service_role verificam Auth real):
--- Todas as RPCs C* que concluem status/auth ops devem, antes de marcar
--- 'confirmed', chamar admin_internal.assert_auth_state(auth_user_id, expected)
--- via SQL sobre auth.users (SECURITY DEFINER). Nunca aceitar sucesso apenas
--- porque a server function enviou JSON dizendo "ok".
-
--- S26 (verificação final endurecida em §R):
--- Após S17 (38 actions) e S3 (unicidade), §R passa a conferir:
---   * exatamente 33 RPCs por assinatura literal (não count>=33);
---   * cada RPC: proowner='postgres', prosecdef=TRUE, provolatile='v',
---     proconfig contém 'search_path=', ACL sem PUBLIC/anon;
---   * 7 baselines (technicians=56, raw_attendances=8930, distinct hash=8930,
---     operational_visits=5964, operational_areas=5,
---     user_technician_assignments=98, addresses=4846);
---   * 5 UUIDs de rotas presentes (§R linhas 1932-1939 r2);
---   * audit_action_registry conta 38;
---   * role_action_whitelist mantém contagens congeladas após S21:
---     admin=17, gerencia=16, coordenacao=11 (13 - 2 movidas para extras),
---     supervisao=8, supervisor=8, consulta=0.
---   NOTA r2: contagem de coordenacao passa de 13 para 11 por S21;
---   documentar explicitamente em §R e no plano.
-
--- Fim §S. Documento continua INERTE. Execução não autorizada.

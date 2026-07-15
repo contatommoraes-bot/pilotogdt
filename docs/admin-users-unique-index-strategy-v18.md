@@ -1,28 +1,34 @@
-# admin-users-unique-index-strategy-v18.md
+# admin-users-unique-index-strategy-v18.md (fatia r3-a)
 
-## user_roles (B3, B4)
+## Estratégia r3-a
 
-- `UNIQUE (user_id)` — 1:1 estrito auth.user → role.
-- `UNIQUE (user_profile_id)` — 1:1 estrito perfil → role.
-- Preflight em §C.2 detecta ausência dessas unicidades e documenta o passo
-  real (dedup por `MAX(granted_at)`) antes de aplicar. A migration v18 é
-  inerte; o passo real é conduzido em janela operacional distinta.
+- `public.user_roles` recebe **duas** unicidades:
+  `UNIQUE(user_id)` e `UNIQUE(user_profile_id)`.
+- Antes de qualquer `ALTER TABLE ADD CONSTRAINT`, o bloco `$ur_uniq$` em
+  §C.2 conta duplicatas. Se existirem, aborta com `RAISE EXCEPTION`
+  (ERRCODE `23505`). **Não** deduplica por DELETE.
+- Preservação de roles antigas passa por `public.user_role_history` (via
+  A5), nunca por remoção de linhas em `user_roles`.
+- §M revoga DELETE em `public.user_roles` para todos os papéis (S4). O §R
+  desta fatia confere que `information_schema.role_table_grants` não tem
+  nenhum grant DELETE nessa tabela.
 
-## admin_internal.user_invitation_requests (B5)
+## Outras unicidades relevantes
 
-- `UNIQUE (idempotency_key) WHERE idempotency_key IS NOT NULL` (replay seguro).
-- `UNIQUE (email) WHERE state = 'reserved'` (uma reserva ativa por email).
-- `PRIMARY KEY (id)`.
+- `admin_internal.user_invitation_requests`:
+  - `uq_invitation_reserved_email_active` sobre `(email)` onde
+    `state='reserved'` — impede duas reservas ativas para o mesmo e-mail.
+  - `uq_invitation_idempotency` sobre `(idempotency_key)` onde a coluna
+    não é NULL — garante replay determinístico.
+- `public.user_op_attempts` (novo em r3-a):
+  - `UNIQUE (parent_table, parent_op_id, attempt_no)` — série linear de
+    tentativas por op-pai (S12).
+  - `uq_user_op_attempts_idem` sobre `(idempotency_key)` — replay externo
+    determinístico.
 
-## Ops
+## Fora do escopo r3-a
 
-- `user_status_change_ops`: `UNIQUE(target_profile_id) WHERE state='started'`,
-  `UNIQUE(idempotency_key) WHERE idempotency_key IS NOT NULL`.
-- `user_auth_pending_ops`: análogo.
-- `user_access_link_ops`: `UNIQUE(target_profile_id, link_kind) WHERE state='started'`.
-
-## admin_internal.metadata_incidents
-
-- `UNIQUE(invitation_id)` — permite `ON CONFLICT ... DO UPDATE`.
+Endurecimento de constraints terminais em `user_invitation_requests`
+(S22) e demais unicidades ligadas às 12 RPCs faltantes ficam para r3-b.
 
 Fim.
