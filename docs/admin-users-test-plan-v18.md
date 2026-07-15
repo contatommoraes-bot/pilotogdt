@@ -1,8 +1,58 @@
-# admin-users-test-plan-v18.md (fatia r3-a)
+# admin-users-test-plan-v18.md (fatia r3-a.1)
 
-Plano de testes reduzido ao escopo r3-a. Os testes T1–T13 completos do v18
-ficam retidos para r3-d; aqui listamos apenas o que a fatia r3-a introduz
-ou modifica no comportamento verificável do SQL. Nada é executado.
+Plano de testes reduzido ao escopo r3-a.1. Os testes T1–T13 completos do
+v18 ficam retidos para r3-d; aqui listamos apenas o que as fatias r3-a e
+r3-a.1 introduzem ou modificam no comportamento verificável do SQL. Nada
+é executado.
+
+## R3A1-T0 — Bloqueio explícito do §R (item 3 do r3-a.1)
+
+- Executar §R em qualquer ambiente aborta na primeira instrução do bloco
+  `DO $r$` com `RAISE EXCEPTION 'PACOTE PARCIAL r3-a: execução proibida
+  até conclusão de r3-b/r3-c/r3-d'`. Nenhuma outra verificação de §R é
+  alcançada enquanto o bloqueio estiver em vigor.
+- O bloqueio só será removido na fatia r3-d (pacote candidato à aprovação).
+
+## R3A1-T-CTE — CTE `observed` fechada (item 1 do r3-a.1)
+
+- Análise sintática estática da migration abre e fecha corretamente o
+  segundo bloco `WITH observed AS (...) SELECT count(*) INTO v_count
+  FROM observed;` no §R. Não há mais `WITH expected(sig) AS (VALUES
+  ('_'))` órfão nem parênteses desbalanceados.
+
+## R3A1-T-URMIG — Migração real de user_roles (item 5 do r3-a.1)
+
+- Cenário órfão: `user_roles.user_id` sem correspondência em `auth.users`
+  aborta o §C.2 com mensagem dedicada.
+- Cenário zero-match / múltiplos-match: `auth_user_id` sem exatamente 1
+  linha em `user_profiles` aborta.
+- Cenário desalinhado: `user_profiles.auth_user_id <> user_roles.user_id`
+  para o mesmo `user_profile_id` aborta com mensagem "pessoas diferentes".
+- Backfill não emite `DELETE`; nenhuma linha é removida.
+- Após backfill, `user_profile_id` é `NOT NULL` antes de qualquer
+  `ADD CONSTRAINT ... UNIQUE`.
+- FK de `user_id` com `ON DELETE CASCADE` (`confdeltype='c'`) é dropada e
+  recriada sem cascade.
+
+## R3A1-T-MI — metadata_incidents sem UNIQUE(invitation_id) (item 6)
+
+- Instalações anteriores com `UNIQUE(invitation_id)` recebem `DROP
+  CONSTRAINT` guardado no bloco `$mi_uniq$`.
+- Dois INSERTs com o mesmo `invitation_id` completam com sucesso; nenhum
+  ON CONFLICT é necessário e nenhum caminho `EXCEPTION` interno pode
+  disparar `unique_violation` em `metadata_incidents`, portanto o INSERT
+  em `auth.users` nunca é abortado por causa de metadata inválido,
+  reserva ausente, repetição ou erro interno.
+
+## R3A1-T-TERM — Attempts terminais totalmente imutáveis (item 7)
+
+- `UPDATE public.user_op_attempts SET state=state WHERE state IN
+  ('confirmed','failed','abandoned')` aborta com
+  `user_op_attempts: terminal state ... é imutável (nenhum UPDATE
+  permitido)`, mesmo que `NEW.state = OLD.state`.
+- `UPDATE ... SET auth_snapshot = ...` em linha terminal também aborta.
+
+
 
 ## R3A-T1 — Advisory lock do pool de Admins (S7)
 
