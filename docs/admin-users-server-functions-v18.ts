@@ -266,7 +266,7 @@ export const adminUserUpdateFullName = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { data: out, error } = await callAuthedRpc(context, recordCall("rpc_admin_user_update_full_name"), {
       _target_profile_id: data.target_profile_id,
-      _new_full_name: data.full_name,
+      _full_name: data.full_name, // r3-b.1 item 4
       _reason: data.reason,
     });
     if (error) throw error;
