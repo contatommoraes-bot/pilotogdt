@@ -58,3 +58,21 @@ Todas as server functions implementam:
 Nenhum placeholder `getUserById('')`. Todo caminho de erro é auditado.
 
 Fim.
+
+---
+
+## Revisão r2 — Código integral em TypeScript
+
+O código integral das server functions vive agora em `docs/admin-users-server-functions-v18.ts` (novo, S2). Este Markdown segue como índice/explicação e referência das RPCs invocadas.
+
+Cobertura do `.ts`:
+
+- R1 `getMyAccessState` — único bootstrap para pending/disabled (S15).
+- A17 `finalizeFirstAccess` — pool lock antes do row lock (S7/S8).
+- `inviteUser` — reserva + attempt externo + confirm (S5, S6, S10, S12, S22).
+- A5 `changeUserRole` — invariantes admin, pool lock, extras (S7).
+- A9 `setUserDisabled` / `setUserReactivated` — fluxo assimétrico (S11).
+- `generateAccessLink` — validações completas, link nunca persistido (S23).
+- `reconcileInvitation` — S24.
+- `listUserExtraPermissions` / `setUserExtraPermission` — apenas `manage_technicians` UI-actionable (S21/B20).
+- `listUsers` — via RPC, sem `service_role.from()` (S13).

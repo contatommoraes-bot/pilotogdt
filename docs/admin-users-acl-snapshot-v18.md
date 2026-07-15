@@ -35,3 +35,13 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.<t> TO service_role;
   outras funções `rpc_*` do banco.
 
 Fim.
+
+---
+
+## Revisão r2 — Emendas ao v18
+
+### r2 — ACL endurecida
+
+- **S13**: `REVOKE INSERT, UPDATE, DELETE, TRUNCATE, TRIGGER, REFERENCES ON ALL TABLES IN SCHEMA public FROM service_role`. Mantido apenas SELECT nas tabelas de gestão listadas em §S13 + EXECUTE das RPCs C*.
+- **S14**: ACL é aplicada por **assinatura completa** (pg_proc.oid::regprocedure), não por proname. Loop §Q corrigido.
+- **service_role** perde qualquer capacidade de escrever direto em user_profiles, user_roles, user_role_history, user_audit_log e ops-tables. Toda escrita passa por RPC C* com envelope validado.

@@ -92,3 +92,25 @@ do arquivo `docs/admin-users-migration-v18.sql`.
 - T13.3 service_role executa C1..C11.
 
 Fim.
+
+---
+
+## Revisão r2 — Emendas ao v18
+
+### Testes adicionais r2
+
+- **T-r2-01 (S3)**: preflight aborta com `EXCEPTION` quando user_roles tem duplicidade.
+- **T-r2-02 (S5)**: inviteUser com role='consulta' ou 'supervisor' rejeita no zod e no CHECK.
+- **T-r2-03 (S6)**: convite Admin com confirm_admin_change=TRUE deixa `first_access_admin_confirmed=TRUE` após consume_invitation; A17 conclui.
+- **T-r2-04 (S7/S8)**: A17 obtém advisory lock 738001 antes do FOR UPDATE (verificar via pg_locks em teste concorrente).
+- **T-r2-05 (S9)**: dois incidentes de metadata para o mesmo invitation_id gravam duas linhas; INSERT em auth.users nunca aborta.
+- **T-r2-06 (S11)**: falha em Auth ban após DB disabled cria pendência em user_status_change_ops e mantém status='disabled'.
+- **T-r2-07 (S12)**: attempt failed não conclui op-pai; retry cria novo attempt_id.
+- **T-r2-08 (S13)**: tentativa de `supabaseAdmin.from('user_profiles').update()` no cliente rejeita com permission denied.
+- **T-r2-09 (S15)**: usuário pending consulta user_profiles diretamente → 0 rows; R1 retorna estado.
+- **T-r2-10 (S17)**: SELECT count(*) FROM audit_action_registry = 38.
+- **T-r2-11 (S21)**: coordenacao sem manage_technicians na whitelist; extra grants dá acesso.
+- **T-r2-12 (S23)**: user_audit_log 'access_link_generated' não contém action_link em qualquer profundidade JSON.
+- **T-r2-13 (S24)**: reconcile_invitation encontra Auth por metadata e completa reserva; replay retorna noop.
+- **T-r2-14 (S25)**: disable_confirm rejeita quando Auth não está banido de fato.
+- **T-r2-15 (S26)**: §R falha se qualquer uma das 33 assinaturas divergir.

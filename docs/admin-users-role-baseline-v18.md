@@ -43,3 +43,22 @@ view_consolidated_routes, view_analytics, view_assignments, view_my_operation.
 Nenhuma ação. Acesso somente via R1 para bootstrap.
 
 Fim.
+
+---
+
+## Revisão r2 — Emendas ao v18
+
+### r2 — Matriz role×action corrigida (S21)
+
+Coordenação **não** recebe `manage_technicians` nem `manage_downtime_codes` diretamente na `role_action_whitelist`. Ambas passam a ser exclusivamente **extras** (usuário-a-usuário).
+
+Contagens congeladas r2:
+
+| role         | actions | notas |
+|--------------|--------:|-------|
+| admin        | 17 | inalterado |
+| gerencia     | 16 | inalterado |
+| coordenacao  | **11** | era 13 no v18-original; -2 movidas para extras |
+| supervisao   | 8  | inalterado |
+| supervisor   | 8  | legado, inalterado |
+| consulta     | 0  | inalterado |

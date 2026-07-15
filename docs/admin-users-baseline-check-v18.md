@@ -42,3 +42,21 @@ duro (RAISE EXCEPTION) se qualquer UUID não estiver presente em
 tem soft delete.
 
 Fim.
+
+---
+
+## Revisão r2 — Emendas ao v18
+
+### r2 — UUIDs reais congelados (S1)
+
+Substituídos no §R do SQL (l.1932–1939):
+
+- 0d962172-b900-445f-93e4-2f80ff34a7a2
+- 23969939-74cf-4faa-8cec-fe5632c75d4f
+- 2565ed63-c262-422a-b917-0a0605873eff
+- 2c3e7dd4-600c-413e-a4c6-201ba2b4806e
+- 35fe9162-aa69-4dda-8efd-f9f9683fa96b
+
+Baselines críticos permanecem: technicians=56, raw_attendances=8930, distinct hash=8930, operational_visits=5964, operational_areas=5, user_technician_assignments=98, addresses=4846.
+
+Divergências em routes/route_waypoints seguem atribuídas a atividade operacional (checkpoint 14/07/2026 vs snapshot atual); os 5 UUIDs acima são estáveis.

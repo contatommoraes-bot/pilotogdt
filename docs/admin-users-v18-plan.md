@@ -79,3 +79,46 @@ extra_permissions_whitelist).
 - Nenhuma tela nova.
 
 Fim.
+
+---
+
+## Revisão r2 — Emendas ao v18
+
+Este documento é emendado in-place pela revisão r2, sem reconstrução. As 26 correções da revisão r2 estão detalhadas em `admin-users-migration-v18.sql` §S (linhas 2057+) e neste bloco.
+
+### Mapa r2 (26 bloqueadores → arquivos)
+
+| r2 | Assunto | Arquivo(s) |
+|----|---------|------------|
+| S1 | UUIDs reais das 5 rotas homologadas | migration-v18.sql §R (l.1932–1939) |
+| S2 | Server functions em TypeScript integral | server-functions-v18.ts (novo) |
+| S3 | UNIQUE user_roles bloqueia deploy | migration-v18.sql §S3 |
+| S4 | REVOKE DELETE em user_roles | migration-v18.sql §S4 |
+| S5 | Convite: apenas admin/gerencia/coordenacao/supervisao | migration §S5, server-functions.ts |
+| S6 | confirm_admin_change → first_access_admin_confirmed | migration §S6 |
+| S7 | pg_advisory_xact_lock(738001) | migration §S7 |
+| S8 | Ordem locks A17 | migration §S8 |
+| S9 | metadata_incidents multi-ocorrência | migration §S9 |
+| S10 | post_invite_start endurecido | migration §S10 |
+| S11 | Status ↔ Auth assimétrico | migration §S11, server-functions.ts |
+| S12 | Attempts com IDs, retries, timeout | migration §S12 |
+| S13 | service_role sem DML | migration §S13, acl-snapshot-v18.md |
+| S14 | REVOKE por assinatura antes de GRANT | migration §S14 |
+| S15 | Policies alinhadas + R1 único bootstrap | migration §S15, policies-snapshot-v18.md |
+| S16 | actor_user_id e actor_profile_id sempre | migration §S16 |
+| S17 | Registry com 38 actions reais | migration §S17, audit-registry-preview-v18.md |
+| S18 | Adaptação de trg_audit_uta_fn e demais | migration §S18, triggers-audit-v18.md |
+| S19 | Mutation-source guards nas tabelas-fonte | migration §S19 |
+| S20 | envelope_valid completo | migration §S20 |
+| S21 | Coordenação sem manage_technicians / manage_downtime_codes na whitelist | migration §S21, role-baseline-v18.md, extra-permissions-schema-v18.md |
+| S22 | Reserva com constraints terminais | migration §S22 |
+| S23 | Access link endurecido, sem persistência | migration §S23, server-functions-v18.ts |
+| S24 | Reconciliação real de convite | migration §S24, server-functions-v18.ts |
+| S25 | Conclusões verificam Auth real | migration §S25 |
+| S26 | §R endurecido com assinaturas exatas | migration §S26 |
+
+### Contagens atualizadas (r2)
+
+- Registry: 38 actions (não 37).
+- role_action_whitelist: admin=17, gerencia=16, **coordenacao=11** (era 13; -2 movidas para extras), supervisao=8, supervisor=8, consulta=0.
+- extra_permissions_whitelist: 3 permissões, apenas manage_technicians ui_actionable=TRUE. Coordenação também recebe manage_downtime_codes por extra.

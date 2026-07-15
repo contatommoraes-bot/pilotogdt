@@ -41,3 +41,21 @@ user_first_access_completed, user_watchdog_started.
 `mark_mutation_source()` na mesma transação).
 
 Fim.
+
+---
+
+## Revisão r2 — Emendas ao v18
+
+### r2 — Inventário corrigido (S17)
+
+Total real: **38 actions** (16 históricas + 22 novas), não 37.
+
+Actions dos módulos legados que devem constar no registry:
+
+- `manage_operational_areas.create`, `.update`, `.delete`
+- `manage_downtime_codes.create`, `.update`, `.delete`
+- `manage_service_groups.create`, `.update`, `.delete`
+- `manage_technicians.create`, `.update`, `.delete`
+- `manage_user_technician_assignments.grant`, `.revoke`
+
+Envelope validado por `admin_internal.envelope_valid` (S20): reason 3–500, before/after obrigatórios, changed_fields array ≤ 20, tamanho ≤ 10KB, profundidade ≤ 6. Autoria e target validados no `registry_guard` (S16).
