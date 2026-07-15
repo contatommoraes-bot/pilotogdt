@@ -1395,7 +1395,7 @@ CREATE OR REPLACE FUNCTION public.rpc_admin_user_reactivate_confirm(_op_id UUID,
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-DECLARE v_op RECORD;
+DECLARE v_op RECORD; v_banned_until TIMESTAMPTZ;
 BEGIN
   SELECT * INTO v_op FROM public.user_auth_pending_ops
     WHERE id=_op_id AND op_kind='reactivate' FOR UPDATE;
@@ -1403,6 +1403,11 @@ BEGIN
   IF v_op.state <> 'started' THEN RAISE EXCEPTION 'op_not_open'; END IF;
   IF NOT (COALESCE((_outcome->>'auth_verified')::boolean, false)) THEN
     RAISE EXCEPTION 'auth_state_not_verified: server function must confirm auth.users state before calling reactivate_confirm';
+  END IF;
+  -- r3-b.1 item 12: validar auth.users.banned_until diretamente.
+  SELECT banned_until INTO v_banned_until FROM auth.users WHERE id = v_op.target_user_id;
+  IF v_banned_until IS NOT NULL AND v_banned_until > now() THEN
+    RAISE EXCEPTION 'auth_state_still_banned_reactivate: banned_until=%', v_banned_until;
   END IF;
   PERFORM admin_internal.mark_mutation_source();
   UPDATE public.user_auth_pending_ops
