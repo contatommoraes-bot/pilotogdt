@@ -223,17 +223,21 @@ BEGIN
     RAISE EXCEPTION 'user_roles: % linhas órfãs (user_id sem auth.users). Bloquear deploy.', v_orphan;
   END IF;
 
-  -- (b) Correspondência única entre user_id e user_profiles.auth_user_id
-  SELECT count(*) INTO v_ambiguous FROM (
-    SELECT ur.user_id
-      FROM public.user_roles ur
-      JOIN public.user_profiles p ON p.auth_user_id = ur.user_id
-     WHERE ur.user_profile_id IS NULL
-     GROUP BY ur.user_id
-    HAVING count(*) <> 1
-  ) d;
+  -- (b) Correspondência única entre user_id e user_profiles.auth_user_id.
+  --     LEFT JOIN + GROUP BY ur.id + HAVING count(p.id) <> 1 cobre
+  --     zero-match (count=0) e múltiplas correspondências (count>1) na
+  --     mesma verificação. INNER JOIN não veria zero-match.
+  SELECT count(*) INTO v_ambiguous
+    FROM (
+      SELECT ur.id
+        FROM public.user_roles ur
+        LEFT JOIN public.user_profiles p ON p.auth_user_id = ur.user_id
+       WHERE ur.user_profile_id IS NULL
+       GROUP BY ur.id
+      HAVING count(p.id) <> 1
+    ) d;
   IF v_ambiguous > 0 THEN
-    RAISE EXCEPTION 'user_roles: % user_id com zero ou múltiplas correspondências em user_profiles.auth_user_id. Bloquear deploy.', v_ambiguous;
+    RAISE EXCEPTION 'user_roles: % linhas sem correspondência única em user_profiles.auth_user_id (zero-match ou múltiplos). Bloquear deploy.', v_ambiguous;
   END IF;
 
   -- (c) Backfill (sem DELETE, sem UPDATE fora do escopo NULL)
@@ -252,7 +256,11 @@ BEGIN
     RAISE EXCEPTION 'user_roles: % linhas com user_id e user_profile_id de pessoas diferentes. Bloquear deploy.', v_mismatched;
   END IF;
 
-  -- (e) NOT NULL efetivo
+  -- (e) Confirmação explícita de que nenhum NULL sobrou antes do SET NOT NULL
+  PERFORM 1 FROM public.user_roles WHERE user_profile_id IS NULL LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION 'user_roles: user_profile_id ainda contém NULL após backfill. Bloquear deploy antes do SET NOT NULL.';
+  END IF;
   ALTER TABLE public.user_roles ALTER COLUMN user_profile_id SET NOT NULL;
 
   -- (f) Duplicidades: bloqueio SEM deduplicar (S3/S4)
