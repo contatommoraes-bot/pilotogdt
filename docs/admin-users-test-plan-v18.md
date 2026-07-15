@@ -20,19 +20,43 @@ r3-a.1 introduzem ou modificam no comportamento verificável do SQL. Nada
   FROM observed;` no §R. Não há mais `WITH expected(sig) AS (VALUES
   ('_'))` órfão nem parênteses desbalanceados.
 
-## R3A1-T-URMIG — Migração real de user_roles (item 5 do r3-a.1)
+## R3A1-T-URMIG — Migração real de user_roles (item 5 do r3-a.1, revisto em r3-a.2)
 
-- Cenário órfão: `user_roles.user_id` sem correspondência em `auth.users`
-  aborta o §C.2 com mensagem dedicada.
-- Cenário zero-match / múltiplos-match: `auth_user_id` sem exatamente 1
-  linha em `user_profiles` aborta.
-- Cenário desalinhado: `user_profiles.auth_user_id <> user_roles.user_id`
-  para o mesmo `user_profile_id` aborta com mensagem "pessoas diferentes".
-- Backfill não emite `DELETE`; nenhuma linha é removida.
-- Após backfill, `user_profile_id` é `NOT NULL` antes de qualquer
-  `ADD CONSTRAINT ... UNIQUE`.
-- FK de `user_id` com `ON DELETE CASCADE` (`confdeltype='c'`) é dropada e
-  recriada sem cascade.
+Reescrito em r3-a.2 (correção 2) para separar explicitamente os cinco
+cenários abaixo. A verificação de "zero ou múltiplas correspondências"
+passa a usar `LEFT JOIN` agrupado por `ur.id` com `HAVING count(p.id) <> 1`,
+única query capaz de contar linhas com zero perfis correspondentes
+(o `INNER JOIN` do r3-a.1 não as via).
+
+- **URMIG-1 (Auth órfão):** `user_roles.user_id` sem correspondência
+  em `auth.users` aborta §C.2 no passo (a) com mensagem
+  `user_roles: % linhas órfãs (user_id sem auth.users)`.
+- **URMIG-2 (zero-match):** `user_roles.user_id` que não bate com nenhum
+  `user_profiles.auth_user_id` aborta §C.2 no passo (b) com mensagem
+  `user_roles: % linhas sem correspondência única em
+  user_profiles.auth_user_id (zero-match ou múltiplos)`. Não é mais
+  possível o zero-match escapar da verificação.
+- **URMIG-3 (múltiplos-match):** dois ou mais perfis com o mesmo
+  `auth_user_id` para um único `user_roles.user_id` disparam a mesma
+  mensagem do passo (b).
+- **URMIG-4 (desalinhado pessoa-a-pessoa):** `user_profiles.auth_user_id
+  <> user_roles.user_id` para o mesmo `user_profile_id` aborta §C.2 no
+  passo (d) com mensagem `user_roles: % linhas com user_id e
+  user_profile_id de pessoas diferentes`.
+- **URMIG-5 (duplicidade de role):** duplicidade em
+  `user_roles(user_id)` ou `user_roles(user_profile_id)` após o backfill
+  aborta §C.2 nos passos (f) com `ERRCODE=23505`, sem qualquer `DELETE`.
+
+Invariantes adicionais mantidos:
+
+- Backfill não emite `DELETE`; nenhuma linha é removida em qualquer cenário.
+- Novo passo (e) confirma explicitamente que nenhum `user_profile_id`
+  permaneceu `NULL` antes do `ALTER COLUMN ... SET NOT NULL`; a
+  detecção de NULL residual aborta o §C.2 com mensagem dedicada.
+- `SET NOT NULL` ocorre antes de qualquer `ADD CONSTRAINT ... UNIQUE`
+  em `user_id` ou `user_profile_id`.
+- FK de `user_id` com `ON DELETE CASCADE` (`confdeltype='c'`) é dropada
+  e recriada sem cascade; sem `DELETE` de linhas.
 
 ## R3A1-T-MI — metadata_incidents sem UNIQUE(invitation_id) (item 6)
 

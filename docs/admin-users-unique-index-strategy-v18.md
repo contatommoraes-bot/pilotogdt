@@ -1,17 +1,44 @@
-# admin-users-unique-index-strategy-v18.md (fatia r3-a.1)
+# admin-users-unique-index-strategy-v18.md (fatia r3-a.2)
 
-## Estratégia r3-a.1
+## Estratégia r3-a.2
 
 - `public.user_roles` recebe **duas** unicidades:
   `UNIQUE(user_id)` e `UNIQUE(user_profile_id)`, mas somente **após** a
   migração real do §C.2:
-  1. backfill de `user_profile_id` por correspondência exata entre
+  1. bloqueio de linhas órfãs (`user_id` sem `auth.users`);
+  2. bloqueio de zero e múltiplas correspondências entre
+     `user_roles.user_id` e `user_profiles.auth_user_id`. **Query
+     canônica** (revisão r3-a.2, correção 2) — `LEFT JOIN` agrupado por
+     `ur.id` com `HAVING count(p.id) <> 1`, única forma capaz de detectar
+     zero-match. O `INNER JOIN` usado no r3-a.1 não contava linhas sem
+     nenhum perfil correspondente e por isso foi substituído:
+
+     ```sql
+     SELECT count(*)
+     INTO v_ambiguous
+     FROM (
+       SELECT ur.id
+       FROM public.user_roles ur
+       LEFT JOIN public.user_profiles p
+         ON p.auth_user_id = ur.user_id
+       WHERE ur.user_profile_id IS NULL
+       GROUP BY ur.id
+       HAVING count(p.id) <> 1
+     ) d;
+
+     IF v_ambiguous > 0 THEN
+       RAISE EXCEPTION
+         'user_roles: % linhas sem correspondência única em user_profiles.auth_user_id',
+         v_ambiguous;
+     END IF;
+     ```
+  3. backfill de `user_profile_id` por correspondência exata entre
      `user_roles.user_id` e `user_profiles.auth_user_id`;
-  2. bloqueio de zero e múltiplas correspondências;
-  3. bloqueio de linhas órfãs (`user_id` sem `auth.users`);
   4. bloqueio quando `user_id` e `user_profile_id` representam pessoas
      diferentes;
-  5. `ALTER COLUMN user_profile_id SET NOT NULL`;
+  5. **confirmação explícita** de que nenhum `user_profile_id`
+     permaneceu `NULL` após o backfill (`PERFORM 1 ... IS NULL`); só
+     então `ALTER COLUMN user_profile_id SET NOT NULL`;
   6. só então `ADD CONSTRAINT ... UNIQUE (user_id)` e `UNIQUE (user_profile_id)`.
 - Antes do `ADD CONSTRAINT`, o mesmo bloco conta duplicatas. Se existirem,
   aborta com `RAISE EXCEPTION` (ERRCODE `23505`). **Nunca** deduplica
