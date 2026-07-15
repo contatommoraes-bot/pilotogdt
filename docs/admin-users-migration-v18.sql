@@ -671,18 +671,41 @@ CREATE INDEX IF NOT EXISTS ix_metadata_incidents_invitation
 
 CREATE TABLE IF NOT EXISTS admin_internal.invitation_reconcile_ops (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  actor_user_id UUID,                                  -- r3-b.1 item 17
   actor_profile_id UUID NOT NULL,
   window_start TIMESTAMPTZ NOT NULL,
   window_end TIMESTAMPTZ NOT NULL,
   page_size INT NOT NULL DEFAULT 200,
   last_seen_created_at TIMESTAMPTZ,
+  -- r3-b.1 item 3: 'in_progress' precisa constar da CHECK porque C12 o utiliza.
   state TEXT NOT NULL DEFAULT 'started'
-    CHECK (state IN ('started','confirmed','failed','abandoned')),
+    CHECK (state IN ('started','in_progress','confirmed','failed','abandoned')),
   last_error TEXT,
   terminal_snapshot JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),        -- r3-b.1 item 3
   finished_at TIMESTAMPTZ
 );
+-- r3-b.1 item 3: normalização em ambientes intermediários.
+ALTER TABLE admin_internal.invitation_reconcile_ops
+  ADD COLUMN IF NOT EXISTS actor_user_id UUID;
+ALTER TABLE admin_internal.invitation_reconcile_ops
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+DO $mig$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint c
+     WHERE c.conrelid = 'admin_internal.invitation_reconcile_ops'::regclass
+       AND c.conname LIKE '%state%'
+       AND pg_get_constraintdef(c.oid) NOT ILIKE '%in_progress%'
+  ) THEN
+    ALTER TABLE admin_internal.invitation_reconcile_ops
+      DROP CONSTRAINT IF EXISTS invitation_reconcile_ops_state_check;
+    ALTER TABLE admin_internal.invitation_reconcile_ops
+      ADD CONSTRAINT invitation_reconcile_ops_state_check
+      CHECK (state IN ('started','in_progress','confirmed','failed','abandoned'));
+  END IF;
+END $mig$;
 
 -- =============================================================================
 -- §E. Espelho user_profiles.role via trigger
