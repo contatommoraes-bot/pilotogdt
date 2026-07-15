@@ -473,6 +473,22 @@ CREATE TABLE IF NOT EXISTS public.user_op_attempts (
   idempotency_key TEXT,
   UNIQUE (parent_table, parent_op_id, attempt_no)
 );
+-- r3-b.1 item 2: normalizar CHECK op_kind em ambientes intermediários.
+DO $mig$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint c
+     WHERE c.conrelid = 'public.user_op_attempts'::regclass
+       AND c.conname LIKE '%op_kind%'
+       AND pg_get_constraintdef(c.oid) ILIKE '%ban%'
+  ) THEN
+    ALTER TABLE public.user_op_attempts
+      DROP CONSTRAINT IF EXISTS user_op_attempts_op_kind_check;
+    ALTER TABLE public.user_op_attempts
+      ADD CONSTRAINT user_op_attempts_op_kind_check
+      CHECK (op_kind IN ('invite','disable','reactivate','password_reset','access_link','reconcile'));
+  END IF;
+END $mig$;
 CREATE INDEX IF NOT EXISTS ix_user_op_attempts_parent
   ON public.user_op_attempts(parent_table, parent_op_id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_user_op_attempts_idem
