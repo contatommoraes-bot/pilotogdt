@@ -750,7 +750,8 @@ BEGIN
 
   IF v_email IS NULL THEN RAISE EXCEPTION 'invalid_email'; END IF;
   IF _reason IS NULL OR btrim(_reason) = '' THEN RAISE EXCEPTION 'reason_required'; END IF;
-  IF _requested_role NOT IN ('admin','gerencia','coordenacao','supervisao','supervisor') THEN
+  -- r3-b.1 item 8: supervisor e consulta não podem entrar em novos convites.
+  IF _requested_role NOT IN ('admin','gerencia','coordenacao','supervisao') THEN
     RAISE EXCEPTION 'role_not_invitable: %', _requested_role;
   END IF;
   IF _requested_role = 'admin' AND NOT _confirm_admin_change THEN
