@@ -2051,12 +2051,16 @@ $q$;
 -- =============================================================================
 -- §R. Verificações finais bloqueantes
 -- =============================================================================
--- Fatia r3-a: este §R confere APENAS os invariantes efetivamente implementados
--- em §A–§Q desta fatia. As verificações de registry (38 actions), matriz
--- coordenacao pós-S21, envelope full com actor completo, guards de mutação em
--- tabelas-fonte, assert_auth_state, e cobertura EXCEPT das 12 RPCs faltantes
--- pertencem às fatias r3-b/r3-c/r3-d. §R aqui não afirma que o pacote está
--- concluído — apenas trava os invariantes já cobertos.
+-- Fatia r3-a.1: este §R confere APENAS os invariantes efetivamente implementados
+-- em §A–§Q desta fatia. As verificações listadas abaixo cobrem as 33 assinaturas
+-- HISTÓRICAS do inventário anterior (r2). O conjunto observado ainda contém
+-- exatamente essas 33 assinaturas nesta fatia, portanto o EXCEPT expected−observed
+-- retorna vazio: §R NÃO detecta aqui as 12 RPCs faltantes do TypeScript. A
+-- cobertura EXCEPT contra o inventário congelado (após a matriz do manifesto)
+-- e a checagem RPCs_TS EXCEPT RPCs_SQL = ∅ pertencem à fatia r3-b.
+-- Enquanto o pacote estiver incompleto (r3-a/r3-a.1), §R sempre aborta via
+-- RAISE EXCEPTION explícito no topo do bloco. Esse bloqueio só será removido
+-- no pacote final candidato à aprovação (r3-d).
 DO $r$
 DECLARE
   v_count INT; v_missing INT;
@@ -2070,6 +2074,12 @@ DECLARE
   ];
   v_u UUID;
 BEGIN
+  -- BLOQUEIO EXPLÍCITO E INTENCIONAL (item 3 do r3-a.1).
+  -- Este pacote é uma fatia intermediária. Nenhum ambiente pode executar §R
+  -- até que r3-b/r3-c/r3-d estejam em vigor. Removido apenas no pacote final.
+  RAISE EXCEPTION
+    'PACOTE PARCIAL r3-a: execução proibida até conclusão de r3-b/r3-c/r3-d';
+
   -- Baselines críticos (bloqueantes)
   SELECT count(*) INTO v_count FROM public.technicians;
   IF v_count <> 56 THEN RAISE EXCEPTION 'baseline technicians <> 56: %', v_count; END IF;
