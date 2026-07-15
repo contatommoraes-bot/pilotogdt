@@ -1,11 +1,43 @@
-# admin-users-v18-manifest.md (revisão r3-b)
+# admin-users-v18-manifest.md (revisão r3-b.1)
 
-Pacote documental v18-r3-b. **Inerte**. Nenhum arquivo fora de `docs/` foi
-modificado. Nenhum SQL foi executado. Nenhuma migration real foi criada em
-`supabase/migrations/`. Fatia intermediária que materializa o inventário
-final congelado de 38 RPCs, alinha o TypeScript integralmente e implementa
-a integridade real de `parent_op_id`; **ainda não é candidata à aprovação
-final** (o §R do SQL permanece bloqueado por `RAISE EXCEPTION` até r3-d).
+Pacote documental v18-r3-b.1. **Inerte**. Nenhum arquivo fora de `docs/`
+foi modificado. Nenhum SQL foi executado. Nenhuma migration real foi
+criada em `supabase/migrations/`. Fatia estritamente corretiva sobre o
+r3-b: alinhamento de vocabulário SQL↔TS (op_kind, colunas de reconcile,
+nomes de parâmetros), fluxo de convite real, verificação real do Auth
+em C1/C3, e ajuste do access-link/password-reset. **Não candidata à
+aprovação final** — §R permanece bloqueado por `RAISE EXCEPTION` até r3-d.
+
+## Correções r3-b.1 aplicadas in-place
+
+| # | Escopo | Onde |
+|---|---|---|
+| 1 | `user_auth_pending_ops.op_kind` unificado para `disable`/`reactivate`/`password_reset` + ALTER guardado | `admin-users-migration-v18.sql` §C.5 |
+| 2 | `user_op_attempts.op_kind` para `invite/disable/reactivate/password_reset/access_link/reconcile` + ALTER guardado | §C.5.1 |
+| 3 | `invitation_reconcile_ops` canônico: `window_start/end`, `last_seen_created_at`, `state IN (...,in_progress,...)`, coluna `updated_at`; C12 usa esses nomes | §D e §I.new2/C12 |
+| 4 | Parâmetros: `_requested_role`, `_full_name`, `_revoke_incompatible`, `_window_start/_window_end` no TS | `admin-users-server-functions-v18.ts` §T3/§T4 |
+| 5 | Contrato de retorno unificado: `invitation_id` | `adminUserInviteReserve/Cancel/Renew` |
+| 6 | Convite real: reserve → attempt_open → `auth.admin.inviteUserByEmail` (metadata `gdt_invitation_id` + `display_name`) → attempt_close | `adminUserInviteReserve` |
+| 7 | `rpc_admin_user_post_invite_start`: mantido no inventário e documentado como caller = trigger SQL (não TS); §T5 explicita a exclusão do `RPC_TS_CONTRACT` | TS §T5 / SQL §Q |
+| 8 | `supervisor` e `consulta` removidos de novos convites e do CHECK `role_whitelist_ck` | §D e A1 |
+| 9 | Assimetria disable/reactivate documentada nos handlers TS (banco antes do Auth em disable_confirm; banco só depois em reactivate_confirm) | C1/C3 SQL |
+| 10 | Falha de attempt **não** encerra a op-pai: `*_fail` removido do catch de disable/reactivate/access_link/password_reset no TS | TS handlers |
+| 11 | Catch trata separadamente attempt-open, attempt fechado, e conclusão idempotente | TS handlers |
+| 12 | C1 e C3 consultam `auth.users.banned_until` diretamente e falham se o estado não bate | SQL C1/C3 |
+| 13 | access-link/password-reset: e-mail real via `auth.admin.getUserById`, validação contra o perfil, attempts formais | TS handlers |
+| 16 | `check_admin_active()` adicionado a R6 e R7 (convertidas para plpgsql) | §I.new |
+| 17 | `actor_user_id` persistido em `user_auth_pending_ops` e `invitation_reconcile_ops` | §C.5/§D |
+| 18 | Teste de contrato TS↔SQL: pares (rpc, parametros) — plano em `admin-users-test-plan-v18.md` | test plan |
+| 19 | Bloqueio de execução do §R mantido (`RAISE EXCEPTION 'PACOTE PARCIAL'`) | §R |
+
+Itens 14 (reemissão executar fluxo completo) e 15 (reconciliação real
+sem placeholder) permanecem parcialmente implementados: os stubs foram
+reescritos com verificação Auth explícita, mas o loop de comparação
+linha-a-linha com outcomes explícitos (pending trigger / completed /
+Auth ausente / metadata ambíguo / replay / conflito) é o escopo formal
+do **r3-c**.
+
+
 
 ## Estado da fatia r3-a.1
 
