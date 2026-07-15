@@ -1074,6 +1074,11 @@ DECLARE
 BEGIN
   IF v_uid IS NULL THEN RAISE EXCEPTION 'auth_required'; END IF;
 
+  -- Ordem canônica: pool lock ANTES de qualquer SELECT FOR UPDATE (S8).
+  -- A17 pode promover status pending→active de um Admin, o que altera o pool;
+  -- portanto o advisory lock precede o row lock em user_profiles.
+  PERFORM admin_internal.lock_admin_pool();
+
   SELECT id, status, email, first_access_admin_confirmed, first_access_completed_at
     INTO v_profile FROM public.user_profiles WHERE auth_user_id = v_uid FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'profile_not_found'; END IF;
@@ -1099,19 +1104,17 @@ BEGIN
   IF v_role IS NULL THEN RAISE EXCEPTION 'role_missing'; END IF;
 
   -- first_access_admin_confirmed exigido apenas para admin (B9)
-  IF v_role = 'admin' THEN
-    PERFORM admin_internal.lock_admin_pool();
-    IF NOT v_profile.first_access_admin_confirmed THEN
-      RAISE EXCEPTION 'admin_first_access_not_confirmed';
-    END IF;
+  IF v_role = 'admin' AND NOT v_profile.first_access_admin_confirmed THEN
+    RAISE EXCEPTION 'admin_first_access_not_confirmed';
   END IF;
 
   PERFORM admin_internal.mark_mutation_source();
   UPDATE public.user_profiles
      SET status='active', first_access_completed_at = now(), updated_at = now()
    WHERE id = v_profile.id;
-  INSERT INTO public.user_audit_log(action, actor_profile_id, target_profile_id, envelope)
-  VALUES ('user_first_access_completed', v_profile.id, v_profile.id,
+  INSERT INTO public.user_audit_log(
+    action, actor_user_id, actor_profile_id, target_profile_id, envelope)
+  VALUES ('user_first_access_completed', v_uid, v_profile.id, v_profile.id,
     jsonb_build_object('reason','self_first_access',
       'before', jsonb_build_object('status','pending'),
       'after',  jsonb_build_object('status','active'),
