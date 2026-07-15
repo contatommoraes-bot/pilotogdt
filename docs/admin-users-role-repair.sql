@@ -1,0 +1,50 @@
+-- DOCUMENTO PARA REVISÃO.
+-- NÃO EXECUTAR.
+-- NÃO É UMA MIGRATION AUTORIZADA.
+-- NÃO SERÁ CHAMADO PELA MIGRATION PRINCIPAL.
+
+-- =====================================================================
+-- Script de reparação de "usuários sem role"
+-- =====================================================================
+-- Situação real observada no preflight v16:
+--
+--   SELECT id, role, status FROM public.user_profiles WHERE role IS NULL;
+--   -- 0 linhas.
+--
+-- Nenhuma reparação é necessária no momento da geração do v16.
+-- Este arquivo permanece registrado como formato aprovado para eventual
+-- necessidade futura. Se surgir usuário sem role, cada seção abaixo será
+-- preenchida individualmente ANTES de qualquer execução, com aprovação
+-- expressa e diff revisável.
+--
+-- Regras invariantes deste script:
+--   - Uma seção por usuário.
+--   - Role derivada de decisão administrativa aprovada.
+--   - Validação ANTES e DEPOIS (SELECT com asserção).
+--   - Sem DELETE.
+--   - Sem chamada automática pela migration principal.
+--
+-- =====================================================================
+-- MODELO DE SEÇÃO (comentado — não executável até preenchimento formal)
+-- =====================================================================
+-- -- ==== usuário: <email> — decisão nº <N> ====
+-- -- Antes:
+-- --   SELECT id, role, status FROM public.user_profiles WHERE id='<uuid>';
+-- --   assert: role IS NULL.
+-- --
+-- -- UPDATE public.user_profiles
+-- --   SET role='<decisão>', updated_at=now()
+-- --   WHERE id='<uuid>' AND role IS NULL;
+-- --
+-- -- INSERT INTO public.user_roles(user_id, role, granted_by)
+-- --   SELECT auth_user_id, '<decisão>', NULL FROM public.user_profiles WHERE id='<uuid>'
+-- -- ON CONFLICT (user_id, role) DO NOTHING;
+-- --
+-- -- INSERT INTO public.user_audit_log(actor_user_id, action, target_user_profile_id, details)
+-- --   VALUES (NULL, 'profile_role_changed', '<uuid>', '{"note":"role_repair_v16","new_role":"<decisão>"}');
+-- --
+-- -- Depois:
+-- --   SELECT role FROM public.user_profiles WHERE id='<uuid>';
+-- --   assert: role='<decisão>'.
+
+-- Fim. Nenhuma seção preenchida — nenhum usuário sem role identificado.
