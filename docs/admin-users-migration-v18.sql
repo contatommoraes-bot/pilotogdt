@@ -1438,19 +1438,33 @@ BEGIN
     VALUES (NEW.id, v_profile_id, v_res.requested_role, v_res.requested_by,
             'invitation ' || v_res.id::text);
 
-  -- Marcar reserva completed + persistir auth_user_id + attempts++
+  -- S6: propagar confirm_admin_change para first_access_admin_confirmed
+  -- quando a role convidada for admin. Sem isso, o Admin recém-criado ficaria
+  -- travado em pending mesmo após A17 verificar Auth completo.
+  IF v_res.requested_role = 'admin' AND v_res.confirm_admin_change THEN
+    UPDATE public.user_profiles
+       SET first_access_admin_confirmed = TRUE, updated_at = now()
+     WHERE id = v_profile_id;
+  END IF;
+
+  -- Marcar reserva completed + persistir auth_user_id.
+  -- attempts NÃO incrementa aqui: o incremento pertence à tentativa externa
+  -- real (server function chamando auth.admin.inviteUserByEmail).
   UPDATE admin_internal.user_invitation_requests
      SET state='completed', completed_at=now(), finished_at=now(),
-         auth_user_id = NEW.id, attempts = attempts + 1, updated_at = now()
+         auth_user_id = NEW.id, updated_at = now()
    WHERE id = v_meta_id;
 
-  INSERT INTO public.user_audit_log(action, actor_profile_id, target_profile_id, envelope)
-  VALUES ('user_invited', v_res.requested_by, v_profile_id,
+  INSERT INTO public.user_audit_log(
+    action, actor_user_id, actor_profile_id, target_profile_id, envelope)
+  VALUES ('user_invited', v_res.requested_by_user_id, v_res.requested_by, v_profile_id,
     jsonb_build_object('reason', v_res.reason,
       'before', NULL,
       'after', jsonb_build_object('profile_id', v_profile_id,
                                   'role', v_res.requested_role::text,
-                                  'email', v_email::text),
+                                  'email', v_email::text,
+                                  'first_access_admin_confirmed',
+                                    (v_res.requested_role='admin' AND v_res.confirm_admin_change)),
       'changed_fields', ARRAY['user_profiles','user_roles']::text[]));
 
   RETURN NEW;
