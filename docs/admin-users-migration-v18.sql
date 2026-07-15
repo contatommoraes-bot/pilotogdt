@@ -368,8 +368,10 @@ CREATE TABLE IF NOT EXISTS admin_internal.user_invitation_requests (
   CONSTRAINT terminal_completed CHECK (state <> 'completed' OR completed_at IS NOT NULL),
   CONSTRAINT terminal_finished   CHECK (state NOT IN ('failed','superseded','expired')
                                         OR finished_at IS NOT NULL),
-  CONSTRAINT role_whitelist_ck CHECK (requested_role IN ('admin','gerencia','coordenacao',
-                                                          'supervisao','supervisor','consulta'))
+  -- r3-b.1 (item 8): remover 'supervisor' e 'consulta' das reservas de convite.
+  -- 'supervisor' permanece como role legada em user_roles/user_profiles, mas
+  -- nenhum novo convite pode selecioná-la. 'consulta' também não é convidável.
+  CONSTRAINT role_whitelist_ck CHECK (requested_role IN ('admin','gerencia','coordenacao','supervisao'))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_invitation_reserved_email_active
   ON admin_internal.user_invitation_requests(email) WHERE state = 'reserved';
@@ -405,9 +407,13 @@ CREATE TABLE IF NOT EXISTS public.user_auth_pending_ops (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   target_profile_id UUID NOT NULL REFERENCES public.user_profiles(id),
   target_user_id UUID NOT NULL,
+  actor_user_id UUID,                                     -- r3-b.1 item 17
   actor_profile_id UUID NOT NULL REFERENCES public.user_profiles(id),
   source_op UUID,
-  op_kind TEXT NOT NULL CHECK (op_kind IN ('ban','unban','password_reset')),
+  -- r3-b.1 item 1: vocabulário unificado com as RPCs (disable/reactivate/password_reset).
+  -- ALTER abaixo cobre a hipótese da constraint já ter sido criada com o vocabulário
+  -- antigo (ban/unban/password_reset) em ambientes intermediários.
+  op_kind TEXT NOT NULL CHECK (op_kind IN ('disable','reactivate','password_reset')),
   target_auth JSONB,
   matrix_flags JSONB,
   timeout_at TIMESTAMPTZ NOT NULL DEFAULT (now() + INTERVAL '5 minutes'),
@@ -419,6 +425,22 @@ CREATE TABLE IF NOT EXISTS public.user_auth_pending_ops (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   finished_at TIMESTAMPTZ
 );
+-- r3-b.1 item 1: normalizar CHECK op_kind em ambientes com vocabulário antigo.
+DO $mig$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint c
+     WHERE c.conrelid = 'public.user_auth_pending_ops'::regclass
+       AND c.conname LIKE '%op_kind%'
+       AND pg_get_constraintdef(c.oid) ILIKE '%ban%'
+  ) THEN
+    ALTER TABLE public.user_auth_pending_ops
+      DROP CONSTRAINT IF EXISTS user_auth_pending_ops_op_kind_check;
+    ALTER TABLE public.user_auth_pending_ops
+      ADD CONSTRAINT user_auth_pending_ops_op_kind_check
+      CHECK (op_kind IN ('disable','reactivate','password_reset'));
+  END IF;
+END $mig$;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_auth_open_per_target
   ON public.user_auth_pending_ops(target_profile_id) WHERE state='started';
 CREATE UNIQUE INDEX IF NOT EXISTS uq_auth_idem
@@ -431,8 +453,9 @@ ALTER TABLE public.user_auth_pending_ops ENABLE ROW LEVEL SECURITY;
 -- apenas o estado consolidado; contagem de tentativas deriva desta tabela.
 CREATE TABLE IF NOT EXISTS public.user_op_attempts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  -- r3-b.1 item 2: vocabulário canônico alinhado às RPCs. Sem 'ban'/'unban'.
   op_kind TEXT NOT NULL CHECK (op_kind IN (
-    'invite','ban','unban','password_reset','access_link','reconcile')),
+    'invite','disable','reactivate','password_reset','access_link','reconcile')),
   parent_op_id UUID NOT NULL,
   parent_table TEXT NOT NULL CHECK (parent_table IN (
     'user_invitation_requests','user_status_change_ops',
@@ -450,6 +473,22 @@ CREATE TABLE IF NOT EXISTS public.user_op_attempts (
   idempotency_key TEXT,
   UNIQUE (parent_table, parent_op_id, attempt_no)
 );
+-- r3-b.1 item 2: normalizar CHECK op_kind em ambientes intermediários.
+DO $mig$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint c
+     WHERE c.conrelid = 'public.user_op_attempts'::regclass
+       AND c.conname LIKE '%op_kind%'
+       AND pg_get_constraintdef(c.oid) ILIKE '%ban%'
+  ) THEN
+    ALTER TABLE public.user_op_attempts
+      DROP CONSTRAINT IF EXISTS user_op_attempts_op_kind_check;
+    ALTER TABLE public.user_op_attempts
+      ADD CONSTRAINT user_op_attempts_op_kind_check
+      CHECK (op_kind IN ('invite','disable','reactivate','password_reset','access_link','reconcile'));
+  END IF;
+END $mig$;
 CREATE INDEX IF NOT EXISTS ix_user_op_attempts_parent
   ON public.user_op_attempts(parent_table, parent_op_id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_user_op_attempts_idem
@@ -632,18 +671,41 @@ CREATE INDEX IF NOT EXISTS ix_metadata_incidents_invitation
 
 CREATE TABLE IF NOT EXISTS admin_internal.invitation_reconcile_ops (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  actor_user_id UUID,                                  -- r3-b.1 item 17
   actor_profile_id UUID NOT NULL,
   window_start TIMESTAMPTZ NOT NULL,
   window_end TIMESTAMPTZ NOT NULL,
   page_size INT NOT NULL DEFAULT 200,
   last_seen_created_at TIMESTAMPTZ,
+  -- r3-b.1 item 3: 'in_progress' precisa constar da CHECK porque C12 o utiliza.
   state TEXT NOT NULL DEFAULT 'started'
-    CHECK (state IN ('started','confirmed','failed','abandoned')),
+    CHECK (state IN ('started','in_progress','confirmed','failed','abandoned')),
   last_error TEXT,
   terminal_snapshot JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),        -- r3-b.1 item 3
   finished_at TIMESTAMPTZ
 );
+-- r3-b.1 item 3: normalização em ambientes intermediários.
+ALTER TABLE admin_internal.invitation_reconcile_ops
+  ADD COLUMN IF NOT EXISTS actor_user_id UUID;
+ALTER TABLE admin_internal.invitation_reconcile_ops
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+DO $mig$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint c
+     WHERE c.conrelid = 'admin_internal.invitation_reconcile_ops'::regclass
+       AND c.conname LIKE '%state%'
+       AND pg_get_constraintdef(c.oid) NOT ILIKE '%in_progress%'
+  ) THEN
+    ALTER TABLE admin_internal.invitation_reconcile_ops
+      DROP CONSTRAINT IF EXISTS invitation_reconcile_ops_state_check;
+    ALTER TABLE admin_internal.invitation_reconcile_ops
+      ADD CONSTRAINT invitation_reconcile_ops_state_check
+      CHECK (state IN ('started','in_progress','confirmed','failed','abandoned'));
+  END IF;
+END $mig$;
 
 -- =============================================================================
 -- §E. Espelho user_profiles.role via trigger
@@ -688,7 +750,8 @@ BEGIN
 
   IF v_email IS NULL THEN RAISE EXCEPTION 'invalid_email'; END IF;
   IF _reason IS NULL OR btrim(_reason) = '' THEN RAISE EXCEPTION 'reason_required'; END IF;
-  IF _requested_role NOT IN ('admin','gerencia','coordenacao','supervisao','supervisor') THEN
+  -- r3-b.1 item 8: supervisor e consulta não podem entrar em novos convites.
+  IF _requested_role NOT IN ('admin','gerencia','coordenacao','supervisao') THEN
     RAISE EXCEPTION 'role_not_invitable: %', _requested_role;
   END IF;
   IF _requested_role = 'admin' AND NOT _confirm_admin_change THEN
@@ -1272,7 +1335,7 @@ CREATE OR REPLACE FUNCTION public.rpc_admin_user_disable_confirm(_op_id UUID, _o
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-DECLARE v_op RECORD;
+DECLARE v_op RECORD; v_banned_until TIMESTAMPTZ;
 BEGIN
   SELECT * INTO v_op FROM public.user_auth_pending_ops
     WHERE id=_op_id AND op_kind='disable' FOR UPDATE;
@@ -1280,6 +1343,12 @@ BEGIN
   IF v_op.state <> 'started' THEN RAISE EXCEPTION 'op_not_open'; END IF;
   IF NOT (COALESCE((_outcome->>'auth_verified')::boolean, false)) THEN
     RAISE EXCEPTION 'auth_state_not_verified: server function must confirm auth.users state before calling disable_confirm';
+  END IF;
+  -- r3-b.1 item 12: validar de fato auth.users.banned_until em vez de confiar
+  -- somente no envelope da server function.
+  SELECT banned_until INTO v_banned_until FROM auth.users WHERE id = v_op.target_user_id;
+  IF v_banned_until IS NULL OR v_banned_until <= now() THEN
+    RAISE EXCEPTION 'auth_state_not_persisted_disable: banned_until=%', v_banned_until;
   END IF;
   PERFORM admin_internal.mark_mutation_source();
   UPDATE public.user_auth_pending_ops
@@ -1291,7 +1360,8 @@ BEGIN
    WHERE id=v_op.target_profile_id;
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
   VALUES ('user_disable_confirmed', NULL, v_op.actor_profile_id, v_op.target_profile_id,
-    jsonb_build_object('reason','auth_confirmed','before',NULL,'after',_outcome,
+    jsonb_build_object('reason','auth_confirmed','before',NULL,
+      'after', _outcome || jsonb_build_object('banned_until', v_banned_until),
       'changed_fields', ARRAY['auth.banned_until','status']::text[]));
   RETURN jsonb_build_object('ok', true);
 END
@@ -1325,7 +1395,7 @@ CREATE OR REPLACE FUNCTION public.rpc_admin_user_reactivate_confirm(_op_id UUID,
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-DECLARE v_op RECORD;
+DECLARE v_op RECORD; v_banned_until TIMESTAMPTZ;
 BEGIN
   SELECT * INTO v_op FROM public.user_auth_pending_ops
     WHERE id=_op_id AND op_kind='reactivate' FOR UPDATE;
@@ -1333,6 +1403,11 @@ BEGIN
   IF v_op.state <> 'started' THEN RAISE EXCEPTION 'op_not_open'; END IF;
   IF NOT (COALESCE((_outcome->>'auth_verified')::boolean, false)) THEN
     RAISE EXCEPTION 'auth_state_not_verified: server function must confirm auth.users state before calling reactivate_confirm';
+  END IF;
+  -- r3-b.1 item 12: validar auth.users.banned_until diretamente.
+  SELECT banned_until INTO v_banned_until FROM auth.users WHERE id = v_op.target_user_id;
+  IF v_banned_until IS NOT NULL AND v_banned_until > now() THEN
+    RAISE EXCEPTION 'auth_state_still_banned_reactivate: banned_until=%', v_banned_until;
   END IF;
   PERFORM admin_internal.mark_mutation_source();
   UPDATE public.user_auth_pending_ops
@@ -1730,16 +1805,22 @@ $$;
 -- =============================================================================
 
 -- R6: leitura estruturada de extras
+-- r3-b.1 item 16: R6/R7 passam a exigir admin_active. plpgsql para permitir
+-- PERFORM admin_internal.check_admin_active() antes do retorno.
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_extra_permission_list(_target_profile_id UUID)
 RETURNS TABLE(permission TEXT, granted_at TIMESTAMPTZ, revoked_at TIMESTAMPTZ,
               granted_by UUID, reason TEXT)
-LANGUAGE sql STABLE SECURITY DEFINER
+LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-  SELECT uep.permission, uep.granted_at, uep.revoked_at, uep.granted_by, uep.reason
-    FROM public.user_extra_permissions uep
-   WHERE uep.user_profile_id = _target_profile_id
-   ORDER BY uep.granted_at DESC;
+BEGIN
+  PERFORM admin_internal.check_admin_active();
+  RETURN QUERY
+    SELECT uep.permission, uep.granted_at, uep.revoked_at, uep.granted_by, uep.reason
+      FROM public.user_extra_permissions uep
+     WHERE uep.user_profile_id = _target_profile_id
+     ORDER BY uep.granted_at DESC;
+END
 $$;
 
 -- R7: listagem paginada de usuários exigida pelo TS (listUsers)
@@ -1747,18 +1828,22 @@ CREATE OR REPLACE FUNCTION public.rpc_admin_user_list(
   _query TEXT DEFAULT NULL, _limit INT DEFAULT 50, _offset INT DEFAULT 0)
 RETURNS TABLE(profile_id UUID, auth_user_id UUID, full_name TEXT, email TEXT,
               role app_role, status TEXT, created_at TIMESTAMPTZ)
-LANGUAGE sql STABLE SECURITY DEFINER
+LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-  SELECT p.id, p.auth_user_id, p.full_name, p.email,
-         r.role, p.status, p.created_at
-    FROM public.user_profiles p
-    LEFT JOIN public.user_roles r ON r.user_profile_id = p.id
-   WHERE _query IS NULL
-      OR p.full_name ILIKE '%' || _query || '%'
-      OR p.email     ILIKE '%' || _query || '%'
-   ORDER BY p.created_at DESC
-   LIMIT GREATEST(_limit, 0) OFFSET GREATEST(_offset, 0);
+BEGIN
+  PERFORM admin_internal.check_admin_active();
+  RETURN QUERY
+    SELECT p.id, p.auth_user_id, p.full_name, p.email,
+           r.role, p.status, p.created_at
+      FROM public.user_profiles p
+      LEFT JOIN public.user_roles r ON r.user_profile_id = p.id
+     WHERE _query IS NULL
+        OR p.full_name ILIKE '%' || _query || '%'
+        OR p.email     ILIKE '%' || _query || '%'
+     ORDER BY p.created_at DESC
+     LIMIT GREATEST(_limit, 0) OFFSET GREATEST(_offset, 0);
+END
 $$;
 
 -- =============================================================================
@@ -1806,22 +1891,23 @@ BEGIN
   IF v_op.state NOT IN ('started','in_progress') THEN
     RAISE EXCEPTION 'op_not_open';
   END IF;
+  -- r3-b.1 item 3: colunas canônicas (window_start/window_end/last_seen_created_at).
   SELECT jsonb_agg(row_to_json(t))
     INTO v_page
     FROM (
       SELECT r.id AS invitation_id, r.email, r.state, r.created_at
         FROM admin_internal.user_invitation_requests r
-       WHERE r.created_at >= v_op.window_from
-         AND r.created_at <  v_op.window_to
-         AND (v_op.cursor_created_at IS NULL OR r.created_at > v_op.cursor_created_at)
+       WHERE r.created_at >= v_op.window_start
+         AND r.created_at <  v_op.window_end
+         AND (v_op.last_seen_created_at IS NULL OR r.created_at > v_op.last_seen_created_at)
        ORDER BY r.created_at ASC
        LIMIT COALESCE(v_op.page_size, 100)
     ) t;
   UPDATE admin_internal.invitation_reconcile_ops
      SET state='in_progress',
-         cursor_created_at = COALESCE(
+         last_seen_created_at = COALESCE(
            (SELECT MAX((el->>'created_at')::timestamptz) FROM jsonb_array_elements(COALESCE(v_page,'[]'::jsonb)) el),
-           cursor_created_at),
+           last_seen_created_at),
          updated_at = now()
    WHERE id=_op_id;
   RETURN jsonb_build_object('ok', true, 'op_id', _op_id, 'page', COALESCE(v_page,'[]'::jsonb));

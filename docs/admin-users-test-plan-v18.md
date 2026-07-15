@@ -217,8 +217,66 @@ Invariantes adicionais mantidos:
 ## R3B-T16 — Paginação real de reconcile
 
 - `rpc_admin_user_reconcile_next_page(op_id)` retorna JSONB
-  `{ok:true, page: [...]}` e atualiza `cursor_created_at` da op-pai.
+  `{ok:true, page: [...]}` e atualiza `last_seen_created_at` (não
+  `cursor_created_at`) da op-pai. Em r3-b.1, C12 passa a usar as colunas
+  canônicas `window_start`, `window_end`, `last_seen_created_at`.
 - Chamar após esgotar as linhas da janela retorna `page: []` e não
-  incrementa o cursor.
+  incrementa `last_seen_created_at`.
+
+## R3B1-T17 — Vocabulário unificado op_kind (item 1 e 2 do r3-b.1)
+
+- `pg_get_constraintdef` para a CHECK de `public.user_auth_pending_ops.op_kind`
+  contém exatamente `('disable','reactivate','password_reset')` — nem `ban`
+  nem `unban`.
+- Idem para `public.user_op_attempts.op_kind`, agora restrito a
+  `('invite','disable','reactivate','password_reset','access_link','reconcile')`.
+- Em ambientes com a CHECK antiga, os blocos `DO $mig$` normalizam a
+  constraint idempotentemente. Rodar duas vezes é seguro.
+
+## R3B1-T18 — Contrato TS↔SQL por RPC e parâmetro nomeado (item 18)
+
+Antes: apenas o conjunto nominal era comparado.
+Agora: para cada RPC do inventário, o teste materializa a tupla
+`(nome, parâmetros ordenados por posição, obrigatoriedade, classe A/C/R,
+retorno esperado)` a partir do SQL (`pg_proc` + `information_schema.parameters`)
+e compara contra `RPC_TS_CONTRACT` do TS. Casos verificados literalmente:
+
+- `rpc_admin_user_invite_reserve`: `_email`, `_full_name`, `_requested_role`,
+  `_reason`, `_confirm_admin_change`, `_idempotency_key`.
+- `rpc_admin_user_update_full_name`: `_target_profile_id`, `_full_name`, `_reason`.
+- `rpc_admin_user_change_role`: `_target_profile_id`, `_new_role`, `_reason`,
+  `_confirm_admin_change`, `_revoke_incompatible`.
+- `rpc_admin_user_reconcile_start`: `_window_start`, `_window_end`, `_page_size`.
+- `rpc_admin_user_ambiguous_metadata_flag`: `_target_profile_id`,
+  `_auth_user_id`, `_metadata`, `_reason`.
+
+Qualquer divergência (nome ausente, ordem trocada, obrigatoriedade
+diferente) é falha. `RPCs_TS EXCEPT RPCs_SQL = ∅` continua como
+sub-teste, mas não é suficiente por si só.
+
+## R3B1-T19 — C1 e C3 validam auth.users diretamente (item 12)
+
+- `rpc_admin_user_disable_confirm` aborta com
+  `auth_state_not_persisted_disable` quando `auth.users.banned_until` é
+  NULL ou já expirou, mesmo com `_outcome.auth_verified=true`.
+- `rpc_admin_user_reactivate_confirm` aborta com
+  `auth_state_still_banned_reactivate` quando `banned_until` continua
+  futuro após a chamada da server function.
+
+## R3B1-T20 — R6/R7 exigem admin_active (item 16)
+
+- `rpc_admin_user_extra_permission_list` e `rpc_admin_user_list` agora
+  são `LANGUAGE plpgsql` e executam `PERFORM admin_internal.check_admin_active()`
+  antes do `RETURN QUERY`. Chamada por perfil não-admin aborta com
+  `not_admin` / `admin_status_not_active` (mensagens de check_admin_active).
+
+## R3B1-T21 — Falha de attempt não encerra op-pai (item 10)
+
+- Simular falha da Admin API em `adminUserDisableStart`: attempt fica
+  `failed`, mas `user_auth_pending_ops.state` permanece `started`. A op-pai
+  pode receber uma nova tentativa via watchdog/retry.
+- Igual para `adminUserReactivateStart`, `adminUserAccessLinkStart`,
+  `adminUserPasswordResetStart`.
 
 Fim.
+

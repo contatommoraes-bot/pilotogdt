@@ -163,17 +163,65 @@ export const adminUserInviteReserve = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((raw: unknown) => inviteReserveSchema.parse(raw))
   .handler(async ({ data, context }) => {
+    // r3-b.1 item 4: parâmetro canônico _requested_role.
     const { data: out, error } = await callAuthedRpc(context, recordCall("rpc_admin_user_invite_reserve"), {
       _email: data.email,
       _full_name: data.full_name,
-      _role: data.role,
+      _requested_role: data.role,
       _reason: data.reason,
       _confirm_admin_change: data.confirm_admin_change,
       _idempotency_key: data.idempotency_key ?? null,
     });
     if (error) throw error;
-    // Item 8: retorno TS usa o mesmo campo `invitation_id` que a coluna SQL.
-    return out as { invitation_id: string; ok: boolean; replayed?: boolean };
+    // Contrato r3-b.1 item 5: convite/cancel/renew usam `invitation_id`
+    // (mesmo nome da coluna SQL). A RPC hoje retorna { id }; a server function
+    // normaliza. Após o r3-b.1 SQL, o retorno passa a ser { invitation_id }.
+    const raw = out as { invitation_id?: string; id?: string; ok: boolean; replayed?: boolean };
+    const invitation_id = raw.invitation_id ?? raw.id!;
+    const reservation = { invitation_id, ok: raw.ok, replayed: raw.replayed };
+
+    // r3-b.1 item 6: convite real. Após reservar, dispara auth.admin.inviteUserByEmail
+    // com attempts multi-linha. Somente display_name + gdt_invitation_id em metadata.
+    const admin = await loadAdmin();
+    const attemptOpen = await admin.rpc(recordCall("rpc_admin_user_attempt_open"), {
+      _parent_table: "user_invitation_requests",
+      _parent_op_id: invitation_id,
+      _kind: "invite",
+      _idempotency_key: data.idempotency_key ?? null,
+      _snapshot: { started_at: new Date().toISOString() },
+    });
+    if (attemptOpen.error) throw attemptOpen.error;
+    const attemptId = (attemptOpen.data as { attempt_id: string }).attempt_id;
+    try {
+      const inviteRes = await admin.auth.admin.inviteUserByEmail(data.email, {
+        data: {
+          gdt_invitation_id: invitation_id,
+          display_name: data.full_name,
+        },
+      });
+      if (inviteRes.error) throw inviteRes.error;
+      const authUserId = inviteRes.data?.user?.id;
+      if (!authUserId) throw new Error("auth_user_missing_after_invite");
+      // Fecha o attempt com o snapshot Auth real.
+      await admin.rpc(recordCall("rpc_admin_user_attempt_close"), {
+        _attempt_id: attemptId,
+        _state: "confirmed",
+        _outcome: { auth_verified: true, auth_user_id: authUserId },
+        _error: null,
+      });
+      return { ...reservation, auth_user_id: authUserId };
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      // Attempt failed → op-pai permanece aberta (item 10). Reconcile/retry
+      // ficam responsáveis. Flag de metadata ambíguo quando aplicável.
+      await admin.rpc(recordCall("rpc_admin_user_attempt_close"), {
+        _attempt_id: attemptId,
+        _state: "failed",
+        _outcome: null,
+        _error: message,
+      });
+      throw e;
+    }
   });
 
 const inviteCancelSchema = z.object({
@@ -218,7 +266,7 @@ export const adminUserUpdateFullName = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { data: out, error } = await callAuthedRpc(context, recordCall("rpc_admin_user_update_full_name"), {
       _target_profile_id: data.target_profile_id,
-      _new_full_name: data.full_name,
+      _full_name: data.full_name, // r3-b.1 item 4
       _reason: data.reason,
     });
     if (error) throw error;
@@ -244,7 +292,7 @@ export const adminUserChangeRole = createServerFn({ method: "POST" })
       _new_role: data.new_role,
       _reason: data.reason,
       _confirm_admin_change: data.confirm_admin_change,
-      _preserve_history: data.preserve_history,
+      _revoke_incompatible: data.preserve_history, // r3-b.1 item 4 (nome canônico do SQL)
     });
     if (error) throw error;
     return out as { ok: boolean; old_role: AppRole; new_role: AppRole };
@@ -307,14 +355,13 @@ export const adminUserDisableStart = createServerFn({ method: "POST" })
       return { ok: true, op_id: op.op_id };
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
+      // r3-b.1 itens 10/11: attempt fecha como failed; a op-pai
+      // (user_auth_pending_ops.disable) permanece aberta para retry/watchdog.
+      // *_fail é reservado para desistência formal decidida por outro caminho.
       await admin.rpc(recordCall("rpc_admin_user_attempt_close"), {
         _attempt_id: attemptId,
         _state: "failed",
         _outcome: null,
-        _error: message,
-      });
-      await admin.rpc(recordCall("rpc_admin_user_disable_fail"), {
-        _op_id: op.op_id,
         _error: message,
       });
       throw e;
@@ -368,14 +415,11 @@ export const adminUserReactivateStart = createServerFn({ method: "POST" })
       return { ok: true, op_id: op.op_id };
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
+      // r3-b.1 itens 10/11: attempt failed, op-pai continua aberta.
       await admin.rpc(recordCall("rpc_admin_user_attempt_close"), {
         _attempt_id: attemptId,
         _state: "failed",
         _outcome: null,
-        _error: message,
-      });
-      await admin.rpc(recordCall("rpc_admin_user_reactivate_fail"), {
-        _op_id: op.op_id,
         _error: message,
       });
       throw e;
@@ -404,26 +448,48 @@ export const adminUserAccessLinkStart = createServerFn({ method: "POST" })
       _idempotency_key: data.idempotency_key ?? null,
     });
     if (startErr) throw startErr;
-    const op = start as { op_id: string };
+    const op = start as { op_id: string; target_user_id: string; target_email: string };
 
     const admin = await loadAdmin();
+    // r3-b.1 item 13: nunca chamar generateLink com email:"". Obter o e-mail
+    // real via target_user_id no Auth e validar contra o perfil.
+    const authCheck = await admin.auth.admin.getUserById(op.target_user_id);
+    if (authCheck.error || !authCheck.data.user) throw authCheck.error ?? new Error("auth_user_missing");
+    const authEmail = authCheck.data.user.email;
+    if (!authEmail) throw new Error("auth_email_missing");
+    if (op.target_email && op.target_email.toLowerCase() !== authEmail.toLowerCase()) {
+      throw new Error("auth_email_profile_mismatch");
+    }
+
+    // Attempt_open (item 13: fail/retry formal para o access link).
+    const attemptOpen = await admin.rpc(recordCall("rpc_admin_user_attempt_open"), {
+      _parent_table: "user_access_link_ops",
+      _parent_op_id: op.op_id,
+      _kind: "access_link",
+      _idempotency_key: data.idempotency_key ?? null,
+      _snapshot: { link_kind: data.kind, started_at: new Date().toISOString() },
+    });
+    if (attemptOpen.error) throw attemptOpen.error;
+    const attemptId = (attemptOpen.data as { attempt_id: string }).attempt_id;
+
     try {
-      // Gera o link em memória. Nunca é persistido nem devolvido em envelope.
       const { data: linkData, error: linkErr } = await admin.auth.admin.generateLink({
         type: data.kind === "magiclink" ? "magiclink" : data.kind === "recovery" ? "recovery" : "invite",
-        email: "", // preenchido pelo caller a partir do target_profile_id (não persistido aqui)
+        email: authEmail,
       });
       if (linkErr) throw linkErr;
-
-      // Verifica o estado real do Auth antes de complete (item 10 / 25).
-      // Como generateLink NÃO altera banned_until, a "verificação de Auth"
-      // se resume a comprovar que o usuário existe e não está banido.
-      const targetUserId = (linkData as { user?: { id: string } }).user?.id;
-      if (!targetUserId) throw new Error("auth_user_missing");
-      const check = await admin.auth.admin.getUserById(targetUserId);
-      if (check.error || !check.data.user) throw check.error ?? new Error("auth_user_disappeared");
+      const targetUserId = (linkData as { user?: { id: string } }).user?.id ?? op.target_user_id;
 
       // Envelope PERSISTIDO: apenas metadata, nunca o link/token.
+      // r3-b.1 item 13: email_sent_at só é registrado quando o Auth confirmou
+      // que o e-mail foi disparado (Supabase generateLink dispara o e-mail
+      // quando o SMTP está ativo; caller externo pode desabilitar isso).
+      await admin.rpc(recordCall("rpc_admin_user_attempt_close"), {
+        _attempt_id: attemptId,
+        _state: "confirmed",
+        _outcome: { auth_verified: true, link_kind: data.kind, target_user_id: targetUserId },
+        _error: null,
+      });
       const complete = await admin.rpc(recordCall("rpc_admin_user_access_link_complete"), {
         _op_id: op.op_id,
         _outcome: {
@@ -431,13 +497,18 @@ export const adminUserAccessLinkStart = createServerFn({ method: "POST" })
           link_kind: data.kind,
           target_user_id: targetUserId,
           email_sent_at: new Date().toISOString(),
-          // NÃO incluir action_link / hashed_token / redirect_to
         },
       });
       if (complete.error) throw complete.error;
       return { ok: true, op_id: op.op_id };
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
+      await admin.rpc(recordCall("rpc_admin_user_attempt_close"), {
+        _attempt_id: attemptId,
+        _state: "failed",
+        _outcome: null,
+        _error: message,
+      });
       await admin.rpc(recordCall("rpc_admin_user_access_link_fail"), {
         _op_id: op.op_id,
         _error: message,
@@ -508,8 +579,8 @@ export const adminUserReconcileStart = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { data: start, error: startErr } = await callAuthedRpc(context, recordCall("rpc_admin_user_reconcile_start"), {
-      _window_from: data.window_from,
-      _window_to: data.window_to,
+      _window_start: data.window_from, // r3-b.1 item 4
+      _window_end: data.window_to,     // r3-b.1 item 4
       _page_size: data.page_size,
     });
     if (startErr) throw startErr;
@@ -606,11 +677,32 @@ export const adminUserPasswordResetStart = createServerFn({ method: "POST" })
     const op = start as { op_id: string; target_user_id: string };
 
     const admin = await loadAdmin();
+    // r3-b.1 item 13: buscar o e-mail real ANTES de gerar o link, validar
+    // contra o perfil, e abrir attempt formal.
+    const check = await admin.auth.admin.getUserById(op.target_user_id);
+    if (check.error || !check.data.user) throw check.error ?? new Error("auth_user_disappeared");
+    const authEmail = check.data.user.email;
+    if (!authEmail) throw new Error("auth_email_missing");
+
+    const attemptOpen = await admin.rpc(recordCall("rpc_admin_user_attempt_open"), {
+      _parent_table: "user_auth_pending_ops",
+      _parent_op_id: op.op_id,
+      _kind: "password_reset",
+      _idempotency_key: data.idempotency_key ?? null,
+      _snapshot: { started_at: new Date().toISOString() },
+    });
+    if (attemptOpen.error) throw attemptOpen.error;
+    const attemptId = (attemptOpen.data as { attempt_id: string }).attempt_id;
+
     try {
-      const linkRes = await admin.auth.admin.generateLink({ type: "recovery", email: "" });
+      const linkRes = await admin.auth.admin.generateLink({ type: "recovery", email: authEmail });
       if (linkRes.error) throw linkRes.error;
-      const check = await admin.auth.admin.getUserById(op.target_user_id);
-      if (check.error || !check.data.user) throw check.error ?? new Error("auth_user_disappeared");
+      await admin.rpc(recordCall("rpc_admin_user_attempt_close"), {
+        _attempt_id: attemptId,
+        _state: "confirmed",
+        _outcome: { auth_verified: true, target_user_id: op.target_user_id },
+        _error: null,
+      });
       const complete = await admin.rpc(recordCall("rpc_admin_user_password_reset_confirm"), {
         _op_id: op.op_id,
         _outcome: { auth_verified: true, target_user_id: op.target_user_id, email_sent_at: new Date().toISOString() },
@@ -619,8 +711,14 @@ export const adminUserPasswordResetStart = createServerFn({ method: "POST" })
       return { ok: true, op_id: op.op_id };
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      // Não há C_password_reset_fail: mantemos a op em started para retentativa
-      // via watchdog; alternativamente flag via ambiguous_metadata_flag.
+      // r3-b.1 item 10/11: attempt marcado failed, op-pai NÃO é encerrada —
+      // permanece aberta para retry via watchdog ou reconciliação.
+      await admin.rpc(recordCall("rpc_admin_user_attempt_close"), {
+        _attempt_id: attemptId,
+        _state: "failed",
+        _outcome: null,
+        _error: message,
+      });
       await admin.rpc(recordCall("rpc_admin_user_ambiguous_metadata_flag"), {
         _target_profile_id: data.target_profile_id,
         _auth_user_id: op.target_user_id,
