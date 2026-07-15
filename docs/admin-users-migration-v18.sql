@@ -1335,7 +1335,7 @@ CREATE OR REPLACE FUNCTION public.rpc_admin_user_disable_confirm(_op_id UUID, _o
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-DECLARE v_op RECORD;
+DECLARE v_op RECORD; v_banned_until TIMESTAMPTZ;
 BEGIN
   SELECT * INTO v_op FROM public.user_auth_pending_ops
     WHERE id=_op_id AND op_kind='disable' FOR UPDATE;
@@ -1343,6 +1343,12 @@ BEGIN
   IF v_op.state <> 'started' THEN RAISE EXCEPTION 'op_not_open'; END IF;
   IF NOT (COALESCE((_outcome->>'auth_verified')::boolean, false)) THEN
     RAISE EXCEPTION 'auth_state_not_verified: server function must confirm auth.users state before calling disable_confirm';
+  END IF;
+  -- r3-b.1 item 12: validar de fato auth.users.banned_until em vez de confiar
+  -- somente no envelope da server function.
+  SELECT banned_until INTO v_banned_until FROM auth.users WHERE id = v_op.target_user_id;
+  IF v_banned_until IS NULL OR v_banned_until <= now() THEN
+    RAISE EXCEPTION 'auth_state_not_persisted_disable: banned_until=%', v_banned_until;
   END IF;
   PERFORM admin_internal.mark_mutation_source();
   UPDATE public.user_auth_pending_ops
@@ -1354,7 +1360,8 @@ BEGIN
    WHERE id=v_op.target_profile_id;
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
   VALUES ('user_disable_confirmed', NULL, v_op.actor_profile_id, v_op.target_profile_id,
-    jsonb_build_object('reason','auth_confirmed','before',NULL,'after',_outcome,
+    jsonb_build_object('reason','auth_confirmed','before',NULL,
+      'after', _outcome || jsonb_build_object('banned_until', v_banned_until),
       'changed_fields', ARRAY['auth.banned_until','status']::text[]));
   RETURN jsonb_build_object('ok', true);
 END
