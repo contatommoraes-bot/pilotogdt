@@ -541,9 +541,17 @@ CREATE TABLE IF NOT EXISTS public.extra_permissions_whitelist (
 ALTER TABLE public.extra_permissions_whitelist ENABLE ROW LEVEL SECURITY;
 
 -- §C.12 metadata_incidents e reconcile
+-- Item 6 do r3-a.1: `invitation_id` NÃO é UNIQUE. Um mesmo convite pode
+-- gerar múltiplos incidentes (metadata inválido, replay, erro interno).
+-- Todos os INSERTs em §H.consume_invitation e no trigger EXCEPTION handler
+-- são plain INSERT sem ON CONFLICT sobre invitation_id, pois nenhuma
+-- constraint de unicidade pode disparar aqui e abortar o INSERT em
+-- auth.users. O próprio handler `EXCEPTION` também é INSERT direto,
+-- garantindo que metadata inválido, reserva ausente, repetição e erro
+-- interno nunca convertem-se em violação de unicidade.
 CREATE TABLE IF NOT EXISTS admin_internal.metadata_incidents (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  invitation_id UUID UNIQUE,
+  invitation_id UUID,
   auth_user_id UUID,
   raw_metadata JSONB,
   kind TEXT NOT NULL,
@@ -551,6 +559,23 @@ CREATE TABLE IF NOT EXISTS admin_internal.metadata_incidents (
   resolved_at TIMESTAMPTZ,
   notes TEXT
 );
+-- Migração de instalações anteriores que criaram invitation_id UNIQUE.
+DO $mi_uniq$
+DECLARE v_c TEXT;
+BEGIN
+  SELECT conname INTO v_c FROM pg_constraint
+   WHERE conrelid='admin_internal.metadata_incidents'::regclass
+     AND contype IN ('u','p')
+     AND conkey = ARRAY[(SELECT attnum FROM pg_attribute
+                           WHERE attrelid='admin_internal.metadata_incidents'::regclass
+                             AND attname='invitation_id')];
+  IF v_c IS NOT NULL THEN
+    EXECUTE format('ALTER TABLE admin_internal.metadata_incidents DROP CONSTRAINT %I', v_c);
+  END IF;
+END $mi_uniq$;
+CREATE INDEX IF NOT EXISTS ix_metadata_incidents_invitation
+  ON admin_internal.metadata_incidents(invitation_id);
+
 
 CREATE TABLE IF NOT EXISTS admin_internal.invitation_reconcile_ops (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
