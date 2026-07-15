@@ -1989,27 +1989,8 @@ DECLARE
     'public.rpc_admin_get_user_audit(uuid,integer)',
     'public.rpc_admin_list_invitations(text)'
   ];
-  v_auth_grant TEXT[] := ARRAY[
-    'rpc_admin_user_invite_reserve','rpc_admin_user_invite_cancel','rpc_admin_user_invite_renew',
-    'rpc_admin_user_update_full_name','rpc_admin_user_change_role',
-    'rpc_admin_user_ban_start','rpc_admin_user_unban_start','rpc_admin_user_access_link_start',
-    'rpc_admin_user_change_status','rpc_admin_user_grant_extra_permission',
-    'rpc_admin_user_revoke_extra_permission','rpc_admin_user_reconcile_start',
-    'rpc_admin_user_watchdog_start','rpc_admin_user_assign_technician',
-    'rpc_admin_user_unassign_technician','rpc_admin_user_password_reset_start',
-    'rpc_admin_user_finalize_first_access',
-    'rpc_get_my_access_state','rpc_admin_list_user_profiles',
-    'rpc_admin_get_user_role_history','rpc_admin_get_user_audit','rpc_admin_list_invitations'
-  ];
-  v_service_only TEXT[] := ARRAY[
-    'rpc_admin_user_ban_confirm','rpc_admin_user_ban_fail',
-    'rpc_admin_user_unban_confirm','rpc_admin_user_unban_fail',
-    'rpc_admin_user_password_reset_confirm',
-    'rpc_admin_user_access_link_complete','rpc_admin_user_access_link_fail',
-    'rpc_admin_user_post_invite_start',
-    'rpc_admin_user_reconcile_complete','rpc_admin_user_reconcile_fail',
-    'rpc_admin_user_ambiguous_metadata_flag'
-  ];
+  -- v_auth_grant/v_service_only removidos: substituídos pelo dicionário
+  -- nome→assinatura literal em v_auth_sig_by_name / v_service_sig_by_name (S14).
   v_sig TEXT;
   v_auth_sig_by_name JSONB := jsonb_build_object(
     'rpc_admin_user_invite_reserve','public.rpc_admin_user_invite_reserve(text,text,app_role,text,boolean,text)',
