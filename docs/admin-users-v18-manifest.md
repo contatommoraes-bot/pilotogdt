@@ -176,6 +176,20 @@ Contagens por eixo (invariantes verificáveis no §R final):
 | 9 (contagem) | tabela de arquivos declara **19 arquivos** |
 | 10 (`server-functions-v18.ts` intacto) | arquivo não editado |
 
+## Correções aplicadas in-place em r3-a.2
+
+| # (item r3-a.2) | Onde foi dobrado |
+|---|---|
+| 1 (inventário final = **38 RPCs**, não 44) | §"Matriz de RPCs — inventário final congelado (r3-a.2, correção 1)" deste manifesto: tabela literal das 38 assinaturas com colunas código/classe/origem/TS/assinatura completa; contagens por eixo. Retiradas as menções a "44 RPCs". |
+| 2 (zero-match explícito em `user_roles`) | §C.2 bloco `$ur_migrate$` passo (b): `LEFT JOIN` agrupado por `ur.id` com `HAVING count(p.id) <> 1`; novo passo (e) `PERFORM 1 ... IS NULL` antes de `SET NOT NULL`. Teste `R3A1-T-URMIG` reescrito para separar zero-match, múltiplos, desalinhado, órfão de Auth e duplicidade de role. |
+
+Arquivos alterados nesta fatia: `admin-users-migration-v18.sql`,
+`admin-users-v18-manifest.md`, `admin-users-v18-manifest.sha256`,
+`admin-users-test-plan-v18.md`,
+`admin-users-unique-index-strategy-v18.md`. TypeScript, demais
+Markdowns e SQL fora do §C.2 permanecem idênticos ao r3-a.1.
+
+
 ## Correções ainda pendentes
 
 - Matriz executada no SQL (com o bloqueio explícito removido) → **r3-d**.
