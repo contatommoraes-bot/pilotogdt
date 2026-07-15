@@ -186,12 +186,12 @@ ALTER TABLE public.user_profiles
 -- Espelho da role (B4). Preenchido por trigger, nunca por escrita direta.
 ALTER TABLE public.user_profiles ADD COLUMN IF NOT EXISTS role app_role;
 
--- §C.2 user_roles: preflight + ALTER TABLE real (B3)
--- Preflight: se a tabela existe sem UNIQUE(user_id), remove duplicatas mantendo a mais recente.
+-- §C.2 user_roles: migração real com backfill bloqueante (item 5 do r3-a.1)
+-- Nenhuma linha é deduplicada nem apagada. Órfãos e ambiguidades abortam.
 CREATE TABLE IF NOT EXISTS public.user_roles (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES auth.users(id),
-  user_profile_id UUID NOT NULL REFERENCES public.user_profiles(id),
+  user_profile_id UUID REFERENCES public.user_profiles(id),
   role app_role NOT NULL,
   granted_by UUID REFERENCES public.user_profiles(id),
   granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -203,28 +203,75 @@ ALTER TABLE public.user_roles
   ADD COLUMN IF NOT EXISTS granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   ADD COLUMN IF NOT EXISTS reason TEXT;
 
--- Unicidade 1:1 BLOQUEANTE. Duplicidade histórica é escopo de outro plano
--- (preservação em user_role_history). Nunca deduplicar por DELETE aqui.
-DO $ur_uniq$
-DECLARE v_dups INT;
+-- Migração real: backfill de user_profile_id por correspondência exata
+-- entre user_roles.user_id e user_profiles.auth_user_id. Bloqueia se houver
+-- zero ou múltiplas correspondências, linha órfã, ou desalinhamento entre
+-- user_id e user_profile_id (mesma pessoa).
+DO $ur_migrate$
+DECLARE
+  v_orphan       INT;
+  v_ambiguous    INT;
+  v_mismatched   INT;
+  v_dups         INT;
+  v_fk_name      TEXT;
+  v_fk_cascade   BOOLEAN;
 BEGIN
+  -- (a) Órfãos de user_id em auth.users
+  SELECT count(*) INTO v_orphan FROM public.user_roles ur
+    WHERE NOT EXISTS (SELECT 1 FROM auth.users u WHERE u.id = ur.user_id);
+  IF v_orphan > 0 THEN
+    RAISE EXCEPTION 'user_roles: % linhas órfãs (user_id sem auth.users). Bloquear deploy.', v_orphan;
+  END IF;
+
+  -- (b) Correspondência única entre user_id e user_profiles.auth_user_id
+  SELECT count(*) INTO v_ambiguous FROM (
+    SELECT ur.user_id
+      FROM public.user_roles ur
+      JOIN public.user_profiles p ON p.auth_user_id = ur.user_id
+     WHERE ur.user_profile_id IS NULL
+     GROUP BY ur.user_id
+    HAVING count(*) <> 1
+  ) d;
+  IF v_ambiguous > 0 THEN
+    RAISE EXCEPTION 'user_roles: % user_id com zero ou múltiplas correspondências em user_profiles.auth_user_id. Bloquear deploy.', v_ambiguous;
+  END IF;
+
+  -- (c) Backfill (sem DELETE, sem UPDATE fora do escopo NULL)
+  UPDATE public.user_roles ur
+     SET user_profile_id = p.id
+    FROM public.user_profiles p
+   WHERE ur.user_profile_id IS NULL
+     AND p.auth_user_id = ur.user_id;
+
+  -- (d) Consistência: user_id ↔ user_profile_id representam a mesma pessoa
+  SELECT count(*) INTO v_mismatched
+    FROM public.user_roles ur
+    JOIN public.user_profiles p ON p.id = ur.user_profile_id
+   WHERE p.auth_user_id <> ur.user_id;
+  IF v_mismatched > 0 THEN
+    RAISE EXCEPTION 'user_roles: % linhas com user_id e user_profile_id de pessoas diferentes. Bloquear deploy.', v_mismatched;
+  END IF;
+
+  -- (e) NOT NULL efetivo
+  ALTER TABLE public.user_roles ALTER COLUMN user_profile_id SET NOT NULL;
+
+  -- (f) Duplicidades: bloqueio SEM deduplicar (S3/S4)
   SELECT count(*) INTO v_dups FROM (
     SELECT user_id FROM public.user_roles GROUP BY user_id HAVING count(*) > 1
   ) d;
   IF v_dups > 0 THEN
-    RAISE EXCEPTION 'user_roles: % user_id duplicados. Bloquear deploy; tratar em plano de preservação histórica; nunca deduplicar por DELETE nesta migration.', v_dups
+    RAISE EXCEPTION 'user_roles: % user_id duplicados. Preservação histórica pertence a plano separado; nunca deduplicar aqui.', v_dups
       USING ERRCODE='23505';
   END IF;
   SELECT count(*) INTO v_dups FROM (
-    SELECT user_profile_id FROM public.user_roles
-     WHERE user_profile_id IS NOT NULL
-     GROUP BY user_profile_id HAVING count(*) > 1
+    SELECT user_profile_id FROM public.user_roles GROUP BY user_profile_id HAVING count(*) > 1
   ) d;
   IF v_dups > 0 THEN
     RAISE EXCEPTION 'user_roles: % user_profile_id duplicados. Bloquear deploy.', v_dups
       USING ERRCODE='23505';
   END IF;
 
+  -- (g) UNIQUE somente APÓS backfill+NOT NULL+validação
   IF NOT EXISTS(SELECT 1 FROM pg_constraint
                  WHERE conname='user_roles_user_id_key' AND conrelid='public.user_roles'::regclass) THEN
     ALTER TABLE public.user_roles ADD CONSTRAINT user_roles_user_id_key UNIQUE (user_id);
@@ -233,13 +280,36 @@ BEGIN
                  WHERE conname='user_roles_user_profile_id_key' AND conrelid='public.user_roles'::regclass) THEN
     ALTER TABLE public.user_roles ADD CONSTRAINT user_roles_user_profile_id_key UNIQUE (user_profile_id);
   END IF;
+
+  -- (h) Inventário e correção da FK de user_id: remover CASCADE se existir,
+  --     recriar sem cascade. Sem DELETE de linhas.
+  SELECT conname, confdeltype = 'c'
+    INTO v_fk_name, v_fk_cascade
+    FROM pg_constraint
+   WHERE conrelid = 'public.user_roles'::regclass
+     AND contype  = 'f'
+     AND confrelid = 'auth.users'::regclass
+     AND conkey   = ARRAY[(SELECT attnum FROM pg_attribute
+                             WHERE attrelid='public.user_roles'::regclass
+                               AND attname='user_id')]
+   LIMIT 1;
+  IF v_fk_name IS NOT NULL AND v_fk_cascade THEN
+    EXECUTE format('ALTER TABLE public.user_roles DROP CONSTRAINT %I', v_fk_name);
+    v_fk_name := NULL;
+  END IF;
+  IF v_fk_name IS NULL THEN
+    ALTER TABLE public.user_roles
+      ADD CONSTRAINT user_roles_user_id_fkey
+      FOREIGN KEY (user_id) REFERENCES auth.users(id);
+  END IF;
 END
-$ur_uniq$;
+$ur_migrate$;
 
 ALTER TABLE public.user_roles ENABLE ROW LEVEL SECURITY;
 -- Preservação histórica: proibir DELETE por qualquer role. Roles antigas
 -- migram para public.user_role_history via A5, nunca por DELETE direto.
 REVOKE DELETE ON public.user_roles FROM PUBLIC, anon, authenticated, service_role;
+
 
 -- §C.3 user_role_history (append-only)
 CREATE TABLE IF NOT EXISTS public.user_role_history (
@@ -378,8 +448,10 @@ DROP TRIGGER IF EXISTS trg_user_op_attempts_terminal_guard ON public.user_op_att
 CREATE OR REPLACE FUNCTION admin_internal.op_attempts_terminal_guard()
 RETURNS TRIGGER LANGUAGE plpgsql AS $$
 BEGIN
-  IF OLD.state IN ('confirmed','failed','abandoned') AND OLD.state IS DISTINCT FROM NEW.state THEN
-    RAISE EXCEPTION 'user_op_attempts: terminal state % é imutável', OLD.state;
+  -- Item 7 do r3-a.1: qualquer UPDATE em estado terminal é rejeitado,
+  -- mesmo que o NEW seja idêntico ao OLD. Não há caminho de reescrita.
+  IF OLD.state IN ('confirmed','failed','abandoned') THEN
+    RAISE EXCEPTION 'user_op_attempts: terminal state % é imutável (nenhum UPDATE permitido)', OLD.state;
   END IF;
   RETURN NEW;
 END $$;
@@ -471,9 +543,17 @@ CREATE TABLE IF NOT EXISTS public.extra_permissions_whitelist (
 ALTER TABLE public.extra_permissions_whitelist ENABLE ROW LEVEL SECURITY;
 
 -- §C.12 metadata_incidents e reconcile
+-- Item 6 do r3-a.1: `invitation_id` NÃO é UNIQUE. Um mesmo convite pode
+-- gerar múltiplos incidentes (metadata inválido, replay, erro interno).
+-- Todos os INSERTs em §H.consume_invitation e no trigger EXCEPTION handler
+-- são plain INSERT sem ON CONFLICT sobre invitation_id, pois nenhuma
+-- constraint de unicidade pode disparar aqui e abortar o INSERT em
+-- auth.users. O próprio handler `EXCEPTION` também é INSERT direto,
+-- garantindo que metadata inválido, reserva ausente, repetição e erro
+-- interno nunca convertem-se em violação de unicidade.
 CREATE TABLE IF NOT EXISTS admin_internal.metadata_incidents (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  invitation_id UUID UNIQUE,
+  invitation_id UUID,
   auth_user_id UUID,
   raw_metadata JSONB,
   kind TEXT NOT NULL,
@@ -481,6 +561,23 @@ CREATE TABLE IF NOT EXISTS admin_internal.metadata_incidents (
   resolved_at TIMESTAMPTZ,
   notes TEXT
 );
+-- Migração de instalações anteriores que criaram invitation_id UNIQUE.
+DO $mi_uniq$
+DECLARE v_c TEXT;
+BEGIN
+  SELECT conname INTO v_c FROM pg_constraint
+   WHERE conrelid='admin_internal.metadata_incidents'::regclass
+     AND contype IN ('u','p')
+     AND conkey = ARRAY[(SELECT attnum FROM pg_attribute
+                           WHERE attrelid='admin_internal.metadata_incidents'::regclass
+                             AND attname='invitation_id')];
+  IF v_c IS NOT NULL THEN
+    EXECUTE format('ALTER TABLE admin_internal.metadata_incidents DROP CONSTRAINT %I', v_c);
+  END IF;
+END $mi_uniq$;
+CREATE INDEX IF NOT EXISTS ix_metadata_incidents_invitation
+  ON admin_internal.metadata_incidents(invitation_id);
+
 
 CREATE TABLE IF NOT EXISTS admin_internal.invitation_reconcile_ops (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2051,12 +2148,16 @@ $q$;
 -- =============================================================================
 -- §R. Verificações finais bloqueantes
 -- =============================================================================
--- Fatia r3-a: este §R confere APENAS os invariantes efetivamente implementados
--- em §A–§Q desta fatia. As verificações de registry (38 actions), matriz
--- coordenacao pós-S21, envelope full com actor completo, guards de mutação em
--- tabelas-fonte, assert_auth_state, e cobertura EXCEPT das 12 RPCs faltantes
--- pertencem às fatias r3-b/r3-c/r3-d. §R aqui não afirma que o pacote está
--- concluído — apenas trava os invariantes já cobertos.
+-- Fatia r3-a.1: este §R confere APENAS os invariantes efetivamente implementados
+-- em §A–§Q desta fatia. As verificações listadas abaixo cobrem as 33 assinaturas
+-- HISTÓRICAS do inventário anterior (r2). O conjunto observado ainda contém
+-- exatamente essas 33 assinaturas nesta fatia, portanto o EXCEPT expected−observed
+-- retorna vazio: §R NÃO detecta aqui as 12 RPCs faltantes do TypeScript. A
+-- cobertura EXCEPT contra o inventário congelado (após a matriz do manifesto)
+-- e a checagem RPCs_TS EXCEPT RPCs_SQL = ∅ pertencem à fatia r3-b.
+-- Enquanto o pacote estiver incompleto (r3-a/r3-a.1), §R sempre aborta via
+-- RAISE EXCEPTION explícito no topo do bloco. Esse bloqueio só será removido
+-- no pacote final candidato à aprovação (r3-d).
 DO $r$
 DECLARE
   v_count INT; v_missing INT;
@@ -2070,6 +2171,12 @@ DECLARE
   ];
   v_u UUID;
 BEGIN
+  -- BLOQUEIO EXPLÍCITO E INTENCIONAL (item 3 do r3-a.1).
+  -- Este pacote é uma fatia intermediária. Nenhum ambiente pode executar §R
+  -- até que r3-b/r3-c/r3-d estejam em vigor. Removido apenas no pacote final.
+  RAISE EXCEPTION
+    'PACOTE PARCIAL r3-a: execução proibida até conclusão de r3-b/r3-c/r3-d';
+
   -- Baselines críticos (bloqueantes)
   SELECT count(*) INTO v_count FROM public.technicians;
   IF v_count <> 56 THEN RAISE EXCEPTION 'baseline technicians <> 56: %', v_count; END IF;
@@ -2169,19 +2276,21 @@ BEGIN
     RAISE EXCEPTION 'v18 signature verification failed: % missing signatures', v_missing;
   END IF;
 
-  -- Total exato = 33
-  WITH expected(sig) AS (VALUES ('_')),
-       observed AS (
-         SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS sig
-           FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-          WHERE n.nspname='public' AND p.proname LIKE 'rpc\_admin\_%' ESCAPE '\'
-             OR (n.nspname='public' AND p.proname='rpc_get_my_access_state')
+  -- Total exato = 33 (inventário histórico, ainda não é o inventário final).
+  -- CTE fechada corretamente antes do SELECT (item 1 do r3-a.1).
+  WITH observed AS (
+    SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS sig
+      FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='public'
+       AND (p.proname LIKE 'rpc\_admin\_%' ESCAPE '\'
+            OR p.proname = 'rpc_get_my_access_state')
+  )
   SELECT count(*) INTO v_count FROM observed;
-  -- Contagem exata das 33 assinaturas pertence a fatia r3-b (que criará
-  -- as 12 RPCs faltantes). Nesta fatia r3-a, o conjunto EXCEPT acima ainda
-  -- reportará faltantes; por isso o RAISE do bloco anterior está ativo e
-  -- bloqueia execução até que r3-b esteja em vigor. O objetivo é impedir
-  -- deploy parcial do r3-a como se fosse o pacote final.
+  -- Nota (item 2): esta contagem se refere às 33 assinaturas do inventário
+  -- histórico. Ela NÃO representa detecção das 12 RPCs faltantes exigidas
+  -- pelo TypeScript; a checagem RPCs_TS EXCEPT RPCs_SQL = ∅ e o novo
+  -- inventário final aparecem na fatia r3-b, após a matriz do manifesto.
+
 
   -- =========================================================================
   -- Invariantes r3-a (esta fatia)
