@@ -1,9 +1,10 @@
 # admin-users-v18-manifest.md (revisão r3-a.2)
 
-Pacote documental v18-r3-a.1. **Inerte**. Nenhum arquivo fora de `docs/` foi
+Pacote documental v18-r3-a.2. **Inerte**. Nenhum arquivo fora de `docs/` foi
 modificado. Nenhum SQL foi executado. Nenhuma migration real foi criada em
-`supabase/migrations/`. Esta é uma revisão estritamente corretiva sobre o
-r3-a; **não é candidata à aprovação final**.
+`supabase/migrations/`. Revisão mínima corretiva sobre r3-a.1
+(inventário final de RPCs e zero-match explícito em `user_roles`);
+**não é candidata à aprovação final**.
 
 ## Estado da fatia r3-a.1
 
