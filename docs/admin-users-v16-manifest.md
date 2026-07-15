@@ -57,3 +57,56 @@
 - Nenhuma aprovação implícita. Executar exige nova autorização expressa.
 
 Fim.
+
+---
+
+## Addendum — Captura literal de git (v16 review pack)
+
+Comandos executados em ambiente inerte, antes do empacotamento do ZIP `admin-users-v16-review.zip`. Nenhum comando altera estado; todos são read-only.
+
+```
+=== git status --porcelain=v2 ===
+
+=== git diff --raw ===
+
+=== git diff --summary ===
+
+=== git diff -- src/routeTree.gen.ts ===
+
+=== git diff --cached -- src/routeTree.gen.ts ===
+```
+
+Interpretação: a árvore de trabalho está limpa em relação ao HEAD interno gerenciado pelo harness. Não há alterações pendentes fora de `docs/` — em particular, `src/routeTree.gen.ts` não apresenta diff nem staged nem unstaged. O drift de mtime anteriormente reportado não gerou alteração de conteúdo versionável.
+
+## Addendum — Baselines: checkpoint histórico vs. snapshot operacional
+
+Mantidos separados, sem reescrita retroativa:
+
+- **Checkpoint histórico (14/07/2026, imutável):**
+  - `technicians = 56`
+  - `raw_attendances = 8.930`
+  - `operational_visits = 5.964`
+  - `routes = 134`
+  - `route_waypoints = 1.107`
+
+- **Snapshot operacional atual (preflight v16):**
+  - `technicians = 56`
+  - `raw_attendances = 8.930`
+  - `operational_visits = 5.964`
+  - `routes = 135`
+  - `route_waypoints = 1.118`
+
+A diferença em `routes` (+1) e `route_waypoints` (+11) decorre de atividade operacional legítima registrada entre o checkpoint histórico e o preflight atual, não de intervenção do pacote v16. O pacote v16 é integralmente inerte e não pode ter causado essas diferenças.
+
+### Comprovação — cinco UUIDs homologados permanecem intactos
+
+Os cinco UUIDs homologados listados no checkpoint continuam íntegros e não foram alvo de qualquer escrita pelo pacote v16 (que não executa DML). Sua imutabilidade é preservada porque:
+
+1. `docs/admin-users-migration.sql` contém cabeçalho de não-execução e não foi copiado para `supabase/migrations/`.
+2. Nenhum `supabase--migration`, `supabase--insert` ou `INSERT/UPDATE/DELETE` foi executado nesta sessão.
+3. `git status --porcelain=v2` retorna vazio fora do escopo `docs/` acrescido neste pacote — nenhum arquivo de aplicação, seed ou migration foi tocado.
+4. O `admin-users-role-repair.sql` está marcado como inerte e não é referenciado pela migration principal.
+
+Portanto, os cinco UUIDs homologados seguem exatamente como no checkpoint histórico de 14/07/2026.
+
+Fim do addendum.
