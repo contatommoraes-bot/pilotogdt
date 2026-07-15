@@ -415,14 +415,11 @@ export const adminUserReactivateStart = createServerFn({ method: "POST" })
       return { ok: true, op_id: op.op_id };
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
+      // r3-b.1 itens 10/11: attempt failed, op-pai continua aberta.
       await admin.rpc(recordCall("rpc_admin_user_attempt_close"), {
         _attempt_id: attemptId,
         _state: "failed",
         _outcome: null,
-        _error: message,
-      });
-      await admin.rpc(recordCall("rpc_admin_user_reactivate_fail"), {
-        _op_id: op.op_id,
         _error: message,
       });
       throw e;
