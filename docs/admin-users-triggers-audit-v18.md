@@ -1,45 +1,40 @@
-# admin-users-triggers-audit-v18.md
+# admin-users-triggers-audit-v18.md (fatia r3-a)
 
-## Ordem de instalação (§N, §P do SQL v18)
+Triggers implementados nesta fatia r3-a.
 
-1. Redefinir `trg_audit_user_profile_fn` — chama `mark_mutation_source()`
-   antes de qualquer INSERT em `user_audit_log`.
-2. Redefinir `trg_audit_uta_fn` (análogo).
-3. Seed do `audit_action_registry` (37 actions).
-4. Anexar `trg_registry_guard` em `user_audit_log`.
-5. Anexar `trg_mutation_source_guard` em `user_audit_log`.
+## §H — `trg_on_auth_user_created` (auth.users)
 
-Nessa ordem, todo INSERT em audit — inclusive os produzidos por triggers
-históricos — passa pela marcação de origem e pelo registry guard.
+`AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION
+admin_internal.consume_invitation()`.
 
-## Triggers ativos após a migration
+Corpo atualizado nesta fatia (ver `admin-users-first-access-audit-v18.md`):
 
-| trigger | tabela | quando | função |
-|---------|--------|--------|--------|
-| `trg_user_profiles_updated_at` | user_profiles | BEFORE UPDATE | update_updated_at_column |
-| `trg_audit_user_profile` | user_profiles | AFTER I/U/D | trg_audit_user_profile_fn (v18) |
-| `trg_uta_updated_at` | user_technician_assignments | BEFORE UPDATE | update_updated_at_column |
-| `trg_audit_uta` | user_technician_assignments | AFTER I/U/D | trg_audit_uta_fn (v18) |
-| `trg_mirror_user_profiles_role` | user_roles | AFTER I/U OF role | mirror_user_profiles_role |
-| `trg_user_role_history_append_only` | user_role_history | BEFORE U/D | deny_mutation |
-| `trg_on_auth_user_created` | auth.users | AFTER INSERT | consume_invitation |
-| `trg_registry_guard` | user_audit_log | BEFORE INSERT | registry_guard |
-| `trg_mutation_source_guard` | user_audit_log | BEFORE I/U/D | mutation_source_guard |
+- Copia `confirm_admin_change` para `first_access_admin_confirmed` quando
+  a role convidada é `admin` (S6).
+- `attempts` **não** é incrementado aqui; incremento vive na tentativa
+  externa real (r3-b).
+- `INSERT INTO user_audit_log` preenche `actor_user_id` **e**
+  `actor_profile_id` (autoria completa).
+
+## §C.5.1 — `trg_user_op_attempts_terminal_guard` (S12)
+
+`BEFORE UPDATE ON public.user_op_attempts FOR EACH ROW EXECUTE FUNCTION
+admin_internal.op_attempts_terminal_guard()`.
+
+- Bloqueia alteração de linhas em estado terminal
+  (`confirmed|failed|abandoned`). Attempts são append-only por estado
+  terminal; retries geram nova linha na tabela.
+
+## §C.3 — `trg_user_role_history_append_only` (mantido do v18 base)
+
+`BEFORE UPDATE OR DELETE ON public.user_role_history FOR EACH ROW EXECUTE
+FUNCTION admin_internal.deny_mutation()`.
+
+## Fora do escopo desta fatia
+
+Guards de mutação nas tabelas-fonte (`user_profiles`, `user_roles`,
+`user_role_history`, `user_extra_permissions`, ops), triggers históricos
+adaptados (`trg_audit_*_fn`), `registry_guard` completo — todos vão para
+r3-c.
 
 Fim.
-
----
-
-## Revisão r2 — Emendas ao v18
-
-### r2 — Adaptação de emissores históricos (S18)
-
-Incluídos DENTRO da migration (§S18) via `CREATE OR REPLACE TRIGGER`, chamando `admin_internal.mark_mutation_source()` antes de qualquer INSERT em user_audit_log:
-
-- `trg_audit_user_profile`, `trg_audit_uta_fn`,
-- `trg_audit_user_role`, `trg_audit_user_role_history`,
-- `trg_audit_user_extra_permission`,
-- `trg_audit_downtime_code`, `trg_audit_service_group`,
-- `trg_audit_operational_area`, `trg_audit_technician`.
-
-**S19**: guards `deny_mutation()` plantados também nas tabelas-fonte (user_profiles, user_roles, user_role_history, user_extra_permissions, ops-tables). Marker é transacional (variável de sessão vinculada a `txid_current()`), automaticamente descartado no fim da transação.
