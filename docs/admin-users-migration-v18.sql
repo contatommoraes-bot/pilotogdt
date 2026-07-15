@@ -186,12 +186,12 @@ ALTER TABLE public.user_profiles
 -- Espelho da role (B4). Preenchido por trigger, nunca por escrita direta.
 ALTER TABLE public.user_profiles ADD COLUMN IF NOT EXISTS role app_role;
 
--- §C.2 user_roles: preflight + ALTER TABLE real (B3)
--- Preflight: se a tabela existe sem UNIQUE(user_id), remove duplicatas mantendo a mais recente.
+-- §C.2 user_roles: migração real com backfill bloqueante (item 5 do r3-a.1)
+-- Nenhuma linha é deduplicada nem apagada. Órfãos e ambiguidades abortam.
 CREATE TABLE IF NOT EXISTS public.user_roles (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES auth.users(id),
-  user_profile_id UUID NOT NULL REFERENCES public.user_profiles(id),
+  user_profile_id UUID REFERENCES public.user_profiles(id),
   role app_role NOT NULL,
   granted_by UUID REFERENCES public.user_profiles(id),
   granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -203,28 +203,75 @@ ALTER TABLE public.user_roles
   ADD COLUMN IF NOT EXISTS granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   ADD COLUMN IF NOT EXISTS reason TEXT;
 
--- Unicidade 1:1 BLOQUEANTE. Duplicidade histórica é escopo de outro plano
--- (preservação em user_role_history). Nunca deduplicar por DELETE aqui.
-DO $ur_uniq$
-DECLARE v_dups INT;
+-- Migração real: backfill de user_profile_id por correspondência exata
+-- entre user_roles.user_id e user_profiles.auth_user_id. Bloqueia se houver
+-- zero ou múltiplas correspondências, linha órfã, ou desalinhamento entre
+-- user_id e user_profile_id (mesma pessoa).
+DO $ur_migrate$
+DECLARE
+  v_orphan       INT;
+  v_ambiguous    INT;
+  v_mismatched   INT;
+  v_dups         INT;
+  v_fk_name      TEXT;
+  v_fk_cascade   BOOLEAN;
 BEGIN
+  -- (a) Órfãos de user_id em auth.users
+  SELECT count(*) INTO v_orphan FROM public.user_roles ur
+    WHERE NOT EXISTS (SELECT 1 FROM auth.users u WHERE u.id = ur.user_id);
+  IF v_orphan > 0 THEN
+    RAISE EXCEPTION 'user_roles: % linhas órfãs (user_id sem auth.users). Bloquear deploy.', v_orphan;
+  END IF;
+
+  -- (b) Correspondência única entre user_id e user_profiles.auth_user_id
+  SELECT count(*) INTO v_ambiguous FROM (
+    SELECT ur.user_id
+      FROM public.user_roles ur
+      JOIN public.user_profiles p ON p.auth_user_id = ur.user_id
+     WHERE ur.user_profile_id IS NULL
+     GROUP BY ur.user_id
+    HAVING count(*) <> 1
+  ) d;
+  IF v_ambiguous > 0 THEN
+    RAISE EXCEPTION 'user_roles: % user_id com zero ou múltiplas correspondências em user_profiles.auth_user_id. Bloquear deploy.', v_ambiguous;
+  END IF;
+
+  -- (c) Backfill (sem DELETE, sem UPDATE fora do escopo NULL)
+  UPDATE public.user_roles ur
+     SET user_profile_id = p.id
+    FROM public.user_profiles p
+   WHERE ur.user_profile_id IS NULL
+     AND p.auth_user_id = ur.user_id;
+
+  -- (d) Consistência: user_id ↔ user_profile_id representam a mesma pessoa
+  SELECT count(*) INTO v_mismatched
+    FROM public.user_roles ur
+    JOIN public.user_profiles p ON p.id = ur.user_profile_id
+   WHERE p.auth_user_id <> ur.user_id;
+  IF v_mismatched > 0 THEN
+    RAISE EXCEPTION 'user_roles: % linhas com user_id e user_profile_id de pessoas diferentes. Bloquear deploy.', v_mismatched;
+  END IF;
+
+  -- (e) NOT NULL efetivo
+  ALTER TABLE public.user_roles ALTER COLUMN user_profile_id SET NOT NULL;
+
+  -- (f) Duplicidades: bloqueio SEM deduplicar (S3/S4)
   SELECT count(*) INTO v_dups FROM (
     SELECT user_id FROM public.user_roles GROUP BY user_id HAVING count(*) > 1
   ) d;
   IF v_dups > 0 THEN
-    RAISE EXCEPTION 'user_roles: % user_id duplicados. Bloquear deploy; tratar em plano de preservação histórica; nunca deduplicar por DELETE nesta migration.', v_dups
+    RAISE EXCEPTION 'user_roles: % user_id duplicados. Preservação histórica pertence a plano separado; nunca deduplicar aqui.', v_dups
       USING ERRCODE='23505';
   END IF;
   SELECT count(*) INTO v_dups FROM (
-    SELECT user_profile_id FROM public.user_roles
-     WHERE user_profile_id IS NOT NULL
-     GROUP BY user_profile_id HAVING count(*) > 1
+    SELECT user_profile_id FROM public.user_roles GROUP BY user_profile_id HAVING count(*) > 1
   ) d;
   IF v_dups > 0 THEN
     RAISE EXCEPTION 'user_roles: % user_profile_id duplicados. Bloquear deploy.', v_dups
       USING ERRCODE='23505';
   END IF;
 
+  -- (g) UNIQUE somente APÓS backfill+NOT NULL+validação
   IF NOT EXISTS(SELECT 1 FROM pg_constraint
                  WHERE conname='user_roles_user_id_key' AND conrelid='public.user_roles'::regclass) THEN
     ALTER TABLE public.user_roles ADD CONSTRAINT user_roles_user_id_key UNIQUE (user_id);
@@ -233,13 +280,36 @@ BEGIN
                  WHERE conname='user_roles_user_profile_id_key' AND conrelid='public.user_roles'::regclass) THEN
     ALTER TABLE public.user_roles ADD CONSTRAINT user_roles_user_profile_id_key UNIQUE (user_profile_id);
   END IF;
+
+  -- (h) Inventário e correção da FK de user_id: remover CASCADE se existir,
+  --     recriar sem cascade. Sem DELETE de linhas.
+  SELECT conname, confdeltype = 'c'
+    INTO v_fk_name, v_fk_cascade
+    FROM pg_constraint
+   WHERE conrelid = 'public.user_roles'::regclass
+     AND contype  = 'f'
+     AND confrelid = 'auth.users'::regclass
+     AND conkey   = ARRAY[(SELECT attnum FROM pg_attribute
+                             WHERE attrelid='public.user_roles'::regclass
+                               AND attname='user_id')]
+   LIMIT 1;
+  IF v_fk_name IS NOT NULL AND v_fk_cascade THEN
+    EXECUTE format('ALTER TABLE public.user_roles DROP CONSTRAINT %I', v_fk_name);
+    v_fk_name := NULL;
+  END IF;
+  IF v_fk_name IS NULL THEN
+    ALTER TABLE public.user_roles
+      ADD CONSTRAINT user_roles_user_id_fkey
+      FOREIGN KEY (user_id) REFERENCES auth.users(id);
+  END IF;
 END
-$ur_uniq$;
+$ur_migrate$;
 
 ALTER TABLE public.user_roles ENABLE ROW LEVEL SECURITY;
 -- Preservação histórica: proibir DELETE por qualquer role. Roles antigas
 -- migram para public.user_role_history via A5, nunca por DELETE direto.
 REVOKE DELETE ON public.user_roles FROM PUBLIC, anon, authenticated, service_role;
+
 
 -- §C.3 user_role_history (append-only)
 CREATE TABLE IF NOT EXISTS public.user_role_history (
