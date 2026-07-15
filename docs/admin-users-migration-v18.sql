@@ -368,8 +368,10 @@ CREATE TABLE IF NOT EXISTS admin_internal.user_invitation_requests (
   CONSTRAINT terminal_completed CHECK (state <> 'completed' OR completed_at IS NOT NULL),
   CONSTRAINT terminal_finished   CHECK (state NOT IN ('failed','superseded','expired')
                                         OR finished_at IS NOT NULL),
-  CONSTRAINT role_whitelist_ck CHECK (requested_role IN ('admin','gerencia','coordenacao',
-                                                          'supervisao','supervisor','consulta'))
+  -- r3-b.1 (item 8): remover 'supervisor' e 'consulta' das reservas de convite.
+  -- 'supervisor' permanece como role legada em user_roles/user_profiles, mas
+  -- nenhum novo convite pode selecioná-la. 'consulta' também não é convidável.
+  CONSTRAINT role_whitelist_ck CHECK (requested_role IN ('admin','gerencia','coordenacao','supervisao'))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_invitation_reserved_email_active
   ON admin_internal.user_invitation_requests(email) WHERE state = 'reserved';
