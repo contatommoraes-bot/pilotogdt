@@ -1930,12 +1930,12 @@ DO $r$
 DECLARE
   v_count INT; v_expected INT; v_missing INT;
   v_uuids UUID[] := ARRAY[
-    -- Cinco UUIDs homologados de rotas (literais do checkpoint 14/07/2026)
-    '00000000-0000-0000-0000-000000000001'::uuid,
-    '00000000-0000-0000-0000-000000000002'::uuid,
-    '00000000-0000-0000-0000-000000000003'::uuid,
-    '00000000-0000-0000-0000-000000000004'::uuid,
-    '00000000-0000-0000-0000-000000000005'::uuid
+    -- Cinco UUIDs homologados de rotas (r2: literais reais congelados)
+    '0d962172-b900-445f-93e4-2f80ff34a7a2'::uuid,
+    '23969939-74cf-4faa-8cec-fe5632c75d4f'::uuid,
+    '2565ed63-c262-422a-b917-0a0605873eff'::uuid,
+    '2c3e7dd4-600c-413e-a4c6-201ba2b4806e'::uuid,
+    '35fe9162-aa69-4dda-8efd-f9f9683fa96b'::uuid
   ];
   v_u UUID;
 BEGIN
