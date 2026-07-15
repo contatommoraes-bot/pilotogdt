@@ -292,7 +292,7 @@ export const adminUserChangeRole = createServerFn({ method: "POST" })
       _new_role: data.new_role,
       _reason: data.reason,
       _confirm_admin_change: data.confirm_admin_change,
-      _preserve_history: data.preserve_history,
+      _revoke_incompatible: data.preserve_history, // r3-b.1 item 4 (nome canônico do SQL)
     });
     if (error) throw error;
     return out as { ok: boolean; old_role: AppRole; new_role: AppRole };
