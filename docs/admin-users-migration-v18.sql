@@ -1793,16 +1793,22 @@ $$;
 -- =============================================================================
 
 -- R6: leitura estruturada de extras
+-- r3-b.1 item 16: R6/R7 passam a exigir admin_active. plpgsql para permitir
+-- PERFORM admin_internal.check_admin_active() antes do retorno.
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_extra_permission_list(_target_profile_id UUID)
 RETURNS TABLE(permission TEXT, granted_at TIMESTAMPTZ, revoked_at TIMESTAMPTZ,
               granted_by UUID, reason TEXT)
-LANGUAGE sql STABLE SECURITY DEFINER
+LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-  SELECT uep.permission, uep.granted_at, uep.revoked_at, uep.granted_by, uep.reason
-    FROM public.user_extra_permissions uep
-   WHERE uep.user_profile_id = _target_profile_id
-   ORDER BY uep.granted_at DESC;
+BEGIN
+  PERFORM admin_internal.check_admin_active();
+  RETURN QUERY
+    SELECT uep.permission, uep.granted_at, uep.revoked_at, uep.granted_by, uep.reason
+      FROM public.user_extra_permissions uep
+     WHERE uep.user_profile_id = _target_profile_id
+     ORDER BY uep.granted_at DESC;
+END
 $$;
 
 -- R7: listagem paginada de usuários exigida pelo TS (listUsers)
@@ -1810,18 +1816,22 @@ CREATE OR REPLACE FUNCTION public.rpc_admin_user_list(
   _query TEXT DEFAULT NULL, _limit INT DEFAULT 50, _offset INT DEFAULT 0)
 RETURNS TABLE(profile_id UUID, auth_user_id UUID, full_name TEXT, email TEXT,
               role app_role, status TEXT, created_at TIMESTAMPTZ)
-LANGUAGE sql STABLE SECURITY DEFINER
+LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-  SELECT p.id, p.auth_user_id, p.full_name, p.email,
-         r.role, p.status, p.created_at
-    FROM public.user_profiles p
-    LEFT JOIN public.user_roles r ON r.user_profile_id = p.id
-   WHERE _query IS NULL
-      OR p.full_name ILIKE '%' || _query || '%'
-      OR p.email     ILIKE '%' || _query || '%'
-   ORDER BY p.created_at DESC
-   LIMIT GREATEST(_limit, 0) OFFSET GREATEST(_offset, 0);
+BEGIN
+  PERFORM admin_internal.check_admin_active();
+  RETURN QUERY
+    SELECT p.id, p.auth_user_id, p.full_name, p.email,
+           r.role, p.status, p.created_at
+      FROM public.user_profiles p
+      LEFT JOIN public.user_roles r ON r.user_profile_id = p.id
+     WHERE _query IS NULL
+        OR p.full_name ILIKE '%' || _query || '%'
+        OR p.email     ILIKE '%' || _query || '%'
+     ORDER BY p.created_at DESC
+     LIMIT GREATEST(_limit, 0) OFFSET GREATEST(_offset, 0);
+END
 $$;
 
 -- =============================================================================
