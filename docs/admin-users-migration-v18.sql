@@ -2179,19 +2179,21 @@ BEGIN
     RAISE EXCEPTION 'v18 signature verification failed: % missing signatures', v_missing;
   END IF;
 
-  -- Total exato = 33
-  WITH expected(sig) AS (VALUES ('_')),
-       observed AS (
-         SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS sig
-           FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-          WHERE n.nspname='public' AND p.proname LIKE 'rpc\_admin\_%' ESCAPE '\'
-             OR (n.nspname='public' AND p.proname='rpc_get_my_access_state')
+  -- Total exato = 33 (inventário histórico, ainda não é o inventário final).
+  -- CTE fechada corretamente antes do SELECT (item 1 do r3-a.1).
+  WITH observed AS (
+    SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS sig
+      FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='public'
+       AND (p.proname LIKE 'rpc\_admin\_%' ESCAPE '\'
+            OR p.proname = 'rpc_get_my_access_state')
+  )
   SELECT count(*) INTO v_count FROM observed;
-  -- Contagem exata das 33 assinaturas pertence a fatia r3-b (que criará
-  -- as 12 RPCs faltantes). Nesta fatia r3-a, o conjunto EXCEPT acima ainda
-  -- reportará faltantes; por isso o RAISE do bloco anterior está ativo e
-  -- bloqueia execução até que r3-b esteja em vigor. O objetivo é impedir
-  -- deploy parcial do r3-a como se fosse o pacote final.
+  -- Nota (item 2): esta contagem se refere às 33 assinaturas do inventário
+  -- histórico. Ela NÃO representa detecção das 12 RPCs faltantes exigidas
+  -- pelo TypeScript; a checagem RPCs_TS EXCEPT RPCs_SQL = ∅ e o novo
+  -- inventário final aparecem na fatia r3-b, após a matriz do manifesto.
+
 
   -- =========================================================================
   -- Invariantes r3-a (esta fatia)
