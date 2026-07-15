@@ -27,3 +27,19 @@ históricos — passa pela marcação de origem e pelo registry guard.
 | `trg_mutation_source_guard` | user_audit_log | BEFORE I/U/D | mutation_source_guard |
 
 Fim.
+
+---
+
+## Revisão r2 — Emendas ao v18
+
+### r2 — Adaptação de emissores históricos (S18)
+
+Incluídos DENTRO da migration (§S18) via `CREATE OR REPLACE TRIGGER`, chamando `admin_internal.mark_mutation_source()` antes de qualquer INSERT em user_audit_log:
+
+- `trg_audit_user_profile`, `trg_audit_uta_fn`,
+- `trg_audit_user_role`, `trg_audit_user_role_history`,
+- `trg_audit_user_extra_permission`,
+- `trg_audit_downtime_code`, `trg_audit_service_group`,
+- `trg_audit_operational_area`, `trg_audit_technician`.
+
+**S19**: guards `deny_mutation()` plantados também nas tabelas-fonte (user_profiles, user_roles, user_role_history, user_extra_permissions, ops-tables). Marker é transacional (variável de sessão vinculada a `txid_current()`), automaticamente descartado no fim da transação.

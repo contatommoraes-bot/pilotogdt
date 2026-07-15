@@ -32,3 +32,13 @@ Toda RPC administrativa exige `has_role(uid,'admin') AND is_active_profile(uid)`
 A5 exige adicionalmente `first_access_admin_confirmed` quando promove para admin.
 
 Fim.
+
+---
+
+## Revisão r2 — Emendas ao v18
+
+### r2 — Policies (S15)
+
+- `user_profiles_self_read` reduzida a `status='active'`. **pending e disabled não têm SELECT direto**; único bootstrap é R1.
+- Toda policy administrativa exige `has_role(uid,'admin') AND is_active_profile(uid) AND first_access_admin_confirmed=TRUE`.
+- Whitelists (`role_action_whitelist`, `extra_permissions_whitelist`) e `audit_action_registry` deixam de ter SELECT `true`: passam a exigir `is_active_profile(uid)` (disabled sem leitura).

@@ -37,3 +37,19 @@ Efeito:
   A5, não do A17.
 
 Fim.
+
+---
+
+## Revisão r2 — Emendas ao v18
+
+### r2 — Ordem de locks (S7/S8)
+
+A17 (`rpc_admin_user_finalize_first_access`) executa nesta ordem exata:
+
+1. `PERFORM admin_internal.lock_admin_pool();` (advisory xact lock chave 738001).
+2. `SELECT ... FROM user_profiles WHERE auth_user_id=auth.uid() FOR UPDATE;`
+3. Validações (status pending, first_access_admin_confirmed se Admin — S6).
+4. UPDATE status='active' + INSERT user_roles ON CONFLICT DO NOTHING.
+5. INSERT user_audit_log 'user_first_access_finalized' (envelope válido).
+
+Se a role real for Admin e `first_access_admin_confirmed=FALSE`, A17 falha com `insufficient_privilege`.
