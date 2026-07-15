@@ -2051,11 +2051,17 @@ $q$;
 -- =============================================================================
 -- §R. Verificações finais bloqueantes
 -- =============================================================================
+-- Fatia r3-a: este §R confere APENAS os invariantes efetivamente implementados
+-- em §A–§Q desta fatia. As verificações de registry (38 actions), matriz
+-- coordenacao pós-S21, envelope full com actor completo, guards de mutação em
+-- tabelas-fonte, assert_auth_state, e cobertura EXCEPT das 12 RPCs faltantes
+-- pertencem às fatias r3-b/r3-c/r3-d. §R aqui não afirma que o pacote está
+-- concluído — apenas trava os invariantes já cobertos.
 DO $r$
 DECLARE
-  v_count INT; v_expected INT; v_missing INT;
+  v_count INT; v_missing INT;
   v_uuids UUID[] := ARRAY[
-    -- Cinco UUIDs homologados de rotas (r2: literais reais congelados)
+    -- Cinco UUIDs homologados de rotas (S1: literais reais congelados)
     '0d962172-b900-445f-93e4-2f80ff34a7a2'::uuid,
     '23969939-74cf-4faa-8cec-fe5632c75d4f'::uuid,
     '2565ed63-c262-422a-b917-0a0605873eff'::uuid,
