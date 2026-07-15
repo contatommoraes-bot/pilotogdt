@@ -453,8 +453,9 @@ ALTER TABLE public.user_auth_pending_ops ENABLE ROW LEVEL SECURITY;
 -- apenas o estado consolidado; contagem de tentativas deriva desta tabela.
 CREATE TABLE IF NOT EXISTS public.user_op_attempts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  -- r3-b.1 item 2: vocabulário canônico alinhado às RPCs. Sem 'ban'/'unban'.
   op_kind TEXT NOT NULL CHECK (op_kind IN (
-    'invite','ban','unban','password_reset','access_link','reconcile')),
+    'invite','disable','reactivate','password_reset','access_link','reconcile')),
   parent_op_id UUID NOT NULL,
   parent_table TEXT NOT NULL CHECK (parent_table IN (
     'user_invitation_requests','user_status_change_ops',
