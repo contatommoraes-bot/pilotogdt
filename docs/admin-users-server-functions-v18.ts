@@ -355,14 +355,13 @@ export const adminUserDisableStart = createServerFn({ method: "POST" })
       return { ok: true, op_id: op.op_id };
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
+      // r3-b.1 itens 10/11: attempt fecha como failed; a op-pai
+      // (user_auth_pending_ops.disable) permanece aberta para retry/watchdog.
+      // *_fail é reservado para desistência formal decidida por outro caminho.
       await admin.rpc(recordCall("rpc_admin_user_attempt_close"), {
         _attempt_id: attemptId,
         _state: "failed",
         _outcome: null,
-        _error: message,
-      });
-      await admin.rpc(recordCall("rpc_admin_user_disable_fail"), {
-        _op_id: op.op_id,
         _error: message,
       });
       throw e;
