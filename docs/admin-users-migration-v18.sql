@@ -2176,13 +2176,88 @@ BEGIN
            FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
           WHERE n.nspname='public' AND p.proname LIKE 'rpc\_admin\_%' ESCAPE '\'
              OR (n.nspname='public' AND p.proname='rpc_get_my_access_state')
-       )
   SELECT count(*) INTO v_count FROM observed;
-  -- não bloqueia se houver rpc_ legado fora do bloco; o guard acima é o autoritativo.
+  -- Contagem exata das 33 assinaturas pertence a fatia r3-b (que criará
+  -- as 12 RPCs faltantes). Nesta fatia r3-a, o conjunto EXCEPT acima ainda
+  -- reportará faltantes; por isso o RAISE do bloco anterior está ativo e
+  -- bloqueia execução até que r3-b esteja em vigor. O objetivo é impedir
+  -- deploy parcial do r3-a como se fosse o pacote final.
 
-  RAISE NOTICE 'v18 verification passed';
+  -- =========================================================================
+  -- Invariantes r3-a (esta fatia)
+  -- =========================================================================
+
+  -- lock_admin_pool deve usar pg_advisory_xact_lock(738001)
+  SELECT count(*) INTO v_count
+    FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+   WHERE n.nspname='admin_internal' AND p.proname='lock_admin_pool'
+     AND pg_get_functiondef(p.oid) ILIKE '%pg_advisory_xact_lock(738001)%';
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'r3-a: lock_admin_pool não usa pg_advisory_xact_lock(738001)';
+  END IF;
+
+  -- rpc_admin_user_finalize_first_access deve chamar lock_admin_pool antes
+  -- de qualquer SELECT ... FOR UPDATE (S8). Heurística conservadora sobre o
+  -- corpo da função: lock_admin_pool aparece antes de FOR UPDATE.
+  SELECT count(*) INTO v_count
+    FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+   WHERE n.nspname='public' AND p.proname='rpc_admin_user_finalize_first_access'
+     AND position('lock_admin_pool' IN pg_get_functiondef(p.oid)) > 0
+     AND position('lock_admin_pool' IN pg_get_functiondef(p.oid))
+         < position('FOR UPDATE' IN pg_get_functiondef(p.oid));
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'r3-a: A17 não adquire lock_admin_pool antes do FOR UPDATE (S8)';
+  END IF;
+
+  -- user_roles: UNIQUE(user_id) e UNIQUE(user_profile_id) presentes
+  IF NOT EXISTS(SELECT 1 FROM pg_constraint
+                 WHERE conname='user_roles_user_id_key'
+                   AND conrelid='public.user_roles'::regclass) THEN
+    RAISE EXCEPTION 'r3-a: user_roles sem UNIQUE(user_id) (S3)';
+  END IF;
+  IF NOT EXISTS(SELECT 1 FROM pg_constraint
+                 WHERE conname='user_roles_user_profile_id_key'
+                   AND conrelid='public.user_roles'::regclass) THEN
+    RAISE EXCEPTION 'r3-a: user_roles sem UNIQUE(user_profile_id) (S3)';
+  END IF;
+
+  -- user_audit_log deve ter actor_user_id (auth) além de actor_profile_id
+  IF NOT EXISTS(SELECT 1 FROM information_schema.columns
+                 WHERE table_schema='public' AND table_name='user_audit_log'
+                   AND column_name='actor_user_id') THEN
+    RAISE EXCEPTION 'r3-a: user_audit_log sem coluna actor_user_id';
+  END IF;
+
+  -- user_op_attempts table existe com UNIQUE (parent_table, parent_op_id, attempt_no)
+  IF NOT EXISTS(SELECT 1 FROM information_schema.tables
+                 WHERE table_schema='public' AND table_name='user_op_attempts') THEN
+    RAISE EXCEPTION 'r3-a: tabela public.user_op_attempts ausente (S12)';
+  END IF;
+
+  -- service_role NÃO pode ter INSERT/UPDATE/DELETE em tabelas de gestão (S13).
+  SELECT count(*) INTO v_count FROM information_schema.role_table_grants
+    WHERE grantee='service_role' AND table_schema='public'
+      AND table_name IN ('user_profiles','user_roles','user_role_history',
+                         'user_audit_log','user_status_change_ops',
+                         'user_auth_pending_ops','user_watchdog_ops',
+                         'user_access_link_ops','user_op_attempts',
+                         'audit_action_registry','role_action_whitelist',
+                         'extra_permissions_whitelist','user_extra_permissions')
+      AND privilege_type IN ('INSERT','UPDATE','DELETE','TRUNCATE','TRIGGER','REFERENCES');
+  IF v_count > 0 THEN
+    RAISE EXCEPTION 'r3-a: service_role possui % grants de mutação em tabelas de gestão (S13)', v_count;
+  END IF;
+
+  -- DELETE em user_roles proibido para todos (S4).
+  SELECT count(*) INTO v_count FROM information_schema.role_table_grants
+    WHERE table_schema='public' AND table_name='user_roles' AND privilege_type='DELETE';
+  IF v_count > 0 THEN
+    RAISE EXCEPTION 'r3-a: user_roles ainda concede DELETE a % roles (S4)', v_count;
+  END IF;
+
+  RAISE NOTICE 'r3-a verification passed (fatia intermediária; r3-b/c/d pendentes)';
 END
 $r$;
 
--- Fim de admin-users-migration-v18.sql
+-- Fim de admin-users-migration-v18.sql (r3-a)
 
