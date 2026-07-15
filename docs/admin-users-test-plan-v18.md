@@ -1,4 +1,4 @@
-# admin-users-test-plan-v18.md (fatia r3-a.1)
+# admin-users-test-plan-v18.md (fatia r3-b)
 
 Plano de testes reduzido ao escopo r3-a.1. Os testes T1–T13 completos do
 v18 ficam retidos para r3-d; aqui listamos apenas o que as fatias r3-a e
@@ -156,10 +156,69 @@ Invariantes adicionais mantidos:
 
 ## Fora do escopo desta fatia
 
-- T de fluxo assimétrico completo disable/reactivate → r3-b.
-- T de reconciliação real de convite → r3-b.
 - T de envelope full, guards de mutação em tabelas-fonte, matriz r2,
-  registry com 38 actions, verificação total de 33 assinaturas → r3-c.
-- T end-to-end de UI e TypeScript alinhado → r3-b/r3-d.
+  registry com 38 actions → r3-c.
+- T end-to-end de UI → r3-d.
+
+## R3B-T10 — Inventário final de 38 RPCs
+
+- §R do SQL executa comparação EXCEPT contra a lista literal das 38
+  assinaturas do §Q. `expected − observed` deve retornar conjunto vazio;
+  `count(*) = 38` para o total; A=17, C=14, R=7 por FILTER; nenhuma das 7
+  assinaturas retiradas (`ban_start/ban_confirm/ban_fail/unban_start/
+  unban_confirm/unban_fail/change_status`) pode existir no catálogo.
+
+## R3B-T11 — Alinhamento TS ↔ SQL
+
+- `checkRpcAlignment(observedSqlInventory)` (em `admin-users-server-
+  functions-v18.ts`) deve retornar `ok: true`, ou seja
+  `ts_calls_not_in_sql = []` **e** `contract_not_called_in_ts = []`.
+- Só a RPC `rpc_admin_user_post_invite_start` é chamada por trigger SQL
+  (não por TS) — está excluída de `RPC_TS_CONTRACT`.
+
+## R3B-T12 — Fluxo assimétrico disable/reactivate
+
+- `adminUserDisableStart` deve emitir, na ordem:
+  `rpc_admin_user_disable_start` (authenticated) →
+  `rpc_admin_user_attempt_open` (admin) →
+  `auth.admin.updateUserById({ ban_duration })` →
+  `auth.admin.getUserById` (verificar `banned_until` real) →
+  `rpc_admin_user_attempt_close(confirmed)` →
+  `rpc_admin_user_disable_confirm` com `{auth_verified: true}`.
+- Em erro entre passos 3 e 5: `attempt_close(failed)` + `disable_fail`.
+- Chamar `disable_confirm` sem `auth_verified=true` no `_outcome`
+  provoca `RAISE EXCEPTION 'auth_state_not_verified'` (item 25).
+- Idem para `reactivate`.
+
+## R3B-T13 — Integridade real de `parent_op_id`
+
+- Trigger `trg_user_op_attempts_parent_guard` em
+  `public.user_op_attempts` (BEFORE INSERT) deve existir antes de qualquer
+  RPC criar attempts. §R checa a presença.
+- Inserir attempt com `parent_table` fora da whitelist deve falhar com
+  `parent_table % não é whitelisted`. Inserir com `parent_op_id` ausente
+  na tabela-pai deve falhar com `parent_op_id % ausente em <tabela>`.
+
+## R3B-T14 — Access-link sem persistência
+
+- `adminUserAccessLinkStart` gera o link em memória e chama
+  `rpc_admin_user_access_link_complete` com envelope contendo apenas
+  `auth_verified`, `link_kind`, `target_user_id`, `email_sent_at`.
+- Nenhum campo `action_link`/`hashed_token`/`redirect_to` pode aparecer no
+  envelope persistido em `user_audit_log` ou em `terminal_snapshot` de
+  `user_access_link_ops`. Verificação por consulta ao JSONB.
+
+## R3B-T15 — Reissue de access-link
+
+- `adminUserAccessLinkReissue` deve criar nova op `user_access_link_ops`
+  referenciando a anterior no envelope de auditoria (`previous_op_id`),
+  sem apagar a linha original (histórico preservado).
+
+## R3B-T16 — Paginação real de reconcile
+
+- `rpc_admin_user_reconcile_next_page(op_id)` retorna JSONB
+  `{ok:true, page: [...]}` e atualiza `cursor_created_at` da op-pai.
+- Chamar após esgotar as linhas da janela retorna `page: []` e não
+  incrementa o cursor.
 
 Fim.

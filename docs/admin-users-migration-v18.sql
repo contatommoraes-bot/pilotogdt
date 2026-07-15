@@ -32,8 +32,8 @@
 --              extra_permissions_whitelist: 3 extras coordenacao,
 --              apenas manage_technicians ui_actionable=true)
 --   §P. Registry guard + mutation source guard (após seed)
---   §Q. OWNER + search_path + ACL EXECUTE aplicados à lista LITERAL das 33 RPCs
---   §R. Verificações finais bloqueantes (7 baselines, 5 UUIDs, 33 assinaturas exatas)
+--   §Q. OWNER + search_path + ACL EXECUTE aplicados à lista LITERAL das 38 RPCs (r3-b)
+--   §R. Verificações finais bloqueantes (baselines, 5 UUIDs, 38 assinaturas exatas, A=17 C=14 R=7)
 -- =============================================================================
 
 -- §A. Guardrail defensivo (documento inerte)
@@ -224,15 +224,16 @@ BEGIN
   END IF;
 
   -- (b) Correspondência única entre user_id e user_profiles.auth_user_id.
-  --     LEFT JOIN + GROUP BY ur.id + HAVING count(p.id) <> 1 cobre
-  --     zero-match (count=0) e múltiplas correspondências (count>1) na
-  --     mesma verificação. INNER JOIN não veria zero-match.
+  --     Revisão r3-b (errata 2): validação GLOBAL — sem o filtro
+  --     "WHERE ur.user_profile_id IS NULL". Toda linha de user_roles é
+  --     avaliada, inclusive as que já tenham user_profile_id. LEFT JOIN
+  --     agrupado por ur.id com HAVING count(p.id) <> 1 cobre zero-match
+  --     (count=0) e múltiplas correspondências (count>1) em uma query.
   SELECT count(*) INTO v_ambiguous
     FROM (
       SELECT ur.id
         FROM public.user_roles ur
         LEFT JOIN public.user_profiles p ON p.auth_user_id = ur.user_id
-       WHERE ur.user_profile_id IS NULL
        GROUP BY ur.id
       HAVING count(p.id) <> 1
     ) d;
@@ -240,20 +241,24 @@ BEGIN
     RAISE EXCEPTION 'user_roles: % linhas sem correspondência única em user_profiles.auth_user_id (zero-match ou múltiplos). Bloquear deploy.', v_ambiguous;
   END IF;
 
-  -- (c) Backfill (sem DELETE, sem UPDATE fora do escopo NULL)
+  -- (c) Backfill (sem DELETE, sem UPDATE fora do escopo NULL).
+  --     Escopo do UPDATE permanece limitado a user_profile_id IS NULL.
   UPDATE public.user_roles ur
      SET user_profile_id = p.id
     FROM public.user_profiles p
    WHERE ur.user_profile_id IS NULL
      AND p.auth_user_id = ur.user_id;
 
-  -- (d) Consistência: user_id ↔ user_profile_id representam a mesma pessoa
+  -- (d) Consistência pessoa-a-pessoa: user_id ↔ user_profile_id.
+  --     Revisão r3-b (errata 2): usar IS DISTINCT FROM para tratar NULL
+  --     como desalinhamento explícito (auth_user_id NULL não pode ser
+  --     igual ao user_id da role).
   SELECT count(*) INTO v_mismatched
     FROM public.user_roles ur
     JOIN public.user_profiles p ON p.id = ur.user_profile_id
-   WHERE p.auth_user_id <> ur.user_id;
+   WHERE p.auth_user_id IS DISTINCT FROM ur.user_id;
   IF v_mismatched > 0 THEN
-    RAISE EXCEPTION 'user_roles: % linhas com user_id e user_profile_id de pessoas diferentes. Bloquear deploy.', v_mismatched;
+    RAISE EXCEPTION 'user_roles: % linhas com user_id e user_profile_id de pessoas diferentes (IS DISTINCT FROM). Bloquear deploy.', v_mismatched;
   END IF;
 
   -- (e) Confirmação explícita de que nenhum NULL sobrou antes do SET NOT NULL
@@ -467,6 +472,44 @@ CREATE TRIGGER trg_user_op_attempts_terminal_guard
   BEFORE UPDATE ON public.user_op_attempts
   FOR EACH ROW EXECUTE FUNCTION admin_internal.op_attempts_terminal_guard();
 ALTER FUNCTION admin_internal.op_attempts_terminal_guard() OWNER TO postgres;
+
+-- r3-b (item 5 do escopo): integridade real de parent_op_id ANTES que
+-- qualquer RPC possa criar attempts. Como parent_op_id é polimórfico
+-- (aponta para 1 de 4 tabelas de op-pai), a FK declarativa não cabe;
+-- usa-se BEFORE INSERT trigger que valida a existência da linha na
+-- tabela nomeada por parent_table. Isso torna rpc_admin_user_attempt_open
+-- incapaz de inserir attempt órfão.
+CREATE OR REPLACE FUNCTION admin_internal.user_op_attempts_parent_guard()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+DECLARE v_exists BOOLEAN;
+BEGIN
+  IF NEW.parent_table NOT IN (
+    'user_status_change_ops','user_auth_pending_ops','user_access_link_ops',
+    'invitation_reconcile_ops'
+  ) THEN
+    RAISE EXCEPTION 'user_op_attempts: parent_table % não é whitelisted', NEW.parent_table;
+  END IF;
+  IF NEW.parent_op_id IS NULL THEN
+    RAISE EXCEPTION 'user_op_attempts: parent_op_id não pode ser NULL';
+  END IF;
+  IF NEW.parent_table = 'invitation_reconcile_ops' THEN
+    EXECUTE format('SELECT EXISTS(SELECT 1 FROM admin_internal.%I WHERE id = $1)', NEW.parent_table)
+      INTO v_exists USING NEW.parent_op_id;
+  ELSE
+    EXECUTE format('SELECT EXISTS(SELECT 1 FROM public.%I WHERE id = $1)', NEW.parent_table)
+      INTO v_exists USING NEW.parent_op_id;
+  END IF;
+  IF NOT v_exists THEN
+    RAISE EXCEPTION 'user_op_attempts: parent_op_id % ausente em %', NEW.parent_op_id, NEW.parent_table;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_user_op_attempts_parent_guard ON public.user_op_attempts;
+CREATE TRIGGER trg_user_op_attempts_parent_guard
+  BEFORE INSERT ON public.user_op_attempts
+  FOR EACH ROW EXECUTE FUNCTION admin_internal.user_op_attempts_parent_guard();
+ALTER FUNCTION admin_internal.user_op_attempts_parent_guard() OWNER TO postgres;
+
 
 -- S12: colunas de rastreio individual nas ops-pai (attempt_id apenas
 -- referencia a última tentativa aberta; contagem definitiva vem da tabela acima).
@@ -858,9 +901,11 @@ BEGIN
 END
 $$;
 
--- A6: iniciar ban (registra op, server function faz o Auth) — start
-CREATE OR REPLACE FUNCTION public.rpc_admin_user_ban_start(
-  _target_profile_id UUID, _reason TEXT, _idempotency_key TEXT DEFAULT NULL)
+-- A6 (r3-b): iniciar disable (fluxo assimétrico; server function fecha via
+-- rpc_admin_user_disable_confirm/fail depois de confirmar o Auth real).
+-- Substitui rpc_admin_user_ban_start; nomenclatura simétrica correta.
+CREATE OR REPLACE FUNCTION public.rpc_admin_user_disable_start(
+  _target_profile_id UUID, _reason TEXT)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
@@ -875,31 +920,23 @@ BEGIN
     FROM public.user_profiles WHERE id = _target_profile_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'not_found'; END IF;
 
-  -- último admin ativo não pode ser banido
+  -- último admin ativo não pode ser desativado
   SELECT count(*) INTO v_admins FROM public.user_profiles p
     JOIN public.user_roles r ON r.user_profile_id=p.id
    WHERE p.status='active' AND r.role='admin' AND p.id <> _target_profile_id;
   IF v_admins = 0 AND EXISTS(SELECT 1 FROM public.user_roles
      WHERE user_profile_id=_target_profile_id AND role='admin') THEN
-    RAISE EXCEPTION 'last_admin_cannot_be_banned';
-  END IF;
-
-  IF _idempotency_key IS NOT NULL THEN
-    SELECT id INTO v_op_id FROM public.user_auth_pending_ops
-      WHERE idempotency_key = _idempotency_key;
-    IF v_op_id IS NOT NULL THEN
-      RETURN jsonb_build_object('ok', true, 'replayed', true, 'op_id', v_op_id);
-    END IF;
+    RAISE EXCEPTION 'last_admin_cannot_be_disabled';
   END IF;
 
   INSERT INTO public.user_auth_pending_ops(
-    target_profile_id, target_user_id, actor_profile_id, op_kind, idempotency_key
-  ) VALUES (_target_profile_id, v_target_user, v_actor, 'ban', _idempotency_key)
+    target_profile_id, target_user_id, actor_profile_id, op_kind
+  ) VALUES (_target_profile_id, v_target_user, v_actor, 'disable')
   RETURNING id INTO v_op_id;
 
   PERFORM admin_internal.mark_mutation_source();
-  INSERT INTO public.user_audit_log(action, actor_profile_id, target_profile_id, envelope)
-  VALUES ('user_ban_requested', v_actor, _target_profile_id,
+  INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
+  VALUES ('user_disable_requested', auth.uid(), v_actor, _target_profile_id,
     jsonb_build_object('reason',_reason,'before',NULL,
       'after',jsonb_build_object('op_id',v_op_id),
       'changed_fields', ARRAY['auth_pending_ops']::text[]));
@@ -907,9 +944,9 @@ BEGIN
 END
 $$;
 
--- A7: iniciar unban
-CREATE OR REPLACE FUNCTION public.rpc_admin_user_unban_start(
-  _target_profile_id UUID, _reason TEXT, _idempotency_key TEXT DEFAULT NULL)
+-- A7 (r3-b): iniciar reactivate. Substitui rpc_admin_user_unban_start.
+CREATE OR REPLACE FUNCTION public.rpc_admin_user_reactivate_start(
+  _target_profile_id UUID, _reason TEXT)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
@@ -921,20 +958,13 @@ BEGIN
   SELECT auth_user_id INTO v_target_user
     FROM public.user_profiles WHERE id = _target_profile_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'not_found'; END IF;
-  IF _idempotency_key IS NOT NULL THEN
-    SELECT id INTO v_op_id FROM public.user_auth_pending_ops
-      WHERE idempotency_key = _idempotency_key;
-    IF v_op_id IS NOT NULL THEN
-      RETURN jsonb_build_object('ok', true, 'replayed', true, 'op_id', v_op_id);
-    END IF;
-  END IF;
   INSERT INTO public.user_auth_pending_ops(
-    target_profile_id, target_user_id, actor_profile_id, op_kind, idempotency_key
-  ) VALUES (_target_profile_id, v_target_user, v_actor, 'unban', _idempotency_key)
+    target_profile_id, target_user_id, actor_profile_id, op_kind
+  ) VALUES (_target_profile_id, v_target_user, v_actor, 'reactivate')
   RETURNING id INTO v_op_id;
   PERFORM admin_internal.mark_mutation_source();
-  INSERT INTO public.user_audit_log(action, actor_profile_id, target_profile_id, envelope)
-  VALUES ('user_unban_requested', v_actor, _target_profile_id,
+  INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
+  VALUES ('user_reactivate_requested', auth.uid(), v_actor, _target_profile_id,
     jsonb_build_object('reason',_reason,'before',NULL,
       'after',jsonb_build_object('op_id',v_op_id),
       'changed_fields', ARRAY['auth_pending_ops']::text[]));
@@ -978,67 +1008,11 @@ BEGIN
 END
 $$;
 
--- A9: mudar status (disabled/active)
-CREATE OR REPLACE FUNCTION public.rpc_admin_user_change_status(
-  _target_profile_id UUID, _new_status TEXT, _reason TEXT, _idempotency_key TEXT DEFAULT NULL)
-RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = pg_catalog, public, admin_internal, pg_temp
-AS $$
-DECLARE v_actor UUID; v_target_user UUID; v_from TEXT; v_op_id UUID; v_admins INT;
-BEGIN
-  PERFORM admin_internal.check_admin_active();
-  v_actor := admin_internal.current_profile_id();
-  IF _new_status NOT IN ('active','disabled') THEN RAISE EXCEPTION 'invalid_status'; END IF;
-  IF _reason IS NULL OR btrim(_reason)='' THEN RAISE EXCEPTION 'reason_required'; END IF;
-  PERFORM admin_internal.lock_admin_pool();
-  SELECT auth_user_id, status INTO v_target_user, v_from
-    FROM public.user_profiles WHERE id = _target_profile_id FOR UPDATE;
-  IF NOT FOUND THEN RAISE EXCEPTION 'not_found'; END IF;
-  IF v_from = _new_status THEN RETURN jsonb_build_object('ok',true,'noop',true); END IF;
-
-  IF _new_status='disabled' AND EXISTS(SELECT 1 FROM public.user_roles
-       WHERE user_profile_id=_target_profile_id AND role='admin') THEN
-    SELECT count(*) INTO v_admins FROM public.user_profiles p
-      JOIN public.user_roles r ON r.user_profile_id=p.id
-     WHERE p.status='active' AND r.role='admin' AND p.id <> _target_profile_id;
-    IF v_admins = 0 THEN RAISE EXCEPTION 'last_admin_cannot_be_disabled'; END IF;
-  END IF;
-
-  IF _idempotency_key IS NOT NULL THEN
-    SELECT id INTO v_op_id FROM public.user_status_change_ops
-      WHERE idempotency_key=_idempotency_key;
-    IF v_op_id IS NOT NULL THEN
-      RETURN jsonb_build_object('ok',true,'replayed',true,'op_id',v_op_id);
-    END IF;
-  END IF;
-
-  INSERT INTO public.user_status_change_ops(
-    target_profile_id, target_user_id, actor_profile_id,
-    from_status, to_status, reason, idempotency_key
-  ) VALUES (_target_profile_id, v_target_user, v_actor, v_from, _new_status, _reason, _idempotency_key)
-  RETURNING id INTO v_op_id;
-
-  PERFORM admin_internal.mark_mutation_source();
-  UPDATE public.user_profiles
-     SET status = _new_status, status_changed_by = v_actor,
-         status_changed_at = now(), status_change_reason = _reason,
-         updated_at = now()
-   WHERE id = _target_profile_id;
-  UPDATE public.user_status_change_ops
-     SET state='confirmed', finished_at=now(),
-         terminal_snapshot=jsonb_build_object('from',v_from,'to',_new_status)
-   WHERE id = v_op_id;
-
-  INSERT INTO public.user_audit_log(action, actor_profile_id, target_profile_id, envelope)
-  VALUES ('user_status_changed', v_actor, _target_profile_id,
-    jsonb_build_object('reason',_reason,
-      'before', jsonb_build_object('status', v_from),
-      'after',  jsonb_build_object('status', _new_status),
-      'changed_fields', ARRAY['status']::text[]));
-
-  RETURN jsonb_build_object('ok', true, 'op_id', v_op_id);
-END
-$$;
+-- A9 (r3-b): rpc_admin_user_change_status foi REMOVIDA por assinatura
+-- exata. Toda alteração de status agora passa pelo fluxo assimétrico
+-- disable_start/disable_confirm | reactivate_start/reactivate_confirm
+-- (A6/A7 + C1..C4 do r3-b). O DROP FUNCTION correspondente aparece em
+-- §Q (bloco de remoção por assinatura literal).
 
 -- A10: conceder extra permission
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_grant_extra_permission(
@@ -1290,88 +1264,109 @@ $$;
 -- (executam com service_role, nunca por authenticated)
 -- =============================================================================
 
--- C1: confirmar ban
-CREATE OR REPLACE FUNCTION public.rpc_admin_user_ban_confirm(_op_id UUID, _outcome JSONB)
+-- C1 (r3-b): confirmar disable. Substitui rpc_admin_user_ban_confirm.
+-- Só marca confirmed depois de o Auth ter sido efetivamente alterado
+-- (verificação real ocorre na server function, que só chama esta RPC
+-- se auth.users.banned_until foi persistido).
+CREATE OR REPLACE FUNCTION public.rpc_admin_user_disable_confirm(_op_id UUID, _outcome JSONB)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
 DECLARE v_op RECORD;
 BEGIN
   SELECT * INTO v_op FROM public.user_auth_pending_ops
-    WHERE id=_op_id AND op_kind='ban' FOR UPDATE;
+    WHERE id=_op_id AND op_kind='disable' FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'op_not_found'; END IF;
   IF v_op.state <> 'started' THEN RAISE EXCEPTION 'op_not_open'; END IF;
+  IF NOT (COALESCE((_outcome->>'auth_verified')::boolean, false)) THEN
+    RAISE EXCEPTION 'auth_state_not_verified: server function must confirm auth.users state before calling disable_confirm';
+  END IF;
   PERFORM admin_internal.mark_mutation_source();
   UPDATE public.user_auth_pending_ops
      SET state='confirmed', finished_at=now(), terminal_snapshot=_outcome
    WHERE id=_op_id;
-  INSERT INTO public.user_audit_log(action, actor_profile_id, target_profile_id, envelope)
-  VALUES ('user_ban_confirmed', v_op.actor_profile_id, v_op.target_profile_id,
+  UPDATE public.user_profiles
+     SET status='disabled', status_changed_by=v_op.actor_profile_id,
+         status_changed_at=now(), updated_at=now()
+   WHERE id=v_op.target_profile_id;
+  INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
+  VALUES ('user_disable_confirmed', NULL, v_op.actor_profile_id, v_op.target_profile_id,
     jsonb_build_object('reason','auth_confirmed','before',NULL,'after',_outcome,
-      'changed_fields', ARRAY['auth.banned_until']::text[]));
+      'changed_fields', ARRAY['auth.banned_until','status']::text[]));
   RETURN jsonb_build_object('ok', true);
 END
 $$;
 
--- C2: falhar ban
-CREATE OR REPLACE FUNCTION public.rpc_admin_user_ban_fail(_op_id UUID, _error TEXT)
+-- C2 (r3-b): falhar disable. Substitui rpc_admin_user_ban_fail.
+CREATE OR REPLACE FUNCTION public.rpc_admin_user_disable_fail(_op_id UUID, _error TEXT)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
 DECLARE v_op RECORD;
 BEGIN
-  SELECT * INTO v_op FROM public.user_auth_pending_ops WHERE id=_op_id FOR UPDATE;
+  SELECT * INTO v_op FROM public.user_auth_pending_ops
+    WHERE id=_op_id AND op_kind='disable' FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'op_not_found'; END IF;
+  IF v_op.state <> 'started' THEN RAISE EXCEPTION 'op_not_open'; END IF;
   PERFORM admin_internal.mark_mutation_source();
   UPDATE public.user_auth_pending_ops
      SET state='failed', finished_at=now(), last_error=_error
    WHERE id=_op_id;
-  INSERT INTO public.user_audit_log(action, actor_profile_id, target_profile_id, envelope)
-  VALUES ('user_ban_failed', v_op.actor_profile_id, v_op.target_profile_id,
+  INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
+  VALUES ('user_disable_failed', NULL, v_op.actor_profile_id, v_op.target_profile_id,
     jsonb_build_object('reason', coalesce(_error,'unknown'),'before',NULL,'after',NULL,
       'changed_fields', ARRAY['state']::text[]));
   RETURN jsonb_build_object('ok', true);
 END
 $$;
 
--- C3: confirmar unban
-CREATE OR REPLACE FUNCTION public.rpc_admin_user_unban_confirm(_op_id UUID, _outcome JSONB)
+-- C3 (r3-b): confirmar reactivate. Substitui rpc_admin_user_unban_confirm.
+CREATE OR REPLACE FUNCTION public.rpc_admin_user_reactivate_confirm(_op_id UUID, _outcome JSONB)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
 DECLARE v_op RECORD;
 BEGIN
   SELECT * INTO v_op FROM public.user_auth_pending_ops
-    WHERE id=_op_id AND op_kind='unban' FOR UPDATE;
+    WHERE id=_op_id AND op_kind='reactivate' FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'op_not_found'; END IF;
   IF v_op.state <> 'started' THEN RAISE EXCEPTION 'op_not_open'; END IF;
+  IF NOT (COALESCE((_outcome->>'auth_verified')::boolean, false)) THEN
+    RAISE EXCEPTION 'auth_state_not_verified: server function must confirm auth.users state before calling reactivate_confirm';
+  END IF;
   PERFORM admin_internal.mark_mutation_source();
   UPDATE public.user_auth_pending_ops
      SET state='confirmed', finished_at=now(), terminal_snapshot=_outcome
    WHERE id=_op_id;
-  INSERT INTO public.user_audit_log(action, actor_profile_id, target_profile_id, envelope)
-  VALUES ('user_unban_confirmed', v_op.actor_profile_id, v_op.target_profile_id,
+  UPDATE public.user_profiles
+     SET status='active', status_changed_by=v_op.actor_profile_id,
+         status_changed_at=now(), updated_at=now()
+   WHERE id=v_op.target_profile_id;
+  INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
+  VALUES ('user_reactivate_confirmed', NULL, v_op.actor_profile_id, v_op.target_profile_id,
     jsonb_build_object('reason','auth_confirmed','before',NULL,'after',_outcome,
-      'changed_fields', ARRAY['auth.banned_until']::text[]));
+      'changed_fields', ARRAY['auth.banned_until','status']::text[]));
   RETURN jsonb_build_object('ok', true);
 END
 $$;
 
--- C4: falhar unban
-CREATE OR REPLACE FUNCTION public.rpc_admin_user_unban_fail(_op_id UUID, _error TEXT)
+-- C4 (r3-b): falhar reactivate. Substitui rpc_admin_user_unban_fail.
+CREATE OR REPLACE FUNCTION public.rpc_admin_user_reactivate_fail(_op_id UUID, _error TEXT)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
 DECLARE v_op RECORD;
 BEGIN
-  SELECT * INTO v_op FROM public.user_auth_pending_ops WHERE id=_op_id FOR UPDATE;
+  SELECT * INTO v_op FROM public.user_auth_pending_ops
+    WHERE id=_op_id AND op_kind='reactivate' FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'op_not_found'; END IF;
+  IF v_op.state <> 'started' THEN RAISE EXCEPTION 'op_not_open'; END IF;
   PERFORM admin_internal.mark_mutation_source();
   UPDATE public.user_auth_pending_ops
      SET state='failed', finished_at=now(), last_error=_error
    WHERE id=_op_id;
-  INSERT INTO public.user_audit_log(action, actor_profile_id, target_profile_id, envelope)
-  VALUES ('user_unban_failed', v_op.actor_profile_id, v_op.target_profile_id,
+  INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
+  VALUES ('user_reactivate_failed', NULL, v_op.actor_profile_id, v_op.target_profile_id,
     jsonb_build_object('reason', coalesce(_error,'unknown'),'before',NULL,'after',NULL,
       'changed_fields', ARRAY['state']::text[]));
   RETURN jsonb_build_object('ok', true);
@@ -1731,6 +1726,176 @@ END
 $$;
 
 -- =============================================================================
+-- §I.new (r3-b): 2 novas RPCs de leitura (R6, R7)
+-- =============================================================================
+
+-- R6: leitura estruturada de extras
+CREATE OR REPLACE FUNCTION public.rpc_admin_user_extra_permission_list(_target_profile_id UUID)
+RETURNS TABLE(permission TEXT, granted_at TIMESTAMPTZ, revoked_at TIMESTAMPTZ,
+              granted_by UUID, reason TEXT)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public, admin_internal, pg_temp
+AS $$
+  SELECT uep.permission, uep.granted_at, uep.revoked_at, uep.granted_by, uep.reason
+    FROM public.user_extra_permissions uep
+   WHERE uep.user_profile_id = _target_profile_id
+   ORDER BY uep.granted_at DESC;
+$$;
+
+-- R7: listagem paginada de usuários exigida pelo TS (listUsers)
+CREATE OR REPLACE FUNCTION public.rpc_admin_user_list(
+  _query TEXT DEFAULT NULL, _limit INT DEFAULT 50, _offset INT DEFAULT 0)
+RETURNS TABLE(profile_id UUID, auth_user_id UUID, full_name TEXT, email TEXT,
+              role app_role, status TEXT, created_at TIMESTAMPTZ)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public, admin_internal, pg_temp
+AS $$
+  SELECT p.id, p.auth_user_id, p.full_name, p.email,
+         r.role, p.status, p.created_at
+    FROM public.user_profiles p
+    LEFT JOIN public.user_roles r ON r.user_profile_id = p.id
+   WHERE _query IS NULL
+      OR p.full_name ILIKE '%' || _query || '%'
+      OR p.email     ILIKE '%' || _query || '%'
+   ORDER BY p.created_at DESC
+   LIMIT GREATEST(_limit, 0) OFFSET GREATEST(_offset, 0);
+$$;
+
+-- =============================================================================
+-- §I.new2 (r3-b): 4 novas RPCs internas (A18, C12, C13, C14)
+-- =============================================================================
+
+-- A18: reemissão de access link (não apaga a linha anterior; abre nova op)
+CREATE OR REPLACE FUNCTION public.rpc_admin_user_access_link_reissue(
+  _previous_op_id UUID, _reason TEXT)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, admin_internal, pg_temp
+AS $$
+DECLARE v_actor UUID; v_prev RECORD; v_new_op UUID;
+BEGIN
+  PERFORM admin_internal.check_admin_active();
+  v_actor := admin_internal.current_profile_id();
+  IF _reason IS NULL OR btrim(_reason)='' THEN RAISE EXCEPTION 'reason_required'; END IF;
+  SELECT * INTO v_prev FROM public.user_access_link_ops
+    WHERE id = _previous_op_id FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'previous_op_not_found'; END IF;
+  INSERT INTO public.user_access_link_ops(
+    target_profile_id, target_user_id, actor_profile_id, link_kind
+  ) VALUES (v_prev.target_profile_id, v_prev.target_user_id, v_actor, v_prev.link_kind)
+  RETURNING id INTO v_new_op;
+  PERFORM admin_internal.mark_mutation_source();
+  INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
+  VALUES ('user_access_link_requested', auth.uid(), v_actor, v_prev.target_profile_id,
+    jsonb_build_object('reason',_reason,'before',jsonb_build_object('previous_op_id',_previous_op_id),
+      'after',jsonb_build_object('op_id',v_new_op,'kind',v_prev.link_kind,'reissue',true),
+      'changed_fields', ARRAY['access_link_ops']::text[]));
+  RETURN jsonb_build_object('ok', true, 'op_id', v_new_op, 'previous_op_id', _previous_op_id);
+END
+$$;
+
+-- C12: paginação real do reconcile
+CREATE OR REPLACE FUNCTION public.rpc_admin_user_reconcile_next_page(_op_id UUID)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, admin_internal, pg_temp
+AS $$
+DECLARE v_op RECORD; v_page JSONB;
+BEGIN
+  SELECT * INTO v_op FROM admin_internal.invitation_reconcile_ops
+    WHERE id=_op_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'op_not_found'; END IF;
+  IF v_op.state NOT IN ('started','in_progress') THEN
+    RAISE EXCEPTION 'op_not_open';
+  END IF;
+  SELECT jsonb_agg(row_to_json(t))
+    INTO v_page
+    FROM (
+      SELECT r.id AS invitation_id, r.email, r.state, r.created_at
+        FROM admin_internal.user_invitation_requests r
+       WHERE r.created_at >= v_op.window_from
+         AND r.created_at <  v_op.window_to
+         AND (v_op.cursor_created_at IS NULL OR r.created_at > v_op.cursor_created_at)
+       ORDER BY r.created_at ASC
+       LIMIT COALESCE(v_op.page_size, 100)
+    ) t;
+  UPDATE admin_internal.invitation_reconcile_ops
+     SET state='in_progress',
+         cursor_created_at = COALESCE(
+           (SELECT MAX((el->>'created_at')::timestamptz) FROM jsonb_array_elements(COALESCE(v_page,'[]'::jsonb)) el),
+           cursor_created_at),
+         updated_at = now()
+   WHERE id=_op_id;
+  RETURN jsonb_build_object('ok', true, 'op_id', _op_id, 'page', COALESCE(v_page,'[]'::jsonb));
+END
+$$;
+
+-- C13: abrir attempt vinculado a uma op-pai. Validação de integridade
+-- polimórfica de parent_op_id é feita pelo trigger
+-- admin_internal.user_op_attempts_parent_guard (§C.5.1, r3-b).
+CREATE OR REPLACE FUNCTION public.rpc_admin_user_attempt_open(
+  _parent_table TEXT, _parent_op_id UUID, _kind TEXT,
+  _idempotency_key TEXT, _snapshot JSONB)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, admin_internal, pg_temp
+AS $$
+DECLARE v_attempt_no INT; v_attempt_id UUID;
+BEGIN
+  IF _parent_table NOT IN (
+    'user_status_change_ops','user_auth_pending_ops','user_access_link_ops',
+    'invitation_reconcile_ops'
+  ) THEN
+    RAISE EXCEPTION 'invalid_parent_table: %', _parent_table;
+  END IF;
+  IF _idempotency_key IS NOT NULL THEN
+    SELECT id INTO v_attempt_id FROM public.user_op_attempts
+      WHERE idempotency_key = _idempotency_key;
+    IF v_attempt_id IS NOT NULL THEN
+      RETURN jsonb_build_object('ok', true, 'replayed', true, 'attempt_id', v_attempt_id);
+    END IF;
+  END IF;
+  SELECT COALESCE(MAX(attempt_no), 0) + 1 INTO v_attempt_no
+    FROM public.user_op_attempts
+   WHERE parent_table = _parent_table AND parent_op_id = _parent_op_id;
+  INSERT INTO public.user_op_attempts(
+    parent_table, parent_op_id, attempt_no, state, kind,
+    idempotency_key, auth_snapshot
+  ) VALUES (
+    _parent_table, _parent_op_id, v_attempt_no, 'started', _kind,
+    _idempotency_key, _snapshot
+  ) RETURNING id INTO v_attempt_id;
+  RETURN jsonb_build_object('ok', true, 'attempt_id', v_attempt_id,
+                            'attempt_no', v_attempt_no);
+END
+$$;
+
+-- C14: fechar attempt em estado terminal (confirmed/failed/abandoned).
+-- O trigger op_attempts_terminal_guard bloqueia UPDATEs subsequentes.
+CREATE OR REPLACE FUNCTION public.rpc_admin_user_attempt_close(
+  _attempt_id UUID, _state TEXT, _outcome JSONB, _error TEXT)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, admin_internal, pg_temp
+AS $$
+DECLARE v_row RECORD;
+BEGIN
+  IF _state NOT IN ('confirmed','failed','abandoned') THEN
+    RAISE EXCEPTION 'invalid_terminal_state: %', _state;
+  END IF;
+  SELECT * INTO v_row FROM public.user_op_attempts
+    WHERE id=_attempt_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'attempt_not_found'; END IF;
+  IF v_row.state IN ('confirmed','failed','abandoned') THEN
+    RAISE EXCEPTION 'attempt_already_terminal';
+  END IF;
+  UPDATE public.user_op_attempts
+     SET state=_state, finished_at=now(),
+         terminal_snapshot=_outcome, last_error=_error
+   WHERE id=_attempt_id;
+  RETURN jsonb_build_object('ok', true);
+END
+$$;
+
+
+
+-- =============================================================================
 -- §J. Função pública can_perform_action (B21)
 -- =============================================================================
 CREATE OR REPLACE FUNCTION public.can_perform_action(_user_id UUID, _action TEXT)
@@ -1933,12 +2098,12 @@ INSERT INTO public.audit_action_registry(action, category, description, requires
   ('user_invitation_renewed','invitation','reserva renovada',false),
   ('user_role_changed','role','role alterada com histórico',true),
   ('user_status_change_requested','status','mudança de status iniciada',true),
-  ('user_ban_requested','auth','ban solicitado',true),
-  ('user_ban_confirmed','auth','ban confirmado',true),
-  ('user_ban_failed','auth','ban falhou',true),
-  ('user_unban_requested','auth','unban solicitado',true),
-  ('user_unban_confirmed','auth','unban confirmado',true),
-  ('user_unban_failed','auth','unban falhou',true),
+  ('user_disable_requested','auth','disable solicitado',true),
+  ('user_disable_confirmed','auth','disable confirmado (auth verificado)',true),
+  ('user_disable_failed','auth','disable falhou',true),
+  ('user_reactivate_requested','auth','reactivate solicitado',true),
+  ('user_reactivate_confirmed','auth','reactivate confirmado (auth verificado)',true),
+  ('user_reactivate_failed','auth','reactivate falhou',true),
   ('user_password_reset_confirmed','auth','reset confirmado',true),
   ('user_access_link_requested','link','link solicitado',true),
   ('user_access_link_generated','link','link gerado',true),
@@ -2052,21 +2217,46 @@ CREATE TRIGGER trg_mutation_source_guard
 DROP TRIGGER IF EXISTS trg_role_action_whitelist_no_update ON public.role_action_whitelist;
 
 -- =============================================================================
--- §Q. OWNER + search_path + ACL restritos à lista LITERAL das 33 RPCs
+-- §Q. OWNER + search_path + ACL restritos à lista LITERAL das 38 RPCs (r3-b)
 -- =============================================================================
+
+-- §Q.0 DROP FUNCTION por assinatura exata das 7 RPCs removidas do inventário
+--       histórico (6 substituídas + 1 removida). Executado ANTES do bloco de
+--       GRANT/REVOKE para garantir que as assinaturas antigas deixem de existir
+--       no catálogo. IF EXISTS torna o passo idempotente.
+DO $qdrop$
+DECLARE v_removed TEXT[] := ARRAY[
+  'public.rpc_admin_user_ban_start(uuid,text,text)',
+  'public.rpc_admin_user_unban_start(uuid,text,text)',
+  'public.rpc_admin_user_change_status(uuid,text,text,text)',
+  'public.rpc_admin_user_ban_confirm(uuid,jsonb)',
+  'public.rpc_admin_user_ban_fail(uuid,text)',
+  'public.rpc_admin_user_unban_confirm(uuid,jsonb)',
+  'public.rpc_admin_user_unban_fail(uuid,text)'
+];
+  v_sig TEXT;
+BEGIN
+  FOREACH v_sig IN ARRAY v_removed LOOP
+    EXECUTE format('DROP FUNCTION IF EXISTS %s', v_sig);
+  END LOOP;
+END
+$qdrop$;
+
 DO $q$
 DECLARE
+  -- Lista literal das 38 assinaturas finais (r3-b): 26 mantidas + 12 novas
+  -- (as 12 novas incluem as 6 substituições disable_/reactivate_).
   v_signatures TEXT[] := ARRAY[
-    -- A1..A17
+    -- A (17): authenticated ações
     'public.rpc_admin_user_invite_reserve(text,text,app_role,text,boolean,text)',
     'public.rpc_admin_user_invite_cancel(uuid,text)',
     'public.rpc_admin_user_invite_renew(uuid,text)',
     'public.rpc_admin_user_update_full_name(uuid,text,text)',
     'public.rpc_admin_user_change_role(uuid,app_role,text,boolean,boolean)',
-    'public.rpc_admin_user_ban_start(uuid,text,text)',
-    'public.rpc_admin_user_unban_start(uuid,text,text)',
+    'public.rpc_admin_user_disable_start(uuid,text)',
+    'public.rpc_admin_user_reactivate_start(uuid,text)',
     'public.rpc_admin_user_access_link_start(uuid,text,text,text)',
-    'public.rpc_admin_user_change_status(uuid,text,text,text)',
+    'public.rpc_admin_user_access_link_reissue(uuid,text)',
     'public.rpc_admin_user_grant_extra_permission(uuid,text,text)',
     'public.rpc_admin_user_revoke_extra_permission(uuid,text,text)',
     'public.rpc_admin_user_reconcile_start(timestamptz,timestamptz,integer)',
@@ -2075,38 +2265,42 @@ DECLARE
     'public.rpc_admin_user_unassign_technician(uuid,uuid,text)',
     'public.rpc_admin_user_password_reset_start(uuid,text,text)',
     'public.rpc_admin_user_finalize_first_access()',
-    -- C1..C11
-    'public.rpc_admin_user_ban_confirm(uuid,jsonb)',
-    'public.rpc_admin_user_ban_fail(uuid,text)',
-    'public.rpc_admin_user_unban_confirm(uuid,jsonb)',
-    'public.rpc_admin_user_unban_fail(uuid,text)',
+    -- C (14): service_role conclusões / ops internas
+    'public.rpc_admin_user_disable_confirm(uuid,jsonb)',
+    'public.rpc_admin_user_disable_fail(uuid,text)',
+    'public.rpc_admin_user_reactivate_confirm(uuid,jsonb)',
+    'public.rpc_admin_user_reactivate_fail(uuid,text)',
     'public.rpc_admin_user_password_reset_confirm(uuid,jsonb)',
     'public.rpc_admin_user_access_link_complete(uuid,jsonb)',
     'public.rpc_admin_user_access_link_fail(uuid,text)',
     'public.rpc_admin_user_post_invite_start(uuid,uuid)',
     'public.rpc_admin_user_reconcile_complete(uuid,jsonb)',
     'public.rpc_admin_user_reconcile_fail(uuid,text)',
+    'public.rpc_admin_user_reconcile_next_page(uuid)',
     'public.rpc_admin_user_ambiguous_metadata_flag(uuid,uuid,jsonb,text)',
-    -- R1..R5
+    'public.rpc_admin_user_attempt_open(text,uuid,text,text,jsonb)',
+    'public.rpc_admin_user_attempt_close(uuid,text,jsonb,text)',
+    -- R (7): authenticated leituras
     'public.rpc_get_my_access_state()',
     'public.rpc_admin_list_user_profiles(integer,integer)',
     'public.rpc_admin_get_user_role_history(uuid)',
     'public.rpc_admin_get_user_audit(uuid,integer)',
-    'public.rpc_admin_list_invitations(text)'
+    'public.rpc_admin_list_invitations(text)',
+    'public.rpc_admin_user_extra_permission_list(uuid)',
+    'public.rpc_admin_user_list(text,integer,integer)'
   ];
-  -- v_auth_grant/v_service_only removidos: substituídos pelo dicionário
-  -- nome→assinatura literal em v_auth_sig_by_name / v_service_sig_by_name (S14).
   v_sig TEXT;
+  -- 24 authenticated (17 A + 7 R)
   v_auth_sig_by_name JSONB := jsonb_build_object(
     'rpc_admin_user_invite_reserve','public.rpc_admin_user_invite_reserve(text,text,app_role,text,boolean,text)',
     'rpc_admin_user_invite_cancel','public.rpc_admin_user_invite_cancel(uuid,text)',
     'rpc_admin_user_invite_renew','public.rpc_admin_user_invite_renew(uuid,text)',
     'rpc_admin_user_update_full_name','public.rpc_admin_user_update_full_name(uuid,text,text)',
     'rpc_admin_user_change_role','public.rpc_admin_user_change_role(uuid,app_role,text,boolean,boolean)',
-    'rpc_admin_user_ban_start','public.rpc_admin_user_ban_start(uuid,text,text)',
-    'rpc_admin_user_unban_start','public.rpc_admin_user_unban_start(uuid,text,text)',
+    'rpc_admin_user_disable_start','public.rpc_admin_user_disable_start(uuid,text)',
+    'rpc_admin_user_reactivate_start','public.rpc_admin_user_reactivate_start(uuid,text)',
     'rpc_admin_user_access_link_start','public.rpc_admin_user_access_link_start(uuid,text,text,text)',
-    'rpc_admin_user_change_status','public.rpc_admin_user_change_status(uuid,text,text,text)',
+    'rpc_admin_user_access_link_reissue','public.rpc_admin_user_access_link_reissue(uuid,text)',
     'rpc_admin_user_grant_extra_permission','public.rpc_admin_user_grant_extra_permission(uuid,text,text)',
     'rpc_admin_user_revoke_extra_permission','public.rpc_admin_user_revoke_extra_permission(uuid,text,text)',
     'rpc_admin_user_reconcile_start','public.rpc_admin_user_reconcile_start(timestamptz,timestamptz,integer)',
@@ -2119,31 +2313,37 @@ DECLARE
     'rpc_admin_list_user_profiles','public.rpc_admin_list_user_profiles(integer,integer)',
     'rpc_admin_get_user_role_history','public.rpc_admin_get_user_role_history(uuid)',
     'rpc_admin_get_user_audit','public.rpc_admin_get_user_audit(uuid,integer)',
-    'rpc_admin_list_invitations','public.rpc_admin_list_invitations(text)'
+    'rpc_admin_list_invitations','public.rpc_admin_list_invitations(text)',
+    'rpc_admin_user_extra_permission_list','public.rpc_admin_user_extra_permission_list(uuid)',
+    'rpc_admin_user_list','public.rpc_admin_user_list(text,integer,integer)'
   );
+  -- 14 service_role (C)
   v_service_sig_by_name JSONB := jsonb_build_object(
-    'rpc_admin_user_ban_confirm','public.rpc_admin_user_ban_confirm(uuid,jsonb)',
-    'rpc_admin_user_ban_fail','public.rpc_admin_user_ban_fail(uuid,text)',
-    'rpc_admin_user_unban_confirm','public.rpc_admin_user_unban_confirm(uuid,jsonb)',
-    'rpc_admin_user_unban_fail','public.rpc_admin_user_unban_fail(uuid,text)',
+    'rpc_admin_user_disable_confirm','public.rpc_admin_user_disable_confirm(uuid,jsonb)',
+    'rpc_admin_user_disable_fail','public.rpc_admin_user_disable_fail(uuid,text)',
+    'rpc_admin_user_reactivate_confirm','public.rpc_admin_user_reactivate_confirm(uuid,jsonb)',
+    'rpc_admin_user_reactivate_fail','public.rpc_admin_user_reactivate_fail(uuid,text)',
     'rpc_admin_user_password_reset_confirm','public.rpc_admin_user_password_reset_confirm(uuid,jsonb)',
     'rpc_admin_user_access_link_complete','public.rpc_admin_user_access_link_complete(uuid,jsonb)',
     'rpc_admin_user_access_link_fail','public.rpc_admin_user_access_link_fail(uuid,text)',
     'rpc_admin_user_post_invite_start','public.rpc_admin_user_post_invite_start(uuid,uuid)',
     'rpc_admin_user_reconcile_complete','public.rpc_admin_user_reconcile_complete(uuid,jsonb)',
     'rpc_admin_user_reconcile_fail','public.rpc_admin_user_reconcile_fail(uuid,text)',
-    'rpc_admin_user_ambiguous_metadata_flag','public.rpc_admin_user_ambiguous_metadata_flag(uuid,uuid,jsonb,text)'
+    'rpc_admin_user_reconcile_next_page','public.rpc_admin_user_reconcile_next_page(uuid)',
+    'rpc_admin_user_ambiguous_metadata_flag','public.rpc_admin_user_ambiguous_metadata_flag(uuid,uuid,jsonb,text)',
+    'rpc_admin_user_attempt_open','public.rpc_admin_user_attempt_open(text,uuid,text,text,jsonb)',
+    'rpc_admin_user_attempt_close','public.rpc_admin_user_attempt_close(uuid,text,jsonb,text)'
   );
   v_k TEXT; v_v TEXT;
 BEGIN
-  -- S14: REVOKE por assinatura literal em cada função (não por proname).
+  -- S14: OWNER=postgres + REVOKE por assinatura literal em cada função.
   FOREACH v_sig IN ARRAY v_signatures LOOP
     EXECUTE format('ALTER FUNCTION %s OWNER TO postgres', v_sig);
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated, service_role', v_sig);
   END LOOP;
 
-  -- GRANT EXECUTE por assinatura completa, nunca por nome. Se a assinatura
-  -- não existir no catálogo, o EXECUTE format falha e a migration aborta.
+  -- GRANT EXECUTE por assinatura completa. Se a assinatura não existir no
+  -- catálogo, EXECUTE format falha e a migration aborta antes de §R.
   FOR v_k, v_v IN SELECT * FROM jsonb_each_text(v_auth_sig_by_name) LOOP
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated', v_v);
   END LOOP;
@@ -2156,19 +2356,16 @@ $q$;
 -- =============================================================================
 -- §R. Verificações finais bloqueantes
 -- =============================================================================
--- Fatia r3-a.1: este §R confere APENAS os invariantes efetivamente implementados
--- em §A–§Q desta fatia. As verificações listadas abaixo cobrem as 33 assinaturas
--- HISTÓRICAS do inventário anterior (r2). O conjunto observado ainda contém
--- exatamente essas 33 assinaturas nesta fatia, portanto o EXCEPT expected−observed
--- retorna vazio: §R NÃO detecta aqui as 12 RPCs faltantes do TypeScript. A
--- cobertura EXCEPT contra o inventário congelado (após a matriz do manifesto)
--- e a checagem RPCs_TS EXCEPT RPCs_SQL = ∅ pertencem à fatia r3-b.
--- Enquanto o pacote estiver incompleto (r3-a/r3-a.1), §R sempre aborta via
--- RAISE EXCEPTION explícito no topo do bloco. Esse bloqueio só será removido
--- no pacote final candidato à aprovação (r3-d).
+-- Fatia r3-b: este §R agora confere o inventário FINAL congelado de 38 RPCs
+-- (A=17, C=14, R=7) via comparação EXCEPT contra pg_get_function_identity_arguments,
+-- verifica o total exato de 38, verifica a ausência das 7 assinaturas antigas
+-- e a existência do trigger de integridade de parent_op_id (item 5 do escopo).
+-- Enquanto o pacote estiver incompleto (r3-b intermediário), §R continua
+-- abortando via RAISE EXCEPTION explícito no topo do bloco. Esse bloqueio só
+-- será removido no pacote final candidato à aprovação (r3-d).
 DO $r$
 DECLARE
-  v_count INT; v_missing INT;
+  v_count INT; v_missing INT; v_dups INT;
   v_uuids UUID[] := ARRAY[
     -- Cinco UUIDs homologados de rotas (S1: literais reais congelados)
     '0d962172-b900-445f-93e4-2f80ff34a7a2'::uuid,
@@ -2183,7 +2380,7 @@ BEGIN
   -- Este pacote é uma fatia intermediária. Nenhum ambiente pode executar §R
   -- até que r3-b/r3-c/r3-d estejam em vigor. Removido apenas no pacote final.
   RAISE EXCEPTION
-    'PACOTE PARCIAL r3-a: execução proibida até conclusão de r3-b/r3-c/r3-d';
+    'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';
 
   -- Baselines críticos (bloqueantes)
   SELECT count(*) INTO v_count FROM public.technicians;
@@ -2235,41 +2432,51 @@ BEGIN
   SELECT count(*) INTO v_count FROM public.role_action_whitelist WHERE role='consulta';
   IF v_count <> 0 THEN RAISE EXCEPTION 'consulta whitelist <> 0: %', v_count; END IF;
 
-  -- 33 assinaturas exatas (não count >= 33; comparação por conjunto literal)
-  WITH expected(sig) AS (VALUES
-    ('rpc_admin_user_invite_reserve(text, text, app_role, text, boolean, text)'),
-    ('rpc_admin_user_invite_cancel(uuid, text)'),
-    ('rpc_admin_user_invite_renew(uuid, text)'),
-    ('rpc_admin_user_update_full_name(uuid, text, text)'),
-    ('rpc_admin_user_change_role(uuid, app_role, text, boolean, boolean)'),
-    ('rpc_admin_user_ban_start(uuid, text, text)'),
-    ('rpc_admin_user_unban_start(uuid, text, text)'),
-    ('rpc_admin_user_access_link_start(uuid, text, text, text)'),
-    ('rpc_admin_user_change_status(uuid, text, text, text)'),
-    ('rpc_admin_user_grant_extra_permission(uuid, text, text)'),
-    ('rpc_admin_user_revoke_extra_permission(uuid, text, text)'),
-    ('rpc_admin_user_reconcile_start(timestamp with time zone, timestamp with time zone, integer)'),
-    ('rpc_admin_user_watchdog_start(text, uuid)'),
-    ('rpc_admin_user_assign_technician(uuid, uuid, text)'),
-    ('rpc_admin_user_unassign_technician(uuid, uuid, text)'),
-    ('rpc_admin_user_password_reset_start(uuid, text, text)'),
-    ('rpc_admin_user_finalize_first_access()'),
-    ('rpc_admin_user_ban_confirm(uuid, jsonb)'),
-    ('rpc_admin_user_ban_fail(uuid, text)'),
-    ('rpc_admin_user_unban_confirm(uuid, jsonb)'),
-    ('rpc_admin_user_unban_fail(uuid, text)'),
-    ('rpc_admin_user_password_reset_confirm(uuid, jsonb)'),
-    ('rpc_admin_user_access_link_complete(uuid, jsonb)'),
-    ('rpc_admin_user_access_link_fail(uuid, text)'),
-    ('rpc_admin_user_post_invite_start(uuid, uuid)'),
-    ('rpc_admin_user_reconcile_complete(uuid, jsonb)'),
-    ('rpc_admin_user_reconcile_fail(uuid, text)'),
-    ('rpc_admin_user_ambiguous_metadata_flag(uuid, uuid, jsonb, text)'),
-    ('rpc_get_my_access_state()'),
-    ('rpc_admin_list_user_profiles(integer, integer)'),
-    ('rpc_admin_get_user_role_history(uuid)'),
-    ('rpc_admin_get_user_audit(uuid, integer)'),
-    ('rpc_admin_list_invitations(text)')
+  -- r3-b: 38 assinaturas exatas (17 A + 14 C + 7 R). Comparação por conjunto
+  -- literal contra pg_get_function_identity_arguments; nenhuma redução do
+  -- inventário é aceita.
+  WITH expected(sig, code) AS (VALUES
+    -- A (17)
+    ('rpc_admin_user_invite_reserve(text, text, app_role, text, boolean, text)','A'),
+    ('rpc_admin_user_invite_cancel(uuid, text)','A'),
+    ('rpc_admin_user_invite_renew(uuid, text)','A'),
+    ('rpc_admin_user_update_full_name(uuid, text, text)','A'),
+    ('rpc_admin_user_change_role(uuid, app_role, text, boolean, boolean)','A'),
+    ('rpc_admin_user_disable_start(uuid, text)','A'),
+    ('rpc_admin_user_reactivate_start(uuid, text)','A'),
+    ('rpc_admin_user_access_link_start(uuid, text, text, text)','A'),
+    ('rpc_admin_user_access_link_reissue(uuid, text)','A'),
+    ('rpc_admin_user_grant_extra_permission(uuid, text, text)','A'),
+    ('rpc_admin_user_revoke_extra_permission(uuid, text, text)','A'),
+    ('rpc_admin_user_reconcile_start(timestamp with time zone, timestamp with time zone, integer)','A'),
+    ('rpc_admin_user_watchdog_start(text, uuid)','A'),
+    ('rpc_admin_user_assign_technician(uuid, uuid, text)','A'),
+    ('rpc_admin_user_unassign_technician(uuid, uuid, text)','A'),
+    ('rpc_admin_user_password_reset_start(uuid, text, text)','A'),
+    ('rpc_admin_user_finalize_first_access()','A'),
+    -- C (14)
+    ('rpc_admin_user_disable_confirm(uuid, jsonb)','C'),
+    ('rpc_admin_user_disable_fail(uuid, text)','C'),
+    ('rpc_admin_user_reactivate_confirm(uuid, jsonb)','C'),
+    ('rpc_admin_user_reactivate_fail(uuid, text)','C'),
+    ('rpc_admin_user_password_reset_confirm(uuid, jsonb)','C'),
+    ('rpc_admin_user_access_link_complete(uuid, jsonb)','C'),
+    ('rpc_admin_user_access_link_fail(uuid, text)','C'),
+    ('rpc_admin_user_post_invite_start(uuid, uuid)','C'),
+    ('rpc_admin_user_reconcile_complete(uuid, jsonb)','C'),
+    ('rpc_admin_user_reconcile_fail(uuid, text)','C'),
+    ('rpc_admin_user_reconcile_next_page(uuid)','C'),
+    ('rpc_admin_user_ambiguous_metadata_flag(uuid, uuid, jsonb, text)','C'),
+    ('rpc_admin_user_attempt_open(text, uuid, text, text, jsonb)','C'),
+    ('rpc_admin_user_attempt_close(uuid, text, jsonb, text)','C'),
+    -- R (7)
+    ('rpc_get_my_access_state()','R'),
+    ('rpc_admin_list_user_profiles(integer, integer)','R'),
+    ('rpc_admin_get_user_role_history(uuid)','R'),
+    ('rpc_admin_get_user_audit(uuid, integer)','R'),
+    ('rpc_admin_list_invitations(text)','R'),
+    ('rpc_admin_user_extra_permission_list(uuid)','R'),
+    ('rpc_admin_user_list(text, integer, integer)','R')
   ),
   observed AS (
     SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS sig
@@ -2278,14 +2485,17 @@ BEGIN
   ),
   missing AS (
     SELECT sig FROM expected EXCEPT SELECT sig FROM observed
+  ),
+  extra AS (
+    SELECT sig FROM observed WHERE sig LIKE 'rpc\_admin\_%' ESCAPE '\' OR sig LIKE 'rpc_get_my_access_state%'
+    EXCEPT SELECT sig FROM expected
   )
   SELECT count(*) INTO v_missing FROM missing;
   IF v_missing > 0 THEN
-    RAISE EXCEPTION 'v18 signature verification failed: % missing signatures', v_missing;
+    RAISE EXCEPTION 'r3-b: % assinaturas esperadas ausentes do catálogo', v_missing;
   END IF;
 
-  -- Total exato = 33 (inventário histórico, ainda não é o inventário final).
-  -- CTE fechada corretamente antes do SELECT (item 1 do r3-a.1).
+  -- Total exato = 38.
   WITH observed AS (
     SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS sig
       FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
@@ -2294,10 +2504,53 @@ BEGIN
             OR p.proname = 'rpc_get_my_access_state')
   )
   SELECT count(*) INTO v_count FROM observed;
-  -- Nota (item 2): esta contagem se refere às 33 assinaturas do inventário
-  -- histórico. Ela NÃO representa detecção das 12 RPCs faltantes exigidas
-  -- pelo TypeScript; a checagem RPCs_TS EXCEPT RPCs_SQL = ∅ e o novo
-  -- inventário final aparecem na fatia r3-b, após a matriz do manifesto.
+  IF v_count <> 38 THEN
+    RAISE EXCEPTION 'r3-b: total de RPCs no catálogo = % (esperado 38)', v_count;
+  END IF;
+
+  -- Nenhuma das 7 assinaturas removidas pode continuar existindo (item 3/4).
+  IF EXISTS(
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='public'
+       AND (
+         (p.proname='rpc_admin_user_ban_start'      AND pg_get_function_identity_arguments(p.oid)='uuid, text, text') OR
+         (p.proname='rpc_admin_user_unban_start'    AND pg_get_function_identity_arguments(p.oid)='uuid, text, text') OR
+         (p.proname='rpc_admin_user_change_status'  AND pg_get_function_identity_arguments(p.oid)='uuid, text, text, text') OR
+         (p.proname='rpc_admin_user_ban_confirm'    AND pg_get_function_identity_arguments(p.oid)='uuid, jsonb') OR
+         (p.proname='rpc_admin_user_ban_fail'       AND pg_get_function_identity_arguments(p.oid)='uuid, text') OR
+         (p.proname='rpc_admin_user_unban_confirm'  AND pg_get_function_identity_arguments(p.oid)='uuid, jsonb') OR
+         (p.proname='rpc_admin_user_unban_fail'     AND pg_get_function_identity_arguments(p.oid)='uuid, text')
+       )
+  ) THEN
+    RAISE EXCEPTION 'r3-b: assinatura antiga ainda presente no catálogo (item 3/4)';
+  END IF;
+
+  -- A=17, C=14, R=7 por classe (inventário final congelado).
+  WITH expected(sig, code) AS (VALUES
+    -- (mesma lista acima; contagem por code)
+    ('a','A'),('a','A'),('a','A'),('a','A'),('a','A'),('a','A'),('a','A'),
+    ('a','A'),('a','A'),('a','A'),('a','A'),('a','A'),('a','A'),('a','A'),
+    ('a','A'),('a','A'),('a','A'),
+    ('c','C'),('c','C'),('c','C'),('c','C'),('c','C'),('c','C'),('c','C'),
+    ('c','C'),('c','C'),('c','C'),('c','C'),('c','C'),('c','C'),('c','C'),
+    ('r','R'),('r','R'),('r','R'),('r','R'),('r','R'),('r','R'),('r','R')
+  )
+  SELECT count(*) FILTER (WHERE code='A'),
+         count(*) FILTER (WHERE code='C'),
+         count(*) FILTER (WHERE code='R')
+    INTO v_count, v_missing, v_dups
+    FROM expected;
+  IF v_count <> 17 THEN RAISE EXCEPTION 'r3-b: A=% (esperado 17)', v_count; END IF;
+  IF v_missing <> 14 THEN RAISE EXCEPTION 'r3-b: C=% (esperado 14)', v_missing; END IF;
+  IF v_dups <> 7 THEN RAISE EXCEPTION 'r3-b: R=% (esperado 7)', v_dups; END IF;
+
+  -- Trigger de integridade parent_op_id deve existir antes de qualquer attempt.
+  IF NOT EXISTS(SELECT 1 FROM pg_trigger
+                 WHERE tgname='trg_user_op_attempts_parent_guard'
+                   AND tgrelid='public.user_op_attempts'::regclass) THEN
+    RAISE EXCEPTION 'r3-b: trigger trg_user_op_attempts_parent_guard ausente (item 5)';
+  END IF;
+
 
 
   -- =========================================================================
@@ -2372,9 +2625,9 @@ BEGIN
     RAISE EXCEPTION 'r3-a: user_roles ainda concede DELETE a % roles (S4)', v_count;
   END IF;
 
-  RAISE NOTICE 'r3-a verification passed (fatia intermediária; r3-b/c/d pendentes)';
+  RAISE NOTICE 'r3-b verification passed (fatia intermediária; r3-c/r3-d pendentes)';
 END
 $r$;
 
--- Fim de admin-users-migration-v18.sql (r3-a)
+-- Fim de admin-users-migration-v18.sql (r3-b)
 

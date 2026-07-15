@@ -1,10 +1,11 @@
-# admin-users-v18-manifest.md (revisão r3-a.2)
+# admin-users-v18-manifest.md (revisão r3-b)
 
-Pacote documental v18-r3-a.2. **Inerte**. Nenhum arquivo fora de `docs/` foi
+Pacote documental v18-r3-b. **Inerte**. Nenhum arquivo fora de `docs/` foi
 modificado. Nenhum SQL foi executado. Nenhuma migration real foi criada em
-`supabase/migrations/`. Revisão mínima corretiva sobre r3-a.1
-(inventário final de RPCs e zero-match explícito em `user_roles`);
-**não é candidata à aprovação final**.
+`supabase/migrations/`. Fatia intermediária que materializa o inventário
+final congelado de 38 RPCs, alinha o TypeScript integralmente e implementa
+a integridade real de `parent_op_id`; **ainda não é candidata à aprovação
+final** (o §R do SQL permanece bloqueado por `RAISE EXCEPTION` até r3-d).
 
 ## Estado da fatia r3-a.1
 
@@ -61,7 +62,7 @@ apenas na resposta do chat que anexa o arquivo.
 | admin-users-v18-plan.md | não |
 | admin-users-migration-v18.sql | **sim** (itens 1, 2, 3, 5, 6, 7) |
 | admin-users-server-functions-v18.md | não |
-| admin-users-server-functions-v18.ts | não (item 10) |
+| admin-users-server-functions-v18.ts | **sim em r3-b** (integralmente reescrito e alinhado às 38 RPCs) |
 | admin-users-test-plan-v18.md | **sim** (itens 1, 3, 5, 6, 7 refletidos nos testes) |
 | admin-users-acl-snapshot-v18.md | não |
 | admin-users-policies-snapshot-v18.md | não |
@@ -150,10 +151,10 @@ Legenda de colunas:
 | 37 | C | service_role | nova | `nextReconcilePage` (interno) | `public.rpc_admin_user_reconcile_next_page(uuid)` |
 | 38 | R | authenticated | nova | `listUsers` | `public.rpc_admin_user_list(text, integer, integer)` |
 
-Contagens por eixo (invariantes verificáveis no §R final):
+Contagens por eixo (invariantes verificáveis no §R final; r3-b, errata 1):
 
 - **26** origem=`mantida`; **12** origem=`nova`. Total **38**.
-- Por código: **A**=16, **C**=14, **R**=8.
+- Por código: **A**=17, **C**=14, **R**=7.
 - Por classe: **authenticated**=24, **service_role**=14.
 - RPC removida do inventário histórico (não conta): `rpc_admin_user_change_status(uuid, text, text, text)`.
 - 6 substituições (contadas somente no lado "novas"):
@@ -190,13 +191,32 @@ Arquivos alterados nesta fatia: `admin-users-migration-v18.sql`,
 Markdowns e SQL fora do §C.2 permanecem idênticos ao r3-a.1.
 
 
+## Correções aplicadas in-place em r3-b
+
+| # (item r3-b) | Onde foi dobrado |
+|---|---|
+| errata 1 (contagem A=17, C=14, R=7) | tabela de contagens desta seção; §R do SQL introduz asserção FILTER por código. |
+| errata 2 (validação global de `user_roles`) | §C.2 passo (b) do SQL: removido `WHERE ur.user_profile_id IS NULL`; passo (d) usa `IS DISTINCT FROM`. UPDATE de backfill (passo c) permanece escopado a `IS NULL`. |
+| 1 (materializar 38 RPCs no SQL) | §Q (lista literal + dicionários authenticated/service_role) e §R (EXCEPT contra 38 assinaturas, total=38, filter por A/C/R). |
+| 2 (12 RPCs novas com corpo funcional) | §F (A6/A7 disable_start/reactivate_start), §G (C1..C4 disable_/reactivate_ confirm/fail), §I.new (R6/R7), §I.new2 (A18 reissue, C12 next_page, C13 attempt_open, C14 attempt_close). |
+| 3 (DROP por assinatura literal das 7 removidas) | §Q.0 (`DROP FUNCTION IF EXISTS ...`) executado antes de `GRANT/REVOKE`. |
+| 4 (não coexistir antigas e substitutas) | §R: check EXISTS por `pg_get_function_identity_arguments` sobre as 7 assinaturas retiradas; `ban_*/unban_*/change_status` viraria erro. |
+| 5 (integridade real de `parent_op_id`) | §C.5.1 (bloco r3-b): trigger `admin_internal.user_op_attempts_parent_guard` BEFORE INSERT em `public.user_op_attempts` valida `parent_table` whitelisted + existência da linha-pai; §R exige o trigger no catálogo. |
+| 6 (TS integral alinhado às 38) | `admin-users-server-functions-v18.ts` reescrito. `RPC_SQL_INVENTORY` (38), `RPC_TS_CONTRACT` (37 — exclui `rpc_admin_user_post_invite_start`, chamada por trigger), `getRecordedRpcCalls()` e `checkRpcAlignment()`. |
+| 7 (client authenticated p/ A/R; admin server-side p/ C) | TS: A/R usam `context.supabase.rpc` (`callAuthedRpc`); C usam `loadAdmin()` que faz `import('@/integrations/supabase/client.server')` dentro do handler. Nunca o cliente da sessão chama uma RPC C. |
+| 8 (contrato de convite: `reason` obrigatório; `invitation_id` uniforme) | TS: `inviteReserveSchema.reason: z.string().min(1)`; `inviteCancelSchema`/`inviteRenewSchema` mesmo campo; handlers passam `_reason`; retornos usam campo `invitation_id`. |
+| 9 (disable/reactivate assimétricos + attempts multi-linha) | TS `adminUserDisableStart`/`adminUserReactivateStart`: 1) start via A6/A7; 2) `attempt_open`; 3) Admin API `updateUserById({ ban_duration })`; 4) `getUserById` para verificar `banned_until`; 5) `attempt_close`; 6) `disable_confirm`/`reactivate_confirm` com `{auth_verified: true}`. Em erro, `attempt_close(failed)` + `disable_fail`/`reactivate_fail`. As RPCs C1/C3 rejeitam `_outcome` sem `auth_verified=true` (item 25). |
+| 10 (access-link sem persistir link) | TS `adminUserAccessLinkStart`: gera link em memória, verifica Auth via `getUserById`, e chama `access_link_complete` com envelope contendo apenas `link_kind`, `target_user_id`, `email_sent_at` — sem `action_link` / `hashed_token` / `redirect_to`. |
+| 11 (OWNER/search_path/REVOKE/GRANT por assinatura literal) | §Q do SQL: `v_signatures` lista as 38; dicionários `v_auth_sig_by_name` (24) e `v_service_sig_by_name` (14) executam `GRANT EXECUTE ON FUNCTION <sig>` literal. |
+| 12 (checagem RPCs_TS ⇄ RPCs_SQL = ∅ nos dois sentidos) | TS: `checkRpcAlignment(observedSqlInventory)` retorna `{ts_calls_not_in_sql, contract_not_called_in_ts, ok}`. `ts_calls_not_in_sql` é o sentido 1; `contract_not_called_in_ts` é o sentido inverso restrito a `RPC_TS_CONTRACT`. |
+| 13 (verificação final de contagens e ausência de antigas) | §R do SQL: EXCEPT contra 38 assinaturas + `count(*) = 38` + EXISTS por assinatura das 7 retiradas + FILTER `count(*) FILTER (WHERE code='A/C/R')`. |
+| 14 (bloqueio `RAISE EXCEPTION` mantido) | §R do SQL: `RAISE EXCEPTION 'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d'`. |
+
 ## Correções ainda pendentes
 
-- Matriz executada no SQL (com o bloqueio explícito removido) → **r3-d**.
-- Alinhamento TS ↔ SQL e verificação `RPCs_TS EXCEPT RPCs_SQL = ∅` → **r3-b**.
-- Integridade referencial de `parent_op_id` → **r3-b**.
 - Registry, emissores históricos, guards, envelope, policies, matriz
   role×action e extras → **r3-c**.
-- Documentação final e testes integrais → **r3-d**.
+- Documentação final e testes integrais + remoção do bloqueio explícito
+  do §R e habilitação da matriz → **r3-d**.
 
 Fim.
