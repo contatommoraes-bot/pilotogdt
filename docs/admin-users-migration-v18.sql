@@ -107,15 +107,16 @@ BEGIN
 END
 $$;
 
+-- KEY_ADMIN_POOL = 738001 (chave estável do pool de Admins ativos)
 CREATE OR REPLACE FUNCTION admin_internal.lock_admin_pool()
 RETURNS INT LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
 DECLARE v_count INT;
 BEGIN
-  PERFORM 1 FROM public.user_profiles p
-    JOIN public.user_roles r ON r.user_profile_id = p.id
-   WHERE p.status='active' AND r.role='admin' FOR UPDATE;
+  -- Advisory lock transacional: bloqueia todas as operações concorrentes que
+  -- toquem o pool de Admins ativos, sem depender de row locks parciais.
+  PERFORM pg_advisory_xact_lock(738001);
   SELECT count(*) INTO v_count
     FROM public.user_profiles p
     JOIN public.user_roles r ON r.user_profile_id = p.id
@@ -123,6 +124,8 @@ BEGIN
   RETURN v_count;
 END
 $$;
+ALTER FUNCTION admin_internal.lock_admin_pool() OWNER TO postgres;
+REVOKE ALL ON FUNCTION admin_internal.lock_admin_pool() FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE UNLOGGED TABLE IF NOT EXISTS admin_internal.mutation_source_marker (
   txid BIGINT PRIMARY KEY, set_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -185,24 +188,6 @@ ALTER TABLE public.user_profiles ADD COLUMN IF NOT EXISTS role app_role;
 
 -- §C.2 user_roles: preflight + ALTER TABLE real (B3)
 -- Preflight: se a tabela existe sem UNIQUE(user_id), remove duplicatas mantendo a mais recente.
-DO $preflight_ur$
-DECLARE v_has_uniq BOOLEAN;
-BEGIN
-  IF EXISTS(SELECT 1 FROM information_schema.tables
-             WHERE table_schema='public' AND table_name='user_roles') THEN
-    SELECT EXISTS(
-      SELECT 1 FROM pg_indexes
-       WHERE schemaname='public' AND tablename='user_roles'
-         AND indexdef ILIKE '%UNIQUE%(user_id)%'
-    ) INTO v_has_uniq;
-    IF NOT v_has_uniq THEN
-      -- não executa DML no arquivo inerte; documenta a intenção
-      RAISE NOTICE 'v18 preflight: user_roles existe sem UNIQUE(user_id). Ação real: dedup por (user_id) mantendo MAX(granted_at) e ALTER TABLE ADD UNIQUE.';
-    END IF;
-  END IF;
-END
-$preflight_ur$;
-
 CREATE TABLE IF NOT EXISTS public.user_roles (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES auth.users(id),
@@ -218,29 +203,43 @@ ALTER TABLE public.user_roles
   ADD COLUMN IF NOT EXISTS granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   ADD COLUMN IF NOT EXISTS reason TEXT;
 
--- Unicidades 1:1
+-- Unicidade 1:1 BLOQUEANTE. Duplicidade histórica é escopo de outro plano
+-- (preservação em user_role_history). Nunca deduplicar por DELETE aqui.
 DO $ur_uniq$
+DECLARE v_dups INT;
 BEGIN
+  SELECT count(*) INTO v_dups FROM (
+    SELECT user_id FROM public.user_roles GROUP BY user_id HAVING count(*) > 1
+  ) d;
+  IF v_dups > 0 THEN
+    RAISE EXCEPTION 'user_roles: % user_id duplicados. Bloquear deploy; tratar em plano de preservação histórica; nunca deduplicar por DELETE nesta migration.', v_dups
+      USING ERRCODE='23505';
+  END IF;
+  SELECT count(*) INTO v_dups FROM (
+    SELECT user_profile_id FROM public.user_roles
+     WHERE user_profile_id IS NOT NULL
+     GROUP BY user_profile_id HAVING count(*) > 1
+  ) d;
+  IF v_dups > 0 THEN
+    RAISE EXCEPTION 'user_roles: % user_profile_id duplicados. Bloquear deploy.', v_dups
+      USING ERRCODE='23505';
+  END IF;
+
   IF NOT EXISTS(SELECT 1 FROM pg_constraint
                  WHERE conname='user_roles_user_id_key' AND conrelid='public.user_roles'::regclass) THEN
-    BEGIN
-      ALTER TABLE public.user_roles ADD CONSTRAINT user_roles_user_id_key UNIQUE (user_id);
-    EXCEPTION WHEN others THEN
-      RAISE NOTICE 'v18 preflight: UNIQUE(user_id) requer dedup manual antes.';
-    END;
+    ALTER TABLE public.user_roles ADD CONSTRAINT user_roles_user_id_key UNIQUE (user_id);
   END IF;
   IF NOT EXISTS(SELECT 1 FROM pg_constraint
                  WHERE conname='user_roles_user_profile_id_key' AND conrelid='public.user_roles'::regclass) THEN
-    BEGIN
-      ALTER TABLE public.user_roles ADD CONSTRAINT user_roles_user_profile_id_key UNIQUE (user_profile_id);
-    EXCEPTION WHEN others THEN
-      RAISE NOTICE 'v18 preflight: UNIQUE(user_profile_id) requer dedup manual antes.';
-    END;
+    ALTER TABLE public.user_roles ADD CONSTRAINT user_roles_user_profile_id_key UNIQUE (user_profile_id);
   END IF;
 END
 $ur_uniq$;
 
 ALTER TABLE public.user_roles ENABLE ROW LEVEL SECURITY;
+-- Preservação histórica: proibir DELETE por qualquer role. Roles antigas
+-- migram para public.user_role_history via A5, nunca por DELETE direto.
+REVOKE DELETE ON public.user_roles FROM PUBLIC, anon, authenticated, service_role;
 
 -- §C.3 user_role_history (append-only)
 CREATE TABLE IF NOT EXISTS public.user_role_history (
@@ -379,11 +378,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_access_link_open
   ON public.user_access_link_ops(target_profile_id, link_kind) WHERE state='started';
 ALTER TABLE public.user_access_link_ops ENABLE ROW LEVEL SECURITY;
 
--- §C.10 user_audit_log (envelope full)
+-- §C.10 user_audit_log (envelope full + autoria completa auth × profile)
 ALTER TABLE public.user_audit_log
   ADD COLUMN IF NOT EXISTS envelope JSONB,
+  ADD COLUMN IF NOT EXISTS actor_user_id UUID REFERENCES auth.users(id),
   ADD COLUMN IF NOT EXISTS actor_profile_id UUID REFERENCES public.user_profiles(id),
+  ADD COLUMN IF NOT EXISTS target_user_profile_id UUID REFERENCES public.user_profiles(id),
   ADD COLUMN IF NOT EXISTS target_profile_id UUID REFERENCES public.user_profiles(id);
+-- target_user_profile_id é sinônimo canônico de target_profile_id; mantidos
+-- os dois para compatibilidade com emissores históricos até §N final.
 
 -- §C.11 Registry + whitelists
 CREATE TABLE IF NOT EXISTS public.audit_action_registry (
