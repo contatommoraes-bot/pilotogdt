@@ -407,9 +407,13 @@ CREATE TABLE IF NOT EXISTS public.user_auth_pending_ops (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   target_profile_id UUID NOT NULL REFERENCES public.user_profiles(id),
   target_user_id UUID NOT NULL,
+  actor_user_id UUID,                                     -- r3-b.1 item 17
   actor_profile_id UUID NOT NULL REFERENCES public.user_profiles(id),
   source_op UUID,
-  op_kind TEXT NOT NULL CHECK (op_kind IN ('ban','unban','password_reset')),
+  -- r3-b.1 item 1: vocabulário unificado com as RPCs (disable/reactivate/password_reset).
+  -- ALTER abaixo cobre a hipótese da constraint já ter sido criada com o vocabulário
+  -- antigo (ban/unban/password_reset) em ambientes intermediários.
+  op_kind TEXT NOT NULL CHECK (op_kind IN ('disable','reactivate','password_reset')),
   target_auth JSONB,
   matrix_flags JSONB,
   timeout_at TIMESTAMPTZ NOT NULL DEFAULT (now() + INTERVAL '5 minutes'),
@@ -421,6 +425,22 @@ CREATE TABLE IF NOT EXISTS public.user_auth_pending_ops (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   finished_at TIMESTAMPTZ
 );
+-- r3-b.1 item 1: normalizar CHECK op_kind em ambientes com vocabulário antigo.
+DO $mig$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint c
+     WHERE c.conrelid = 'public.user_auth_pending_ops'::regclass
+       AND c.conname LIKE '%op_kind%'
+       AND pg_get_constraintdef(c.oid) ILIKE '%ban%'
+  ) THEN
+    ALTER TABLE public.user_auth_pending_ops
+      DROP CONSTRAINT IF EXISTS user_auth_pending_ops_op_kind_check;
+    ALTER TABLE public.user_auth_pending_ops
+      ADD CONSTRAINT user_auth_pending_ops_op_kind_check
+      CHECK (op_kind IN ('disable','reactivate','password_reset'));
+  END IF;
+END $mig$;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_auth_open_per_target
   ON public.user_auth_pending_ops(target_profile_id) WHERE state='started';
 CREATE UNIQUE INDEX IF NOT EXISTS uq_auth_idem
