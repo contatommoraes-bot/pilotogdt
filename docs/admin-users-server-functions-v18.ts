@@ -681,11 +681,32 @@ export const adminUserPasswordResetStart = createServerFn({ method: "POST" })
     const op = start as { op_id: string; target_user_id: string };
 
     const admin = await loadAdmin();
+    // r3-b.1 item 13: buscar o e-mail real ANTES de gerar o link, validar
+    // contra o perfil, e abrir attempt formal.
+    const check = await admin.auth.admin.getUserById(op.target_user_id);
+    if (check.error || !check.data.user) throw check.error ?? new Error("auth_user_disappeared");
+    const authEmail = check.data.user.email;
+    if (!authEmail) throw new Error("auth_email_missing");
+
+    const attemptOpen = await admin.rpc(recordCall("rpc_admin_user_attempt_open"), {
+      _parent_table: "user_auth_pending_ops",
+      _parent_op_id: op.op_id,
+      _kind: "password_reset",
+      _idempotency_key: data.idempotency_key ?? null,
+      _snapshot: { started_at: new Date().toISOString() },
+    });
+    if (attemptOpen.error) throw attemptOpen.error;
+    const attemptId = (attemptOpen.data as { attempt_id: string }).attempt_id;
+
     try {
-      const linkRes = await admin.auth.admin.generateLink({ type: "recovery", email: "" });
+      const linkRes = await admin.auth.admin.generateLink({ type: "recovery", email: authEmail });
       if (linkRes.error) throw linkRes.error;
-      const check = await admin.auth.admin.getUserById(op.target_user_id);
-      if (check.error || !check.data.user) throw check.error ?? new Error("auth_user_disappeared");
+      await admin.rpc(recordCall("rpc_admin_user_attempt_close"), {
+        _attempt_id: attemptId,
+        _state: "confirmed",
+        _outcome: { auth_verified: true, target_user_id: op.target_user_id },
+        _error: null,
+      });
       const complete = await admin.rpc(recordCall("rpc_admin_user_password_reset_confirm"), {
         _op_id: op.op_id,
         _outcome: { auth_verified: true, target_user_id: op.target_user_id, email_sent_at: new Date().toISOString() },
@@ -694,8 +715,14 @@ export const adminUserPasswordResetStart = createServerFn({ method: "POST" })
       return { ok: true, op_id: op.op_id };
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      // Não há C_password_reset_fail: mantemos a op em started para retentativa
-      // via watchdog; alternativamente flag via ambiguous_metadata_flag.
+      // r3-b.1 item 10/11: attempt marcado failed, op-pai NÃO é encerrada —
+      // permanece aberta para retry via watchdog ou reconciliação.
+      await admin.rpc(recordCall("rpc_admin_user_attempt_close"), {
+        _attempt_id: attemptId,
+        _state: "failed",
+        _outcome: null,
+        _error: message,
+      });
       await admin.rpc(recordCall("rpc_admin_user_ambiguous_metadata_flag"), {
         _target_profile_id: data.target_profile_id,
         _auth_user_id: op.target_user_id,
