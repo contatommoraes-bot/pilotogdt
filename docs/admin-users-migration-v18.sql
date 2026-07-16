@@ -1586,11 +1586,13 @@ SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
 BEGIN
   PERFORM admin_internal.mark_mutation_source();
+  -- r3-b.2 item 9: invitation_id não é mais UNIQUE em metadata_incidents,
+  -- portanto ON CONFLICT (invitation_id) era inválido. C11 passa a ser
+  -- plain INSERT — a idempotência real fica na op-pai (reconcile_ops) e
+  -- no invitation_id + attempt_no do incidente.
   INSERT INTO admin_internal.metadata_incidents(invitation_id, auth_user_id, raw_metadata, kind)
-    VALUES (_invitation_id, _auth_user_id, _raw_metadata, _kind)
-    ON CONFLICT (invitation_id) DO UPDATE
-       SET raw_metadata = EXCLUDED.raw_metadata, kind = EXCLUDED.kind,
-           observed_at = now();
+    VALUES (_invitation_id, _auth_user_id, _raw_metadata, _kind);
+
   INSERT INTO public.user_audit_log(action, envelope)
   VALUES ('user_metadata_incident_flagged',
     jsonb_build_object('reason','ambiguous_metadata',
