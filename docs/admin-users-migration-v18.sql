@@ -1643,7 +1643,11 @@ BEGIN
 END
 $$;
 
--- C2 (r3-b): falhar disable. Substitui rpc_admin_user_ban_fail.
+-- C2 (r3-b.3.4 item 6): falha de attempt do disable NÃO encerra a op-pai.
+-- Apenas registra last_error e audita; parent op segue 'started' para que a
+-- server function possa abrir nova attempt via attempt_open. Encerramento
+-- terminal do parent op só ocorre via rpc_admin_user_disable_confirm ou via
+-- abandono explícito por watchdog/reconcile (fora desta RPC).
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_disable_fail(_op_id UUID, _error TEXT)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
@@ -1653,10 +1657,13 @@ BEGIN
   SELECT * INTO v_op FROM public.user_auth_pending_ops
     WHERE id=_op_id AND op_kind='disable' FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'op_not_found'; END IF;
-  IF v_op.state <> 'started' THEN RAISE EXCEPTION 'op_not_open'; END IF;
+  IF v_op.state <> 'started' THEN
+    -- Resultado atrasado: parent op já em estado terminal. Idempotente: no-op.
+    RETURN jsonb_build_object('ok', true, 'noop', true, 'state', v_op.state);
+  END IF;
   PERFORM admin_internal.mark_mutation_source();
   UPDATE public.user_auth_pending_ops
-     SET state='failed', finished_at=now(), last_error=_error
+     SET last_error=_error
    WHERE id=_op_id;
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
   VALUES ('user_disable_failed', NULL, v_op.actor_profile_id, v_op.target_profile_id,
