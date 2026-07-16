@@ -760,6 +760,7 @@ AS $$
 DECLARE
   v_email CITEXT := admin_internal.normalize_email(_email);
   v_actor UUID; v_reservation_id UUID; v_existing RECORD;
+  v_previous_op_id UUID := NULL;   -- r3-b.3.3 item 5: retorno padronizado
 BEGIN
   PERFORM admin_internal.check_admin_active();
   v_actor := admin_internal.current_profile_id();
@@ -779,7 +780,13 @@ BEGIN
     SELECT id INTO v_reservation_id FROM admin_internal.user_invitation_requests
       WHERE idempotency_key = _idempotency_key;
     IF v_reservation_id IS NOT NULL THEN
-      RETURN jsonb_build_object('ok', true, 'replayed', true, 'id', v_reservation_id);
+      -- r3-b.3.3 item 5: replay carrega o mesmo contrato de retorno.
+      RETURN jsonb_build_object(
+        'ok', true, 'replayed', true,
+        'invitation_id', v_reservation_id,
+        'target_email', v_email::text,
+        'previous_op_id', NULL
+      );
     END IF;
   END IF;
 
@@ -792,6 +799,7 @@ BEGIN
          SET state='superseded', finished_at=now(),
              supersede_reason='expired at reserve-time'
        WHERE id = v_existing.id;
+      v_previous_op_id := v_existing.id;   -- r3-b.3.3 item 5
     ELSE
       RAISE EXCEPTION 'active_reservation_exists' USING DETAIL = v_existing.id::text;
     END IF;
@@ -805,7 +813,7 @@ BEGIN
     (_requested_role='admin' AND _confirm_admin_change),
     _confirm_admin_change,
     auth.uid(), v_actor, _reason, _idempotency_key,
-    (CASE WHEN v_existing.id IS NOT NULL THEN v_existing.id END)
+    v_previous_op_id
   ) RETURNING id INTO v_reservation_id;
 
   PERFORM admin_internal.mark_mutation_source();
@@ -813,12 +821,20 @@ BEGIN
   VALUES ('user_invitation_reserved', v_actor,
     jsonb_build_object('reason', _reason, 'before', NULL,
       'after', jsonb_build_object('id', v_reservation_id, 'email', v_email::text,
-                                  'role', _requested_role::text),
+                                  'role', _requested_role::text,
+                                  'previous_op_id', v_previous_op_id),
       'changed_fields', ARRAY['email','role']::text[]));
 
-  RETURN jsonb_build_object('ok', true, 'id', v_reservation_id);
+  -- r3-b.3.3 item 5: contrato uniforme.
+  RETURN jsonb_build_object(
+    'ok', true,
+    'invitation_id', v_reservation_id,
+    'target_email', v_email::text,
+    'previous_op_id', v_previous_op_id
+  );
 END
 $$;
+
 
 -- A2: cancelar reserva ativa
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_invite_cancel(_reservation_id UUID, _reason TEXT)
