@@ -1099,17 +1099,28 @@ SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
 DECLARE
   v_actor UUID; v_target_user UUID; v_target_email CITEXT;
-  v_op_id UUID; v_admins INT; v_previous_op_id UUID;
+  v_op_id UUID; v_admins INT; v_previous_op_id UUID; v_before_status TEXT;
 BEGIN
   PERFORM admin_internal.check_admin_active();
   v_actor := admin_internal.current_profile_id();
   IF _reason IS NULL OR btrim(_reason)='' THEN RAISE EXCEPTION 'reason_required'; END IF;
   PERFORM admin_internal.lock_admin_pool();
 
-  -- r3-b.3.3 item 5: email do alvo para retorno padronizado.
-  SELECT auth_user_id, email INTO v_target_user, v_target_email
+  -- r3-b.3.3 item 5: email do alvo. r3-b.3.4.1 item 8: capturar status real.
+  SELECT auth_user_id, email, status
+    INTO v_target_user, v_target_email, v_before_status
     FROM public.user_profiles WHERE id = _target_profile_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'not_found'; END IF;
+
+  -- r3-b.3.4.1 item 8: transições permitidas explícitas.
+  --   active   → disabled : caminho normal.
+  --   pending  → disabled : autorizado (revoga convite pendente).
+  --   disabled → disabled : rejeitar como no-op explícito.
+  IF v_before_status = 'disabled' THEN
+    RAISE EXCEPTION 'disable_noop_already_disabled';
+  ELSIF v_before_status NOT IN ('active','pending') THEN
+    RAISE EXCEPTION 'disable_transition_forbidden: from=%', v_before_status;
+  END IF;
 
   -- último admin ativo não pode ser desativado
   SELECT count(*) INTO v_admins FROM public.user_profiles p
@@ -1127,9 +1138,8 @@ BEGIN
    ORDER BY created_at DESC LIMIT 1;
 
   -- r3-b.3.4 item 6: disable é assimétrico — o banco vai a 'disabled' na
-  -- mesma transação da RPC (com KEY_ADMIN_POOL já adquirido e o perfil
-  -- travado FOR UPDATE acima). O Auth é banido depois pela server function;
-  -- se o Auth falhar, o banco permanece 'disabled' e o parent op segue aberto.
+  -- mesma transação da RPC. Auth é banido depois pela server function; se
+  -- Auth falhar, banco permanece 'disabled' e parent op segue aberto.
   INSERT INTO public.user_auth_pending_ops(
     target_profile_id, target_user_id, actor_profile_id, actor_user_id, op_kind
   ) VALUES (_target_profile_id, v_target_user, v_actor, auth.uid(), 'disable')
@@ -1143,18 +1153,20 @@ BEGIN
   PERFORM admin_internal.mark_mutation_source();
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
   VALUES ('user_disable_requested', auth.uid(), v_actor, _target_profile_id,
-    jsonb_build_object('reason',_reason,'before',jsonb_build_object('status','active'),
+    jsonb_build_object('reason',_reason,
+      'before',jsonb_build_object('status', v_before_status),
       'after',jsonb_build_object('op_id',v_op_id,'previous_op_id',v_previous_op_id,'status','disabled'),
       'changed_fields', ARRAY['auth_pending_ops','status']::text[]));
-  -- r3-b.3.3 item 5: contrato uniforme.
   RETURN jsonb_build_object(
     'ok', true, 'op_id', v_op_id,
     'target_user_id', v_target_user,
     'target_email', v_target_email::text,
-    'previous_op_id', v_previous_op_id
+    'previous_op_id', v_previous_op_id,
+    'before_status', v_before_status
   );
 END
 $$;
+
 
 -- A7 (r3-b): iniciar reactivate. Substitui rpc_admin_user_unban_start.
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_reactivate_start(
@@ -1603,96 +1615,209 @@ $$;
 -- (executam com service_role, nunca por authenticated)
 -- =============================================================================
 
--- C1 (r3-b): confirmar disable. Substitui rpc_admin_user_ban_confirm.
--- Só marca confirmed depois de o Auth ter sido efetivamente alterado
--- (verificação real ocorre na server function, que só chama esta RPC
--- se auth.users.banned_until foi persistido).
-CREATE OR REPLACE FUNCTION public.rpc_admin_user_disable_confirm(_op_id UUID, _outcome JSONB)
+-- C1 (r3-b.3.4.1): confirmar disable, vinculado à attempt corrente.
+-- Fecha attempt e op-pai ATOMICAMENTE na mesma transação; não regrava
+-- user_profiles.status (A6 já colocou o perfil em 'disabled'). Idempotente
+-- em replay idêntico; rejeita replay conflitante. Autoria derivada da op-pai.
+-- r3-b.3.4.1 itens 1..7: nova assinatura (op_id, attempt_id, outcome).
+CREATE OR REPLACE FUNCTION public.rpc_admin_user_disable_confirm(
+  _op_id UUID, _attempt_id UUID, _outcome JSONB)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-DECLARE v_op RECORD; v_banned_until TIMESTAMPTZ;
+DECLARE
+  v_op RECORD; v_att RECORD; v_max_att INT; v_banned_until TIMESTAMPTZ;
+  v_profile_status TEXT;
 BEGIN
+  IF _attempt_id IS NULL THEN RAISE EXCEPTION 'attempt_id_required'; END IF;
   SELECT * INTO v_op FROM public.user_auth_pending_ops
     WHERE id=_op_id AND op_kind='disable' FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'op_not_found'; END IF;
-  IF v_op.state <> 'started' THEN RAISE EXCEPTION 'op_not_open'; END IF;
+
+  -- Item 1: attempt deve pertencer à op-pai (parent_table/op_kind corretos)
+  -- e ainda ser a tentativa corrente.
+  SELECT * INTO v_att FROM public.user_op_attempts
+    WHERE id=_attempt_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'attempt_not_found'; END IF;
+  IF v_att.parent_table <> 'user_auth_pending_ops'
+     OR v_att.parent_op_id <> _op_id
+     OR v_att.op_kind <> 'disable' THEN
+    RAISE EXCEPTION 'attempt_mismatch: parent_table=% parent_op_id=% op_kind=%',
+      v_att.parent_table, v_att.parent_op_id, v_att.op_kind;
+  END IF;
+  SELECT MAX(attempt_no) INTO v_max_att FROM public.user_op_attempts
+    WHERE parent_table='user_auth_pending_ops' AND parent_op_id=_op_id;
+  IF v_att.attempt_no <> v_max_att THEN
+    -- Item 1: attempt antiga — no-op stale, sem alterar op-pai/perfil/auditoria.
+    RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt',
+                              'attempt_no', v_att.attempt_no,
+                              'current_attempt_no', v_max_att);
+  END IF;
+
+  -- Item 2: replay idempotente em op já confirmada com Auth compatível.
+  IF v_op.state = 'confirmed' THEN
+    SELECT banned_until INTO v_banned_until FROM auth.users WHERE id=v_op.target_user_id;
+    IF v_banned_until IS NOT NULL AND v_banned_until > now() THEN
+      RETURN jsonb_build_object('ok', true, 'noop', true, 'state', 'confirmed');
+    END IF;
+    RAISE EXCEPTION 'idempotent_conflict: op confirmed but auth state incompatible';
+  END IF;
+  IF v_op.state <> 'started' THEN
+    RAISE EXCEPTION 'op_terminal_incompatible: state=%', v_op.state;
+  END IF;
+
   IF NOT (COALESCE((_outcome->>'auth_verified')::boolean, false)) THEN
     RAISE EXCEPTION 'auth_state_not_verified: server function must confirm auth.users state before calling disable_confirm';
   END IF;
-  -- r3-b.1 item 12: validar de fato auth.users.banned_until em vez de confiar
-  -- somente no envelope da server function.
+  -- r3-b.1 item 12: validar de fato auth.users.banned_until.
   SELECT banned_until INTO v_banned_until FROM auth.users WHERE id = v_op.target_user_id;
   IF v_banned_until IS NULL OR v_banned_until <= now() THEN
     RAISE EXCEPTION 'auth_state_not_persisted_disable: banned_until=%', v_banned_until;
   END IF;
+
+  -- Item 3: perfil já deve estar disabled (A6). Não regravar status.
+  SELECT status INTO v_profile_status FROM public.user_profiles
+    WHERE id=v_op.target_profile_id FOR UPDATE;
+  IF v_profile_status <> 'disabled' THEN
+    RAISE EXCEPTION 'profile_status_drift: expected=disabled current=%', v_profile_status;
+  END IF;
+
+  -- Item 4: fechar attempt + op-pai + auditar na MESMA transação.
   PERFORM admin_internal.mark_mutation_source();
+  UPDATE public.user_op_attempts
+     SET state='confirmed', finished_at=now(), auth_snapshot=_outcome
+   WHERE id=_attempt_id;
   UPDATE public.user_auth_pending_ops
      SET state='confirmed', finished_at=now(), terminal_snapshot=_outcome
    WHERE id=_op_id;
-  UPDATE public.user_profiles
-     SET status='disabled', status_changed_by=v_op.actor_profile_id,
-         status_changed_at=now(), updated_at=now()
-   WHERE id=v_op.target_profile_id;
+  -- Item 3: status/status_changed_at NÃO são regravados aqui.
+  -- Item 6: autoria vem da op-pai; actor_user_id nunca NULL.
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
-  VALUES ('user_disable_confirmed', NULL, v_op.actor_profile_id, v_op.target_profile_id,
+  VALUES ('user_disable_confirmed', v_op.actor_user_id, v_op.actor_profile_id, v_op.target_profile_id,
     jsonb_build_object('reason','auth_confirmed','before',NULL,
-      'after', _outcome || jsonb_build_object('banned_until', v_banned_until),
-      'changed_fields', ARRAY['auth.banned_until','status']::text[]));
-  RETURN jsonb_build_object('ok', true);
+      'after', _outcome || jsonb_build_object('banned_until', v_banned_until,
+                                              'attempt_id', _attempt_id,
+                                              'attempt_no', v_att.attempt_no),
+      'changed_fields', ARRAY['auth.banned_until']::text[]));
+  RETURN jsonb_build_object('ok', true, 'op_id', _op_id, 'attempt_id', _attempt_id);
 END
 $$;
 
--- C2 (r3-b.3.4 item 6): falha de attempt do disable NÃO encerra a op-pai.
--- Apenas registra last_error e audita; parent op segue 'started' para que a
--- server function possa abrir nova attempt via attempt_open. Encerramento
--- terminal do parent op só ocorre via rpc_admin_user_disable_confirm ou via
--- abandono explícito por watchdog/reconcile (fora desta RPC).
-CREATE OR REPLACE FUNCTION public.rpc_admin_user_disable_fail(_op_id UUID, _error TEXT)
+-- C2 (r3-b.3.4.1 itens 1, 5, 6): falha de attempt do disable NÃO encerra a
+-- op-pai. Recebe attempt_id e fecha SOMENTE aquela attempt como failed;
+-- parent segue 'started' para novas tentativas. Attempts antigas (stale)
+-- viram no-op sem afetar tentativa mais nova. Autoria da op-pai.
+CREATE OR REPLACE FUNCTION public.rpc_admin_user_disable_fail(
+  _op_id UUID, _attempt_id UUID, _error TEXT)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-DECLARE v_op RECORD;
+DECLARE v_op RECORD; v_att RECORD; v_max_att INT;
 BEGIN
+  IF _attempt_id IS NULL THEN RAISE EXCEPTION 'attempt_id_required'; END IF;
   SELECT * INTO v_op FROM public.user_auth_pending_ops
     WHERE id=_op_id AND op_kind='disable' FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'op_not_found'; END IF;
-  IF v_op.state <> 'started' THEN
-    -- Resultado atrasado: parent op já em estado terminal. Idempotente: no-op.
-    RETURN jsonb_build_object('ok', true, 'noop', true, 'state', v_op.state);
+
+  SELECT * INTO v_att FROM public.user_op_attempts
+    WHERE id=_attempt_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'attempt_not_found'; END IF;
+  IF v_att.parent_table <> 'user_auth_pending_ops'
+     OR v_att.parent_op_id <> _op_id
+     OR v_att.op_kind <> 'disable' THEN
+    RAISE EXCEPTION 'attempt_mismatch';
   END IF;
+  IF v_att.state IN ('confirmed','failed','abandoned') THEN
+    -- Idempotente: attempt já em estado terminal.
+    RETURN jsonb_build_object('ok', true, 'noop', true, 'attempt_state', v_att.state);
+  END IF;
+  SELECT MAX(attempt_no) INTO v_max_att FROM public.user_op_attempts
+    WHERE parent_table='user_auth_pending_ops' AND parent_op_id=_op_id;
+  IF v_att.attempt_no <> v_max_att THEN
+    -- Item 1: stale — não afeta parent nem tentativa mais nova.
+    RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt');
+  END IF;
+
   PERFORM admin_internal.mark_mutation_source();
+  -- Item 5: fecha apenas a attempt; parent permanece 'started'.
+  UPDATE public.user_op_attempts
+     SET state='failed', finished_at=now(), auth_error=_error
+   WHERE id=_attempt_id;
   UPDATE public.user_auth_pending_ops
      SET last_error=_error
    WHERE id=_op_id;
+  -- Item 5: changed_fields=['last_error']. Autoria da op-pai.
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
-  VALUES ('user_disable_failed', NULL, v_op.actor_profile_id, v_op.target_profile_id,
-    jsonb_build_object('reason', coalesce(_error,'unknown'),'before',NULL,'after',NULL,
-      'changed_fields', ARRAY['state']::text[]));
+  VALUES ('user_disable_failed', v_op.actor_user_id, v_op.actor_profile_id, v_op.target_profile_id,
+    jsonb_build_object('reason', coalesce(_error,'unknown'),'before',NULL,
+      'after', jsonb_build_object('attempt_id', _attempt_id, 'attempt_no', v_att.attempt_no),
+      'changed_fields', ARRAY['last_error']::text[]));
   RETURN jsonb_build_object('ok', true);
 END
 $$;
 
--- C3 (r3-b): confirmar reactivate. Substitui rpc_admin_user_unban_confirm.
-CREATE OR REPLACE FUNCTION public.rpc_admin_user_reactivate_confirm(_op_id UUID, _outcome JSONB)
+-- C3 (r3-b.3.4.1): confirmar reactivate. Aplica o status='active' aqui
+-- (assimetria — A7 mantém 'disabled' até unban real). Atomicidade attempt+parent+perfil.
+CREATE OR REPLACE FUNCTION public.rpc_admin_user_reactivate_confirm(
+  _op_id UUID, _attempt_id UUID, _outcome JSONB)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-DECLARE v_op RECORD; v_banned_until TIMESTAMPTZ;
+DECLARE
+  v_op RECORD; v_att RECORD; v_max_att INT; v_banned_until TIMESTAMPTZ;
+  v_profile_status TEXT;
 BEGIN
+  IF _attempt_id IS NULL THEN RAISE EXCEPTION 'attempt_id_required'; END IF;
   SELECT * INTO v_op FROM public.user_auth_pending_ops
     WHERE id=_op_id AND op_kind='reactivate' FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'op_not_found'; END IF;
-  IF v_op.state <> 'started' THEN RAISE EXCEPTION 'op_not_open'; END IF;
+
+  SELECT * INTO v_att FROM public.user_op_attempts
+    WHERE id=_attempt_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'attempt_not_found'; END IF;
+  IF v_att.parent_table <> 'user_auth_pending_ops'
+     OR v_att.parent_op_id <> _op_id
+     OR v_att.op_kind <> 'reactivate' THEN
+    RAISE EXCEPTION 'attempt_mismatch';
+  END IF;
+  SELECT MAX(attempt_no) INTO v_max_att FROM public.user_op_attempts
+    WHERE parent_table='user_auth_pending_ops' AND parent_op_id=_op_id;
+  IF v_att.attempt_no <> v_max_att THEN
+    RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt');
+  END IF;
+
+  -- Item 2: replay idempotente em op já confirmada com Auth compatível.
+  IF v_op.state = 'confirmed' THEN
+    SELECT banned_until INTO v_banned_until FROM auth.users WHERE id=v_op.target_user_id;
+    IF v_banned_until IS NULL OR v_banned_until <= now() THEN
+      RETURN jsonb_build_object('ok', true, 'noop', true, 'state', 'confirmed');
+    END IF;
+    RAISE EXCEPTION 'idempotent_conflict: op confirmed but auth still banned';
+  END IF;
+  IF v_op.state <> 'started' THEN
+    RAISE EXCEPTION 'op_terminal_incompatible: state=%', v_op.state;
+  END IF;
+
   IF NOT (COALESCE((_outcome->>'auth_verified')::boolean, false)) THEN
     RAISE EXCEPTION 'auth_state_not_verified: server function must confirm auth.users state before calling reactivate_confirm';
   END IF;
-  -- r3-b.1 item 12: validar auth.users.banned_until diretamente.
   SELECT banned_until INTO v_banned_until FROM auth.users WHERE id = v_op.target_user_id;
   IF v_banned_until IS NOT NULL AND v_banned_until > now() THEN
     RAISE EXCEPTION 'auth_state_still_banned_reactivate: banned_until=%', v_banned_until;
   END IF;
+
+  -- Perfil deve estar 'disabled' (assimetria mantida por A7).
+  SELECT status INTO v_profile_status FROM public.user_profiles
+    WHERE id=v_op.target_profile_id FOR UPDATE;
+  IF v_profile_status <> 'disabled' THEN
+    RAISE EXCEPTION 'profile_status_drift: expected=disabled current=%', v_profile_status;
+  END IF;
+
+  -- Item 4: atomicidade attempt + parent + perfil + auditoria.
   PERFORM admin_internal.mark_mutation_source();
+  UPDATE public.user_op_attempts
+     SET state='confirmed', finished_at=now(), auth_snapshot=_outcome
+   WHERE id=_attempt_id;
   UPDATE public.user_auth_pending_ops
      SET state='confirmed', finished_at=now(), terminal_snapshot=_outcome
    WHERE id=_op_id;
@@ -1701,40 +1826,62 @@ BEGIN
          status_changed_at=now(), updated_at=now()
    WHERE id=v_op.target_profile_id;
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
-  VALUES ('user_reactivate_confirmed', NULL, v_op.actor_profile_id, v_op.target_profile_id,
-    jsonb_build_object('reason','auth_confirmed','before',NULL,'after',_outcome,
+  VALUES ('user_reactivate_confirmed', v_op.actor_user_id, v_op.actor_profile_id, v_op.target_profile_id,
+    jsonb_build_object('reason','auth_confirmed','before',jsonb_build_object('status','disabled'),
+      'after', _outcome || jsonb_build_object('status','active',
+                                              'attempt_id', _attempt_id,
+                                              'attempt_no', v_att.attempt_no),
       'changed_fields', ARRAY['auth.banned_until','status']::text[]));
-  RETURN jsonb_build_object('ok', true);
+  RETURN jsonb_build_object('ok', true, 'op_id', _op_id, 'attempt_id', _attempt_id);
 END
 $$;
 
--- C4 (r3-b.3.4 item 6): falha de attempt do reactivate NÃO encerra a op-pai.
--- Apenas registra last_error e audita; parent op segue 'started'. Encerramento
--- terminal só ocorre via rpc_admin_user_reactivate_confirm ou abandono
--- explícito por watchdog/reconcile.
-CREATE OR REPLACE FUNCTION public.rpc_admin_user_reactivate_fail(_op_id UUID, _error TEXT)
+-- C4 (r3-b.3.4.1): falha de attempt do reactivate — mesmas regras de C2.
+CREATE OR REPLACE FUNCTION public.rpc_admin_user_reactivate_fail(
+  _op_id UUID, _attempt_id UUID, _error TEXT)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-DECLARE v_op RECORD;
+DECLARE v_op RECORD; v_att RECORD; v_max_att INT;
 BEGIN
+  IF _attempt_id IS NULL THEN RAISE EXCEPTION 'attempt_id_required'; END IF;
   SELECT * INTO v_op FROM public.user_auth_pending_ops
     WHERE id=_op_id AND op_kind='reactivate' FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'op_not_found'; END IF;
-  IF v_op.state <> 'started' THEN
-    RETURN jsonb_build_object('ok', true, 'noop', true, 'state', v_op.state);
+
+  SELECT * INTO v_att FROM public.user_op_attempts
+    WHERE id=_attempt_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'attempt_not_found'; END IF;
+  IF v_att.parent_table <> 'user_auth_pending_ops'
+     OR v_att.parent_op_id <> _op_id
+     OR v_att.op_kind <> 'reactivate' THEN
+    RAISE EXCEPTION 'attempt_mismatch';
   END IF;
+  IF v_att.state IN ('confirmed','failed','abandoned') THEN
+    RETURN jsonb_build_object('ok', true, 'noop', true, 'attempt_state', v_att.state);
+  END IF;
+  SELECT MAX(attempt_no) INTO v_max_att FROM public.user_op_attempts
+    WHERE parent_table='user_auth_pending_ops' AND parent_op_id=_op_id;
+  IF v_att.attempt_no <> v_max_att THEN
+    RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt');
+  END IF;
+
   PERFORM admin_internal.mark_mutation_source();
+  UPDATE public.user_op_attempts
+     SET state='failed', finished_at=now(), auth_error=_error
+   WHERE id=_attempt_id;
   UPDATE public.user_auth_pending_ops
      SET last_error=_error
    WHERE id=_op_id;
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
-  VALUES ('user_reactivate_failed', NULL, v_op.actor_profile_id, v_op.target_profile_id,
-    jsonb_build_object('reason', coalesce(_error,'unknown'),'before',NULL,'after',NULL,
-      'changed_fields', ARRAY['state']::text[]));
+  VALUES ('user_reactivate_failed', v_op.actor_user_id, v_op.actor_profile_id, v_op.target_profile_id,
+    jsonb_build_object('reason', coalesce(_error,'unknown'),'before',NULL,
+      'after', jsonb_build_object('attempt_id', _attempt_id, 'attempt_no', v_att.attempt_no),
+      'changed_fields', ARRAY['last_error']::text[]));
   RETURN jsonb_build_object('ok', true);
 END
 $$;
+
 
 -- C5: confirmar password reset
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_password_reset_confirm(_op_id UUID, _outcome JSONB)
@@ -2626,7 +2773,13 @@ DECLARE v_removed TEXT[] := ARRAY[
   'public.rpc_admin_user_ban_confirm(uuid,jsonb)',
   'public.rpc_admin_user_ban_fail(uuid,text)',
   'public.rpc_admin_user_unban_confirm(uuid,jsonb)',
-  'public.rpc_admin_user_unban_fail(uuid,text)'
+  'public.rpc_admin_user_unban_fail(uuid,text)',
+  -- r3-b.3.4.1 item 1: assinaturas antigas de C1..C4 (sem _attempt_id) são
+  -- removidas em favor das novas assinaturas (op_id, attempt_id, outcome/error).
+  'public.rpc_admin_user_disable_confirm(uuid,jsonb)',
+  'public.rpc_admin_user_disable_fail(uuid,text)',
+  'public.rpc_admin_user_reactivate_confirm(uuid,jsonb)',
+  'public.rpc_admin_user_reactivate_fail(uuid,text)'
 ];
   v_sig TEXT;
 BEGIN
@@ -2635,6 +2788,7 @@ BEGIN
   END LOOP;
 END
 $qdrop$;
+
 
 DO $q$
 DECLARE
@@ -2660,10 +2814,10 @@ DECLARE
     'public.rpc_admin_user_password_reset_start(uuid,text,text)',
     'public.rpc_admin_user_finalize_first_access()',
     -- C (14): service_role conclusões / ops internas
-    'public.rpc_admin_user_disable_confirm(uuid,jsonb)',
-    'public.rpc_admin_user_disable_fail(uuid,text)',
-    'public.rpc_admin_user_reactivate_confirm(uuid,jsonb)',
-    'public.rpc_admin_user_reactivate_fail(uuid,text)',
+    'public.rpc_admin_user_disable_confirm(uuid,uuid,jsonb)',
+    'public.rpc_admin_user_disable_fail(uuid,uuid,text)',
+    'public.rpc_admin_user_reactivate_confirm(uuid,uuid,jsonb)',
+    'public.rpc_admin_user_reactivate_fail(uuid,uuid,text)',
     'public.rpc_admin_user_password_reset_confirm(uuid,jsonb)',
     'public.rpc_admin_user_access_link_complete(uuid,jsonb)',
     'public.rpc_admin_user_access_link_fail(uuid,text)',
@@ -2713,10 +2867,10 @@ DECLARE
   );
   -- 14 service_role (C)
   v_service_sig_by_name JSONB := jsonb_build_object(
-    'rpc_admin_user_disable_confirm','public.rpc_admin_user_disable_confirm(uuid,jsonb)',
-    'rpc_admin_user_disable_fail','public.rpc_admin_user_disable_fail(uuid,text)',
-    'rpc_admin_user_reactivate_confirm','public.rpc_admin_user_reactivate_confirm(uuid,jsonb)',
-    'rpc_admin_user_reactivate_fail','public.rpc_admin_user_reactivate_fail(uuid,text)',
+    'rpc_admin_user_disable_confirm','public.rpc_admin_user_disable_confirm(uuid,uuid,jsonb)',
+    'rpc_admin_user_disable_fail','public.rpc_admin_user_disable_fail(uuid,uuid,text)',
+    'rpc_admin_user_reactivate_confirm','public.rpc_admin_user_reactivate_confirm(uuid,uuid,jsonb)',
+    'rpc_admin_user_reactivate_fail','public.rpc_admin_user_reactivate_fail(uuid,uuid,text)',
     'rpc_admin_user_password_reset_confirm','public.rpc_admin_user_password_reset_confirm(uuid,jsonb)',
     'rpc_admin_user_access_link_complete','public.rpc_admin_user_access_link_complete(uuid,jsonb)',
     'rpc_admin_user_access_link_fail','public.rpc_admin_user_access_link_fail(uuid,text)',
@@ -2849,10 +3003,10 @@ BEGIN
     ('rpc_admin_user_password_reset_start(uuid, text, text)','A'),
     ('rpc_admin_user_finalize_first_access()','A'),
     -- C (14)
-    ('rpc_admin_user_disable_confirm(uuid, jsonb)','C'),
-    ('rpc_admin_user_disable_fail(uuid, text)','C'),
-    ('rpc_admin_user_reactivate_confirm(uuid, jsonb)','C'),
-    ('rpc_admin_user_reactivate_fail(uuid, text)','C'),
+    ('rpc_admin_user_disable_confirm(uuid, uuid, jsonb)','C'),
+    ('rpc_admin_user_disable_fail(uuid, uuid, text)','C'),
+    ('rpc_admin_user_reactivate_confirm(uuid, uuid, jsonb)','C'),
+    ('rpc_admin_user_reactivate_fail(uuid, uuid, text)','C'),
     ('rpc_admin_user_password_reset_confirm(uuid, jsonb)','C'),
     ('rpc_admin_user_access_link_complete(uuid, jsonb)','C'),
     ('rpc_admin_user_access_link_fail(uuid, text)','C'),

@@ -558,3 +558,82 @@ bloqueante — o item 5 permanece parcial até 100% verde.
 
 Cobertura completa desses 12 probes é condição necessária para marcar
 o item 5 como "concluído" na Tabela autoritativa do manifesto.
+
+## Item 6 — probes bloqueantes (r3-b.3.4.1)
+
+Verificam vinculação attempt↔op-pai, idempotência de C1/C3, atomicidade
+attempt+parent, autoria derivada da op-pai, transições permitidas em A6
+e ausência de regravação de status em C1.
+
+### R3B341-T1 — confirmação repetida idêntica (idempotente)
+- A6 → attempt_open → Auth ban → C1.
+- Chamar C1 novamente com os mesmos `_op_id`, `_attempt_id`, `_outcome`.
+- Segunda chamada retorna `{ok:true, noop:true, state:'confirmed'}`,
+  sem RAISE, sem novo audit e sem UPDATE em `user_profiles`.
+
+### R3B341-T2 — confirmação repetida conflitante
+- A6 → C1 confirmando; em seguida, `banned_until` é revertido em
+  `auth.users` fora do fluxo (simulação de drift).
+- Novo C1 rejeita com `idempotent_conflict`.
+
+### R3B341-T3 — falha de attempt antiga após nova attempt
+- A6 → attempt_open (A1); attempt_open (A2, mais nova).
+- Chamar `disable_fail(op, A1, error)` retorna
+  `{ok:true, noop:true, reason:'stale_attempt'}`.
+- Parent segue `started`; A2 não é afetada; `last_error` da op não muda.
+
+### R3B341-T4 — sucesso de attempt antiga após nova attempt
+- A6 → attempt_open (A1); attempt_open (A2).
+- Chamar `disable_confirm(op, A1, outcome)` retorna
+  `{ok:true, noop:true, reason:'stale_attempt'}`.
+- Parent segue `started`; perfil segue `disabled` sem novo audit terminal.
+
+### R3B341-T5 — C1 não regrava `status_changed_at`
+- A6 grava `status_changed_at=T0`. Após Auth ban, C1 executa.
+- Ler `user_profiles.status_changed_at` — deve continuar `T0`
+  (C1 não emite UPDATE em status/status_changed_by/status_changed_at).
+
+### R3B341-T6 — C2/C4 mantêm parent `started`
+- A6 → attempt_open → `disable_fail` (attempt corrente).
+- Parent op segue `state='started'`, `last_error` atualizado; attempt em
+  `state='failed'`. `attempt_open` seguinte cria attempt_no+1 com sucesso.
+
+### R3B341-T7 — autoria da op-pai preservada
+- Audit rows de C1/C2/C3/C4 devem apresentar
+  `actor_user_id = op.actor_user_id` e
+  `actor_profile_id = op.actor_profile_id`.
+- Nenhum audit terminal de disable/reactivate pode ter `actor_user_id IS NULL`.
+
+### R3B341-T8 — attempt e parent fechados atomicamente
+- Injetar falha (RAISE) no INSERT em `user_audit_log` dentro de C1 via
+  hook de teste; verificar que nem `user_op_attempts.state` nem
+  `user_auth_pending_ops.state` foram alterados. A transação faz rollback
+  integral.
+
+### R3B341-T9 — erro após Auth alterado, antes da confirmação SQL
+- Simular server function que confirma o ban em `auth.users` e falha
+  antes de chamar C1.
+- Novo `attempt_open` → C1 com nova attempt: `banned_until` já persistido,
+  perfil `disabled`, op ainda `started`; C1 conclui normalmente e fecha
+  attempt+parent atomicamente. Nenhuma reescrita de `status_changed_at`.
+
+### R3B341-T10 — transições de status em A6
+- `active → disabled`: OK.
+- `pending → disabled`: OK; envelope registra `before.status='pending'`.
+- `disabled → disabled`: rejeita com `disable_noop_already_disabled`.
+- Qualquer outro valor: rejeita com `disable_transition_forbidden:from=...`.
+
+### R3B341-T11 — attempt de outra op é rejeitada
+- Criar op1 (disable) e op2 (disable) com attempts próprios; chamar
+  `disable_confirm(op1, attempt_de_op2, outcome)` deve retornar
+  `attempt_mismatch`.
+
+### R3B341-T12 — attempt de op_kind divergente é rejeitada
+- op de `reactivate` recebe C1 (`disable_confirm`) com attempt de op
+  `disable`: rejeita `attempt_mismatch`.
+
+Cobertura completa desses 12 probes é condição necessária para marcar
+o item 6 como "concluído" na Tabela autoritativa do manifesto. O
+alinhamento TS↔SQL das novas assinaturas C1..C4 (com `_attempt_id`)
+segue como pendência do item 15 (matriz de contratos) e do item 7
+(TypeScript), ambos abertos.
