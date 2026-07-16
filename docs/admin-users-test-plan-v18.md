@@ -735,8 +735,10 @@ R3B342-T9. Todos são obrigatórios antes de qualquer conclusão do item 6.
 ### R3B343-T2 — abertura sob convite `reserved`
 - `parent_table='user_invitation_requests'`, op-pai em `state='reserved'`.
 - `attempt_open` é aceito (item 1). Repetir com a mesma op-pai em `state`
-  diferente (`superseded`, `linked`, `expired`) deve abortar com
-  `parent_terminal: parent_table=user_invitation_requests state=…`.
+  diferente (`completed`, `failed`, `superseded`, `expired`) deve abortar
+  com `parent_terminal: parent_table=user_invitation_requests state=…`.
+  Nenhum estado `linked` existe no CHECK de `state`; enumeração real vem
+  do domínio da tabela.
 
 ### R3B343-T3 — reconciliação `in_progress`
 - `parent_table='invitation_reconcile_ops'`, op-pai em
