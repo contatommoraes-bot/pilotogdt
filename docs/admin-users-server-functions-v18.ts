@@ -519,23 +519,6 @@ export const adminUserAccessLinkStart = createServerFn({ method: "POST" })
     }
   });
 
-export const adminUserAccessLinkReissue = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((raw: unknown) =>
-    z.object({ previous_op_id: z.string().uuid(), reason: z.string().min(1) }).parse(raw),
-  )
-  .handler(async ({ data, context }) => {
-    const { data: out, error } = await callAuthedRpc(context, recordCall("rpc_admin_user_access_link_reissue"), {
-      _previous_op_id: data.previous_op_id,
-      _reason: data.reason,
-    });
-    if (error) throw error;
-    // O novo op_id retornado pode ser completado por uma chamada subsequente
-    // a adminUserAccessLinkStart-equivalente ou por um watchdog. Aqui apenas
-    // registramos a intenção; a completude segue o mesmo caminho de complete/fail.
-    return out as { ok: boolean; op_id: string; previous_op_id: string };
-  });
-
 export const adminUserGrantExtraPermission = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((raw: unknown) =>
