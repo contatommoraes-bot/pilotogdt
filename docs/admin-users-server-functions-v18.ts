@@ -1056,14 +1056,16 @@ export const RPC_CONTRACT_MATRIX: RpcContractRow[] = [
     name: "rpc_admin_user_ambiguous_metadata_flag",
     klass: "C",
     params: [
-      { name: "_target_profile_id", sqlType: "uuid", required: true },
+      // r3-b.3.2 item 4: assinatura literal SQL — não usar _target_profile_id/_metadata/_reason.
+      { name: "_invitation_id", sqlType: "uuid", required: false },
       { name: "_auth_user_id", sqlType: "uuid", required: true },
-      { name: "_metadata", sqlType: "jsonb", required: true },
-      { name: "_reason", sqlType: "text", required: true },
+      { name: "_raw_metadata", sqlType: "jsonb", required: true },
+      { name: "_kind", sqlType: "text", required: true },
     ],
     returns: "jsonb",
     touchedTables: ["admin_internal.metadata_incidents"],
   },
+
   // As demais 34 linhas da matriz seguem a mesma forma; o probe R3B3-T16
   // materializa a matriz completa e faz o EXCEPT contra pg_proc.
 ];
