@@ -1099,17 +1099,28 @@ SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
 DECLARE
   v_actor UUID; v_target_user UUID; v_target_email CITEXT;
-  v_op_id UUID; v_admins INT; v_previous_op_id UUID;
+  v_op_id UUID; v_admins INT; v_previous_op_id UUID; v_before_status TEXT;
 BEGIN
   PERFORM admin_internal.check_admin_active();
   v_actor := admin_internal.current_profile_id();
   IF _reason IS NULL OR btrim(_reason)='' THEN RAISE EXCEPTION 'reason_required'; END IF;
   PERFORM admin_internal.lock_admin_pool();
 
-  -- r3-b.3.3 item 5: email do alvo para retorno padronizado.
-  SELECT auth_user_id, email INTO v_target_user, v_target_email
+  -- r3-b.3.3 item 5: email do alvo. r3-b.3.4.1 item 8: capturar status real.
+  SELECT auth_user_id, email, status
+    INTO v_target_user, v_target_email, v_before_status
     FROM public.user_profiles WHERE id = _target_profile_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'not_found'; END IF;
+
+  -- r3-b.3.4.1 item 8: transições permitidas explícitas.
+  --   active   → disabled : caminho normal.
+  --   pending  → disabled : autorizado (revoga convite pendente).
+  --   disabled → disabled : rejeitar como no-op explícito.
+  IF v_before_status = 'disabled' THEN
+    RAISE EXCEPTION 'disable_noop_already_disabled';
+  ELSIF v_before_status NOT IN ('active','pending') THEN
+    RAISE EXCEPTION 'disable_transition_forbidden: from=%', v_before_status;
+  END IF;
 
   -- último admin ativo não pode ser desativado
   SELECT count(*) INTO v_admins FROM public.user_profiles p
@@ -1127,9 +1138,8 @@ BEGIN
    ORDER BY created_at DESC LIMIT 1;
 
   -- r3-b.3.4 item 6: disable é assimétrico — o banco vai a 'disabled' na
-  -- mesma transação da RPC (com KEY_ADMIN_POOL já adquirido e o perfil
-  -- travado FOR UPDATE acima). O Auth é banido depois pela server function;
-  -- se o Auth falhar, o banco permanece 'disabled' e o parent op segue aberto.
+  -- mesma transação da RPC. Auth é banido depois pela server function; se
+  -- Auth falhar, banco permanece 'disabled' e parent op segue aberto.
   INSERT INTO public.user_auth_pending_ops(
     target_profile_id, target_user_id, actor_profile_id, actor_user_id, op_kind
   ) VALUES (_target_profile_id, v_target_user, v_actor, auth.uid(), 'disable')
@@ -1143,18 +1153,20 @@ BEGIN
   PERFORM admin_internal.mark_mutation_source();
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
   VALUES ('user_disable_requested', auth.uid(), v_actor, _target_profile_id,
-    jsonb_build_object('reason',_reason,'before',jsonb_build_object('status','active'),
+    jsonb_build_object('reason',_reason,
+      'before',jsonb_build_object('status', v_before_status),
       'after',jsonb_build_object('op_id',v_op_id,'previous_op_id',v_previous_op_id,'status','disabled'),
       'changed_fields', ARRAY['auth_pending_ops','status']::text[]));
-  -- r3-b.3.3 item 5: contrato uniforme.
   RETURN jsonb_build_object(
     'ok', true, 'op_id', v_op_id,
     'target_user_id', v_target_user,
     'target_email', v_target_email::text,
-    'previous_op_id', v_previous_op_id
+    'previous_op_id', v_previous_op_id,
+    'before_status', v_before_status
   );
 END
 $$;
+
 
 -- A7 (r3-b): iniciar reactivate. Substitui rpc_admin_user_unban_start.
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_reactivate_start(
