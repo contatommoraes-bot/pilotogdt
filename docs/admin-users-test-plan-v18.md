@@ -710,3 +710,71 @@ vínculo direto por `current_attempt_id`. Todos permanecem inertes.
 Item 6 permanece **parcial** até a execução dos 12 probes r3-b.3.4.1
 E dos 9 probes r3-b.3.4.2 acima, além do alinhamento TS ↔ SQL (itens
 7 e 15).
+
+## Probes r3-b.3.4.3 (item 6, endurecimento adicional)
+
+Sete probes bloqueantes adicionais. Substituem R3B342-T1 e complementam
+R3B342-T9. Todos são obrigatórios antes de qualquer conclusão do item 6.
+
+### R3B343-T1 — duas attempt_open simultâneas (substitui R3B342-T1)
+- Duas chamadas concorrentes de `rpc_admin_user_attempt_open` para a mesma
+  op-pai (mesmo `parent_table`, `parent_op_id`, `op_kind`, `snapshot`,
+  `idempotency_key`).
+- A primeira transação cria a attempt A1; a segunda espera no `FOR UPDATE`.
+- Ao liberar, a segunda encontra a attempt started e retorna
+  `{ok:true, replayed:true, attempt_id:A1, attempt_no:1}` (item 2 + 4).
+- `SELECT count(*) FROM user_op_attempts WHERE parent_op_id=op
+   AND state='started'` retorna exatamente `1`.
+- Se as duas chamadas tiverem `idempotency_key` iguais mas `snapshot`
+  diferente, a segunda aborta com `idempotency_payload_conflict` (item 2).
+- Se não tiverem `idempotency_key` (ou chaves diferentes) e o payload
+  divergir, a segunda aborta com `attempt_already_open: attempt_id=A1`
+  (item 4). Nenhuma A2 é criada e o índice parcial
+  `uq_user_op_attempts_one_started` não é violado (item 3).
+
+### R3B343-T2 — abertura sob convite `reserved`
+- `parent_table='user_invitation_requests'`, op-pai em `state='reserved'`.
+- `attempt_open` é aceito (item 1). Repetir com a mesma op-pai em `state`
+  diferente (`superseded`, `linked`, `expired`) deve abortar com
+  `parent_terminal: parent_table=user_invitation_requests state=…`.
+
+### R3B343-T3 — reconciliação `in_progress`
+- `parent_table='invitation_reconcile_ops'`, op-pai em
+  `state='in_progress'`. `attempt_open` é aceito (item 1). Repetir com
+  `state='confirmed'` aborta com `parent_terminal`.
+
+### R3B343-T4 — nova attempt somente após failed/abandoned (item 4)
+- Op-pai `disable` `state='started'`. A1 aberta e depois `failed` via
+  `disable_fail(op, A1, error)`.
+- `attempt_open(op, kind='disable', key=k2, payload=p2)` cria A2
+  `attempt_no=2` (item 4) e atualiza `current_attempt_id` para A2.
+- Tentar `attempt_open` **sem** encerrar A1 (A1 ainda `started`) com
+  payload diferente aborta com `attempt_already_open: attempt_id=A1`.
+
+### R3B343-T5 — preflight bloqueante do índice parcial (item 3)
+- Antes do §Q, inserir manualmente duas linhas `state='started'` para a
+  mesma `(parent_table, parent_op_id)` (bypassando as RPCs). Executar a
+  migration: o preflight `DO $iv$` aborta com mensagem contendo os IDs.
+- Nenhuma linha é encerrada automaticamente; a regularização exige ação
+  humana explícita.
+
+### R3B343-T6 — C2/C4 validam attempt antes do no-op (item 6)
+- Op-pai `disable` já `state='confirmed'`. Chamar
+  `disable_fail(op, _attempt_id=<UUID inexistente>, error)`.
+- Retorno **não** é `parent_terminal`; a chamada aborta com
+  `attempt_not_found` (item 6). Idem se `_attempt_id` pertence a outra
+  op-pai (retorna `attempt_mismatch`).
+- Só depois de attempt válida a rota de no-op `parent_terminal` é
+  possível.
+
+### R3B343-T7 — `idempotency_payload_conflict` (item 2)
+- Duas chamadas seriais com mesma `idempotency_key` mas
+  `_parent_op_id` diferente (ou `_kind` diferente, ou `_snapshot`
+  diferente). A segunda aborta com
+  `idempotency_payload_conflict: key=… attempt_id=<A1>`. A A1 permanece
+  intacta e no estado original.
+
+Item 6 permanece **parcial** até a execução dos 12 probes r3-b.3.4.1,
+dos 9 probes r3-b.3.4.2 e destes 7 probes r3-b.3.4.3 (R3B342-T1 é
+substituído pelo R3B343-T1). Alinhamento TS ↔ SQL (itens 7 e 15)
+continua pendente.
