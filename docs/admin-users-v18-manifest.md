@@ -1,10 +1,11 @@
 # admin-users-v18-manifest.md (revisão r3-b.3.4.1)
 
-Pacote documental v18-r3-b.3.4. **Inerte**. Nenhum arquivo fora de
+Pacote documental v18-r3-b.3.4.1. **Inerte**. Nenhum arquivo fora de
 `docs/` foi modificado. Nenhum SQL foi executado. Nenhuma migration
 real foi criada em `supabase/migrations/`. **Não candidata à aprovação
 final**: `§R` termina com `RAISE EXCEPTION 'PACOTE PARCIAL: execução
 proibida até conclusão de r3-c/r3-d'` como último statement executável.
+
 
 
 ## Aviso — versão única da verdade
