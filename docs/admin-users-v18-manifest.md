@@ -268,24 +268,131 @@ após o §R.
 Nenhum bloco novo aparece após o `RAISE EXCEPTION` do §R; ambos os
 checks foram inseridos **antes** do bloqueio de pacote parcial.
 
+## Item 6 — correção r3-b.3.4.5 (esta fatia)
+
+Aplicado in-place no SQL, **sem** tocar o TypeScript e **sem** apêndice
+após o §R. Nenhuma execução SQL, DDL, DML ou migration real foi
+autorizada nesta fatia; a alteração é exclusivamente documental.
+
+### 1. Reordenamento diagnóstico em `rpc_admin_user_attempt_open`
+
+Ordem obrigatória: (1) whitelist; (2) `invalid_parent_table` antes de
+qualquer SQL dinâmico, lock ou INSERT; (3) resolução de schema;
+(4) `SELECT ... FOR UPDATE` na op-pai; (5) carga da última attempt;
+(6) `attempt_already_confirmed`/`parent_state_inconsistent` quando a
+última attempt está `confirmed`; (7) só então `parent_terminal`
+genérico; (8) demais validações (`attempt_kind_mismatch`, replay por
+chave, uma única `started`, `attempt_already_open`, INSERT com
+tolerância a `unique_violation`).
+
+Dois marcadores literais e únicos foram inseridos no corpo:
+
+```sql
+-- r3-b.3.4.5: attempt-history precedes parent_terminal in attempt_open
+-- r3-b.3.4.5: generic parent_terminal after attempt-history
+```
+
+C2/C4 mantêm a ordem r3-b.3.4.4 e não são alterados. Nomes
+inexistentes (`rpc_admin_user_attempt_confirm`,
+`rpc_admin_user_attempt_fail`) não aparecem no SQL. O probe
+`R3B344-T5` passa a apontar `rpc_admin_user_attempt_open` e cobre os
+dois caminhos (`attempt_already_confirmed`/`parent_state_inconsistent`).
+
+### 2. Remoção estrutural de `user_status_change_ops`
+
+- 2.1 Preflight `DO $iv$` sobre `public.user_op_attempts` bloqueia a
+  migration com `RAISE EXCEPTION` listando os IDs sempre que houver
+  linha legada com `parent_table='user_status_change_ops'`. Sem
+  DELETE, sem correção automática, sem migração de dados.
+- 2.2 Identificação dinâmica do CHECK sobre `parent_table` via
+  `pg_get_constraintdef(c.oid)` (nunca `pg_constraint.consrc`):
+  - 0 candidatos → bloquear;
+  - mais de 1 candidato → bloquear e listar os `conname` encontrados;
+  - exatamente 1 candidato → remover com
+    `EXECUTE format('ALTER TABLE public.user_op_attempts DROP CONSTRAINT %I', v_conname)`
+    e recriar com nome explícito e estável
+    `user_op_attempts_parent_table_check`.
+  Whitelist final: `user_invitation_requests`,
+  `user_auth_pending_ops`, `user_access_link_ops`,
+  `invitation_reconcile_ops`.
+- 2.3 `admin_internal.user_op_attempts_parent_guard` passa a aceitar
+  somente as quatro tabelas da whitelist final; nenhum branch, `CASE`
+  ou fallback com `user_status_change_ops`.
+
+### 3. Endurecimento de `uq_user_op_attempts_idem`
+
+- 3.1 Preflight bloqueante detecta duplicidades por
+  `GROUP BY idempotency_key HAVING count(*) > 1`, listando pares
+  `chave=[ids]`. Sem correção automática.
+- 3.2 Índice homônimo divergente é bloqueado via consulta a
+  `pg_indexes` exibindo o `indexdef` atual; `CREATE UNIQUE INDEX IF
+  NOT EXISTS` só é executado após ambos os preflights passarem.
+
+### 4. §R — checks catalogais estruturados
+
+- §4.1 `pg_get_constraintdef(c.oid)` valida
+  `user_op_attempts_parent_table_check`: contém as 4 tabelas
+  permitidas e **não** contém `user_status_change_ops`.
+- §4.2 `pg_get_functiondef(...)` de
+  `admin_internal.user_op_attempts_parent_guard` valida a mesma
+  whitelist e ausência de `user_status_change_ops`.
+- §4.3 `pg_index.indisunique=true`, `indnkeyatts=1`, `indnatts=1`
+  (sem INCLUDE); coluna-chave resolvida por `pg_attribute` a partir
+  de `indkey[0]` = `idempotency_key`; predicado via `pg_get_expr` e
+  normalização (lowercase, remoção de parênteses, colapso de
+  espaços) equivalente a `idempotency_key is not null`.
+- §4.4 Ordem dos dois marcadores literais em
+  `rpc_admin_user_attempt_open` via `pg_get_functiondef(...)` e
+  `strpos`: ambos existem e `strpos(marker_history) <
+  strpos(marker_generic)`. A verificação **não** usa a primeira
+  ocorrência genérica do texto `parent_terminal` — apenas os
+  marcadores literais r3-b.3.4.5.
+
+### 5. Probes (`admin-users-test-plan-v18.md`)
+
+- `R3B344-T5` atualizado (aponta `rpc_admin_user_attempt_open` e
+  cobre os dois caminhos).
+- `R3B345-T1..T3A/T3B, T4, T5, T6` adicionados. T3A separa o probe
+  da RPC (rejeição em `invalid_parent_table` antes de SQL dinâmico,
+  lock ou INSERT) do probe estrutural T3B (INSERT direto bloqueado
+  pelo CHECK/guard). T3B, T4, T5 e T6 são **probes pré-migração**
+  em fixture controlada, com montagem do estado legado, execução
+  isolada do preflight, comprovação do bloqueio, e rollback
+  integral. Nunca adulterar o ambiente real para produzir o
+  cenário.
+
+### 6. Pendências documentais
+
+As referências desatualizadas em
+`admin-users-unique-index-strategy-v18.md`,
+`admin-users-server-functions-v18.md` e demais docs a
+`user_status_change_ops` no contrato de attempts **não** foram
+alteradas nesta fatia — ficam registradas como pendência documental
+para uma fatia posterior. O escopo autorizado desta fatia é
+rigorosamente restrito aos quatro arquivos abaixo.
+
 ## Bloqueio §R
 
-Preservado exatamente como r3-b.3.1/r3-b.3.2/r3-b.3.3/r3-b.3.3.2:
+Preservado exatamente como r3-b.3.1/r3-b.3.2/r3-b.3.3/r3-b.3.3.2/
+r3-b.3.4/r3-b.3.4.1/r3-b.3.4.2/r3-b.3.4.3/r3-b.3.4.4:
 
 ```sql
 RAISE EXCEPTION
   'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';
 ```
 
-## Arquivos do ZIP r3-b.3.4.2 (19 arquivos)
+Continua sendo o último statement executável da migration. Item 6
+permanece **parcial**.
 
-| Arquivo | Alterado em r3-b.3.4.2? |
+## Arquivos do ZIP r3-b.3.4.5 (19 arquivos)
+
+| Arquivo | Alterado em r3-b.3.4.5? |
 |---|---|
 | admin-users-v18-plan.md | não |
-| admin-users-migration-v18.sql | **sim** (§C.13 `attempt_open` com FOR UPDATE + resolução de schema + `current_attempt_id`; C1/C3 com `auth_user_not_found`, tratamento explícito de estado da attempt e comparação por `current_attempt_id`; C2/C4 com no-op `parent_terminal`; §R com checks de coluna e de corpo por `pg_proc.prosrc`) |
-| admin-users-server-functions-v18.md | não |
-| admin-users-server-functions-v18.ts | não |
-| admin-users-test-plan-v18.md | **sim** (nova seção "Item 6 — probes adicionais (r3-b.3.4.2)" com 9 probes) |
+| admin-users-migration-v18.sql | **sim** (§C.5.1 CHECK renomeado + preflight §2.1 + identificação dinâmica §2.2 + preflights §3.1/§3.2 do índice; parent guard sem `user_status_change_ops`; `rpc_admin_user_attempt_open` reordenado com dois marcadores literais; §R com checks catalogais §4.1–§4.4) |
+| admin-users-server-functions-v18.md | não (pendência documental registrada) |
+| admin-users-server-functions-v18.ts | não (TypeScript inalterado) |
+| admin-users-test-plan-v18.md | **sim** (nova seção "Probes r3-b.3.4.5" com R3B345-T1..T3A/T3B, T4, T5, T6; R3B344-T5 atualizado no texto) |
 | admin-users-acl-snapshot-v18.md | não |
 | admin-users-policies-snapshot-v18.md | não |
 | admin-users-audit-registry-preview-v18.md | não |
@@ -299,9 +406,11 @@ RAISE EXCEPTION
 | admin-users-admin-unconfirmed-v18.md | não |
 | admin-users-role-decisions-v18.md | não |
 | admin-users-role-repair-v18.sql | não |
-| admin-users-unique-index-strategy-v18.md | não |
+| admin-users-unique-index-strategy-v18.md | não (pendência documental registrada) |
 
-Total: 19 arquivos.
+Total: 19 arquivos. Quatro alterados. TypeScript inalterado. §R como
+último bloco executável. Item 6 permanece parcial.
+
 
 
 
