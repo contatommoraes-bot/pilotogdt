@@ -279,7 +279,9 @@ export const adminUserChangeRole = createServerFn({ method: "POST" })
     z
       .object({
         target_profile_id: z.string().uuid(),
-        new_role: z.enum(["admin", "gerencia", "coordenacao", "supervisao", "consulta"]),
+        // r3-b.2 item 15: destinos legados bloqueados no cliente também.
+        new_role: z.enum(["admin", "gerencia", "coordenacao", "supervisao"]),
+
         reason: z.string().min(1),
         confirm_admin_change: z.boolean().default(false),
         preserve_history: z.boolean().default(true),
