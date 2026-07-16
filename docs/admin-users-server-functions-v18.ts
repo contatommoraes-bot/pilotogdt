@@ -641,7 +641,8 @@ export const adminUserAssignTechnician = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { data: out, error } = await callAuthedRpc(context, recordCall("rpc_admin_user_assign_technician"), {
-      _user_profile_id: data.user_profile_id,
+      // r3-b.3 item 3: parâmetro alinhado à assinatura SQL (_target_profile_id).
+      _target_profile_id: data.user_profile_id,
       _technician_id: data.technician_id,
       _reason: data.reason,
     });
