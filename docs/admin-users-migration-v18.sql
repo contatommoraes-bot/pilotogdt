@@ -857,7 +857,13 @@ BEGIN
   VALUES ('user_invitation_cancelled', v_actor,
     jsonb_build_object('reason', _reason, 'before', to_jsonb(v_r), 'after', NULL,
                        'changed_fields', ARRAY['state']::text[]));
-  RETURN jsonb_build_object('ok', true);
+  -- r3-b.3.3 item 5: contrato uniforme.
+  RETURN jsonb_build_object(
+    'ok', true,
+    'invitation_id', _reservation_id,
+    'target_email', v_r.email::text,
+    'previous_op_id', NULL
+  );
 END
 $$;
 
