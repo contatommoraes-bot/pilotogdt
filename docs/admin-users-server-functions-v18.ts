@@ -279,7 +279,9 @@ export const adminUserChangeRole = createServerFn({ method: "POST" })
     z
       .object({
         target_profile_id: z.string().uuid(),
-        new_role: z.enum(["admin", "gerencia", "coordenacao", "supervisao", "consulta"]),
+        // r3-b.2 item 15: destinos legados bloqueados no cliente também.
+        new_role: z.enum(["admin", "gerencia", "coordenacao", "supervisao"]),
+
         reason: z.string().min(1),
         confirm_admin_change: z.boolean().default(false),
         preserve_history: z.boolean().default(true),
@@ -319,7 +321,7 @@ export const adminUserDisableStart = createServerFn({ method: "POST" })
     const attemptRes = await admin.rpc(recordCall("rpc_admin_user_attempt_open"), {
       _parent_table: "user_auth_pending_ops",
       _parent_op_id: op.op_id,
-      _kind: "disable_auth",
+      _kind: "disable", // r3-b.2 item 1: op_kind canônico (sem sufixo _auth)
       _idempotency_key: null,
       _snapshot: { started_at: new Date().toISOString() },
     });
@@ -385,7 +387,7 @@ export const adminUserReactivateStart = createServerFn({ method: "POST" })
     const attemptRes = await admin.rpc(recordCall("rpc_admin_user_attempt_open"), {
       _parent_table: "user_auth_pending_ops",
       _parent_op_id: op.op_id,
-      _kind: "reactivate_auth",
+      _kind: "reactivate", // r3-b.2 item 1: op_kind canônico
       _idempotency_key: null,
       _snapshot: { started_at: new Date().toISOString() },
     });

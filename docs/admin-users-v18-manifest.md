@@ -1,12 +1,61 @@
-# admin-users-v18-manifest.md (revisão r3-b.1)
+# admin-users-v18-manifest.md (revisão r3-b.2)
 
-Pacote documental v18-r3-b.1. **Inerte**. Nenhum arquivo fora de `docs/`
+Pacote documental v18-r3-b.2. **Inerte**. Nenhum arquivo fora de `docs/`
 foi modificado. Nenhum SQL foi executado. Nenhuma migration real foi
 criada em `supabase/migrations/`. Fatia estritamente corretiva sobre o
-r3-b: alinhamento de vocabulário SQL↔TS (op_kind, colunas de reconcile,
-nomes de parâmetros), fluxo de convite real, verificação real do Auth
-em C1/C3, e ajuste do access-link/password-reset. **Não candidata à
-aprovação final** — §R permanece bloqueado por `RAISE EXCEPTION` até r3-d.
+r3-b.1: fecha o alinhamento funcional TS↔SQL nas RPCs de attempt/parent,
+remove `ON CONFLICT` inválido de metadata_incidents, bloqueia destinos
+legados na mudança de role (SQL + TS). **Não candidata à aprovação
+final** — §R permanece bloqueado por `RAISE EXCEPTION` até r3-d.
+
+## Correções r3-b.2 aplicadas in-place
+
+| # | Escopo | Onde |
+|---|---|---|
+| 1 | `rpc_admin_user_attempt_open` insere em `op_kind` (não `kind`); `rpc_admin_user_attempt_close` grava em `auth_snapshot`/`auth_error` (não `terminal_snapshot`/`last_error`); TS envia `_kind: "disable"` e `"reactivate"` sem sufixo `_auth`. | `admin-users-migration-v18.sql` §C.13/§C.14; `admin-users-server-functions-v18.ts` handlers disable/reactivate |
+| 2 | `user_invitation_requests` adicionado à whitelist de `rpc_admin_user_attempt_open`; o parent_guard já cobria essa tabela em `public.%I`, agora ambos caminhos concordam. Convite real deixa de falhar antes de `inviteUserByEmail`. | §C.13 + §C.5.1 |
+| 9 | C11 `rpc_admin_user_ambiguous_metadata_flag` deixa de usar `ON CONFLICT (invitation_id)` — `invitation_id` não é mais UNIQUE em `metadata_incidents`. Idempotência real fica em reconcile_ops + attempt_no. | §I.metadata_incidents |
+| 15 | A5 `rpc_admin_user_change_role` rejeita `_new_role IN ('supervisor','consulta')` com `role_destination_forbidden`; enum Zod do TS remove `consulta`; `supervisor` já não constava. | §A5 SQL + `adminUserChangeRole` TS |
+
+## Correções r3-b.2 registradas para o próximo giro
+
+Os itens abaixo permanecem abertos e serão integrados ao r3-b.3 ou r3-c,
+conforme a ordenação do revisor. Nenhum é dado por resolvido neste ZIP:
+
+- Item 3 (parâmetros): assign/unassign e ambiguous_metadata_flag já usam os
+  nomes literais corretos após a auditoria (`_target_profile_id`;
+  `_invitation_id`, `_auth_user_id`, `_raw_metadata`, `_kind`). O teste
+  estático de nomes literais entra no r3-b.3 junto com o item 16.
+- Item 4 (retornos padronizados): `invitation_id`, `target_user_id`,
+  `target_email` e replay em formato do caminho novo — pendente de
+  reescrita das RPCs de reserve/cancel/renew/access_link/password_reset.
+- Item 5 (assimetria completa disable/reactivate com locks + pendência):
+  fluxo detalhado escrito, ainda depende de RPCs `_start`/`_confirm` com
+  contrato de locks; a materialização é escopo de r3-b.3.
+- Item 6 (conclusão transacional attempt + op-pai): substituir o par
+  attempt_close→parent_confirm por RPC única `parent_confirm_with_attempt`.
+- Item 7 (retry real): RPC `rpc_admin_user_op_retry(_op_id)` que abre uma
+  nova attempt na mesma op-pai. Definir retry/timeout/ambíguo/antigo/abandono.
+- Item 8 (autoria completa): backfill de `actor_user_id`/`actor_profile_id`
+  em `user_auth_pending_ops`, `user_access_link_ops`, `invitation_reconcile_ops`
+  e watchdog, derivados da op-pai.
+- Item 10 (access-link/password-reset): remover `email_sent_at` sem envio
+  real; definir provedor customizado com `operation_id` **ou** usar
+  `resetPasswordForEmail`. Nunca persistir link/token.
+- Item 11 (reissue integral): abrir op nova, attempt, gerar, entregar,
+  confirmar/falhar, `previous_op_id`.
+- Item 12 (reconciliação real): loop com outcomes
+  `pending_trigger_confirmed/completed_valid/auth_not_found/ambiguous_metadata/replay/conflict`.
+- Item 13 (`rpc_admin_user_post_invite_start`): decidir entre integração
+  real ao trigger `consume_invitation` e remoção do inventário.
+- Item 14 (contagem de attempts): remover incremento em renovação de
+  `expires_at`; contagem só em `user_op_attempts`.
+- Item 16 (teste de contrato endurecido): matriz assinatura × parâmetros ×
+  tipos × retorno × classe de cliente × op-pai × estados × tabela/colunas.
+- Item 17 (verificação das 38 RPCs): comparar contra a lista literal em §Q,
+  não contra `rpc_admin_%`; validar efetivamente o conjunto extra.
+
+
 
 ## Correções r3-b.1 aplicadas in-place
 

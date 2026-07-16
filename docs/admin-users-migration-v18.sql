@@ -898,6 +898,14 @@ BEGIN
   v_actor := admin_internal.current_profile_id();
   IF _reason IS NULL OR btrim(_reason)='' THEN RAISE EXCEPTION 'reason_required'; END IF;
 
+  -- r3-b.2 item 15: bloquear destinos legados. 'supervisor' e 'consulta'
+  -- permanecem somente para linhas legadas em user_roles/user_profiles;
+  -- nenhuma mudança de role pode ter esses valores como destino.
+  IF _new_role IN ('supervisor','consulta') THEN
+    RAISE EXCEPTION 'role_destination_forbidden: %', _new_role;
+  END IF;
+
+
   -- KEY_ADMIN_POOL antes de qualquer row lock
   PERFORM admin_internal.lock_admin_pool();
 
@@ -1586,11 +1594,13 @@ SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
 BEGIN
   PERFORM admin_internal.mark_mutation_source();
+  -- r3-b.2 item 9: invitation_id não é mais UNIQUE em metadata_incidents,
+  -- portanto ON CONFLICT (invitation_id) era inválido. C11 passa a ser
+  -- plain INSERT — a idempotência real fica na op-pai (reconcile_ops) e
+  -- no invitation_id + attempt_no do incidente.
   INSERT INTO admin_internal.metadata_incidents(invitation_id, auth_user_id, raw_metadata, kind)
-    VALUES (_invitation_id, _auth_user_id, _raw_metadata, _kind)
-    ON CONFLICT (invitation_id) DO UPDATE
-       SET raw_metadata = EXCLUDED.raw_metadata, kind = EXCLUDED.kind,
-           observed_at = now();
+    VALUES (_invitation_id, _auth_user_id, _raw_metadata, _kind);
+
   INSERT INTO public.user_audit_log(action, envelope)
   VALUES ('user_metadata_incident_flagged',
     jsonb_build_object('reason','ambiguous_metadata',
@@ -1917,6 +1927,11 @@ $$;
 -- C13: abrir attempt vinculado a uma op-pai. Validação de integridade
 -- polimórfica de parent_op_id é feita pelo trigger
 -- admin_internal.user_op_attempts_parent_guard (§C.5.1, r3-b).
+-- r3-b.2 item 1: colunas reais da tabela são (op_kind, auth_snapshot,
+--   auth_error). O r3-b.1 inseria em `kind` e o r3-b.1 fechava em
+--   `terminal_snapshot/last_error`, quebrando qualquer attempt em runtime.
+-- r3-b.2 item 2: 'user_invitation_requests' incluído na whitelist para
+--   destravar attempts de convite reais (invite_reserve → attempt_open).
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_attempt_open(
   _parent_table TEXT, _parent_op_id UUID, _kind TEXT,
   _idempotency_key TEXT, _snapshot JSONB)
@@ -1926,7 +1941,8 @@ AS $$
 DECLARE v_attempt_no INT; v_attempt_id UUID;
 BEGIN
   IF _parent_table NOT IN (
-    'user_status_change_ops','user_auth_pending_ops','user_access_link_ops',
+    'user_invitation_requests','user_status_change_ops',
+    'user_auth_pending_ops','user_access_link_ops',
     'invitation_reconcile_ops'
   ) THEN
     RAISE EXCEPTION 'invalid_parent_table: %', _parent_table;
@@ -1942,7 +1958,7 @@ BEGIN
     FROM public.user_op_attempts
    WHERE parent_table = _parent_table AND parent_op_id = _parent_op_id;
   INSERT INTO public.user_op_attempts(
-    parent_table, parent_op_id, attempt_no, state, kind,
+    parent_table, parent_op_id, attempt_no, state, op_kind,
     idempotency_key, auth_snapshot
   ) VALUES (
     _parent_table, _parent_op_id, v_attempt_no, 'started', _kind,
@@ -1952,6 +1968,7 @@ BEGIN
                             'attempt_no', v_attempt_no);
 END
 $$;
+
 
 -- C14: fechar attempt em estado terminal (confirmed/failed/abandoned).
 -- O trigger op_attempts_terminal_guard bloqueia UPDATEs subsequentes.
@@ -1971,10 +1988,12 @@ BEGIN
   IF v_row.state IN ('confirmed','failed','abandoned') THEN
     RAISE EXCEPTION 'attempt_already_terminal';
   END IF;
+  -- r3-b.2 item 1: escrever nas colunas reais (auth_snapshot/auth_error).
   UPDATE public.user_op_attempts
      SET state=_state, finished_at=now(),
-         terminal_snapshot=_outcome, last_error=_error
+         auth_snapshot=_outcome, auth_error=_error
    WHERE id=_attempt_id;
+
   RETURN jsonb_build_object('ok', true);
 END
 $$;
