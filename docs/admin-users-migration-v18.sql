@@ -445,6 +445,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_auth_open_per_target
   ON public.user_auth_pending_ops(target_profile_id) WHERE state='started';
 CREATE UNIQUE INDEX IF NOT EXISTS uq_auth_idem
   ON public.user_auth_pending_ops(idempotency_key) WHERE idempotency_key IS NOT NULL;
+-- r3-b.3.3.1 item 5: vínculo à op anterior de mesma natureza, persistido
+-- na criação. Permite que o replay idempotente retorne exatamente o mesmo
+-- previous_op_id da chamada original.
+ALTER TABLE public.user_auth_pending_ops
+  ADD COLUMN IF NOT EXISTS supersedes_id UUID
+  REFERENCES public.user_auth_pending_ops(id);
 ALTER TABLE public.user_auth_pending_ops ENABLE ROW LEVEL SECURITY;
 
 -- §C.5.1 Attempts multi-linha vinculadas à op-pai (S12).
@@ -611,6 +617,12 @@ CREATE TABLE IF NOT EXISTS public.user_access_link_ops (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_access_link_open
   ON public.user_access_link_ops(target_profile_id, link_kind) WHERE state='started';
+-- r3-b.3.3.1 item 5: vínculo à op anterior de mesma natureza, persistido
+-- na criação. Permite que o replay idempotente retorne exatamente o mesmo
+-- previous_op_id da chamada original.
+ALTER TABLE public.user_access_link_ops
+  ADD COLUMN IF NOT EXISTS supersedes_id UUID
+  REFERENCES public.user_access_link_ops(id);
 ALTER TABLE public.user_access_link_ops ENABLE ROW LEVEL SECURITY;
 
 -- §C.10 user_audit_log (envelope full + autoria completa auth × profile)
@@ -775,17 +787,23 @@ BEGIN
     RAISE EXCEPTION 'admin_confirmation_required';
   END IF;
 
-  -- idempotência
+  -- idempotência (r3-b.3.3.1 item 5: carregar reserva completa e validar
+  -- identidade do payload; retorno derivado exclusivamente do persistido).
   IF _idempotency_key IS NOT NULL THEN
-    SELECT id INTO v_reservation_id FROM admin_internal.user_invitation_requests
+    SELECT * INTO v_existing FROM admin_internal.user_invitation_requests
       WHERE idempotency_key = _idempotency_key;
-    IF v_reservation_id IS NOT NULL THEN
-      -- r3-b.3.3 item 5: replay carrega o mesmo contrato de retorno.
+    IF FOUND THEN
+      IF v_existing.email <> v_email
+         OR COALESCE(v_existing.full_name,'') <> COALESCE(NULLIF(btrim(_full_name),''),'')
+         OR v_existing.requested_role <> _requested_role
+         OR v_existing.confirm_admin_change IS DISTINCT FROM _confirm_admin_change THEN
+        RAISE EXCEPTION 'idempotency_payload_conflict';
+      END IF;
       RETURN jsonb_build_object(
         'ok', true, 'replayed', true,
-        'invitation_id', v_reservation_id,
-        'target_email', v_email::text,
-        'previous_op_id', NULL
+        'invitation_id', v_existing.id,
+        'target_email', v_existing.email::text,
+        'previous_op_id', v_existing.supersedes_id
       );
     END IF;
   END IF;
@@ -1127,36 +1145,49 @@ AS $$
 DECLARE
   v_actor UUID; v_target_user UUID; v_target_email CITEXT;
   v_op_id UUID; v_previous_op_id UUID;
+  v_replay RECORD;
 BEGIN
   PERFORM admin_internal.check_admin_active();
   v_actor := admin_internal.current_profile_id();
   IF _kind NOT IN ('invite','recovery','magiclink') THEN RAISE EXCEPTION 'invalid_kind'; END IF;
   IF _reason IS NULL OR btrim(_reason)='' THEN RAISE EXCEPTION 'reason_required'; END IF;
+  -- r3-b.3.3.1 item 5: replay idempotente — carregar op persistida completa,
+  -- validar identidade (target_profile_id, target_user_id, link_kind) e
+  -- derivar retorno exclusivamente do persistido (incluindo supersedes_id).
+  IF _idempotency_key IS NOT NULL THEN
+    SELECT * INTO v_replay FROM public.user_access_link_ops
+      WHERE idempotency_key = _idempotency_key;
+    IF FOUND THEN
+      IF v_replay.target_profile_id <> _target_profile_id
+         OR v_replay.link_kind <> _kind THEN
+        RAISE EXCEPTION 'idempotency_payload_conflict';
+      END IF;
+      SELECT email INTO v_target_email
+        FROM public.user_profiles WHERE id = v_replay.target_profile_id;
+      RETURN jsonb_build_object(
+        'ok', true, 'replayed', true,
+        'op_id', v_replay.id,
+        'target_user_id', v_replay.target_user_id,
+        'target_email', v_target_email::text,
+        'previous_op_id', v_replay.supersedes_id
+      );
+    END IF;
+  END IF;
   -- r3-b.3.3 item 5: email do alvo para retorno padronizado.
   SELECT auth_user_id, email INTO v_target_user, v_target_email
     FROM public.user_profiles WHERE id = _target_profile_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'not_found'; END IF;
-  IF _idempotency_key IS NOT NULL THEN
-    SELECT id INTO v_op_id FROM public.user_access_link_ops
-      WHERE idempotency_key = _idempotency_key;
-    IF v_op_id IS NOT NULL THEN
-      -- r3-b.3.3 item 5: replay carrega o mesmo contrato.
-      RETURN jsonb_build_object(
-        'ok', true, 'replayed', true, 'op_id', v_op_id,
-        'target_user_id', v_target_user,
-        'target_email', v_target_email::text,
-        'previous_op_id', NULL
-      );
-    END IF;
-  END IF;
   -- r3-b.3.3 item 5: op anterior de mesma natureza (nullable).
   SELECT id INTO v_previous_op_id
     FROM public.user_access_link_ops
    WHERE target_profile_id = _target_profile_id AND link_kind = _kind
    ORDER BY created_at DESC LIMIT 1;
+  -- r3-b.3.3.1 item 5: persistir vínculo à op anterior para replay exato.
   INSERT INTO public.user_access_link_ops(
-    target_profile_id, target_user_id, actor_profile_id, link_kind, idempotency_key
-  ) VALUES (_target_profile_id, v_target_user, v_actor, _kind, _idempotency_key)
+    target_profile_id, target_user_id, actor_profile_id, link_kind,
+    idempotency_key, supersedes_id
+  ) VALUES (_target_profile_id, v_target_user, v_actor, _kind,
+            _idempotency_key, v_previous_op_id)
   RETURNING id INTO v_op_id;
   PERFORM admin_internal.mark_mutation_source();
   INSERT INTO public.user_audit_log(action, actor_profile_id, target_profile_id, envelope)
@@ -1340,35 +1371,52 @@ AS $$
 DECLARE
   v_actor UUID; v_target_user UUID; v_target_email CITEXT;
   v_op_id UUID; v_previous_op_id UUID;
+  v_replay RECORD;
 BEGIN
   PERFORM admin_internal.check_admin_active();
   v_actor := admin_internal.current_profile_id();
   IF _reason IS NULL OR btrim(_reason)='' THEN RAISE EXCEPTION 'reason_required'; END IF;
+  -- r3-b.3.3.1 item 5: replay idempotente — chave deve pertencer a
+  -- op_kind='password_reset' e ao mesmo alvo; retorno derivado do persistido.
+  IF _idempotency_key IS NOT NULL THEN
+    SELECT * INTO v_replay FROM public.user_auth_pending_ops
+      WHERE idempotency_key = _idempotency_key
+        AND op_kind = 'password_reset';
+    IF FOUND THEN
+      IF v_replay.target_profile_id <> _target_profile_id THEN
+        RAISE EXCEPTION 'idempotency_payload_conflict';
+      END IF;
+      SELECT email INTO v_target_email
+        FROM public.user_profiles WHERE id = v_replay.target_profile_id;
+      RETURN jsonb_build_object(
+        'ok', true, 'replayed', true,
+        'op_id', v_replay.id,
+        'target_user_id', v_replay.target_user_id,
+        'target_email', v_target_email::text,
+        'previous_op_id', v_replay.supersedes_id
+      );
+    END IF;
+    -- Chave existe em outro op_kind (disable/reactivate) → conflito.
+    IF EXISTS (SELECT 1 FROM public.user_auth_pending_ops
+                WHERE idempotency_key = _idempotency_key) THEN
+      RAISE EXCEPTION 'idempotency_payload_conflict';
+    END IF;
+  END IF;
   -- r3-b.3.3 item 5: email do alvo para retorno padronizado.
   SELECT auth_user_id, email INTO v_target_user, v_target_email
     FROM public.user_profiles WHERE id=_target_profile_id;
   IF NOT FOUND THEN RAISE EXCEPTION 'not_found'; END IF;
-  IF _idempotency_key IS NOT NULL THEN
-    SELECT id INTO v_op_id FROM public.user_auth_pending_ops
-      WHERE idempotency_key=_idempotency_key;
-    IF v_op_id IS NOT NULL THEN
-      -- r3-b.3.3 item 5: replay carrega o mesmo contrato.
-      RETURN jsonb_build_object(
-        'ok',true,'replayed',true,'op_id',v_op_id,
-        'target_user_id', v_target_user,
-        'target_email', v_target_email::text,
-        'previous_op_id', NULL
-      );
-    END IF;
-  END IF;
   -- r3-b.3.3 item 5: op anterior de mesma natureza (nullable).
   SELECT id INTO v_previous_op_id
     FROM public.user_auth_pending_ops
    WHERE target_profile_id = _target_profile_id AND op_kind = 'password_reset'
    ORDER BY created_at DESC LIMIT 1;
+  -- r3-b.3.3.1 item 5: persistir vínculo à op anterior para replay exato.
   INSERT INTO public.user_auth_pending_ops(
-    target_profile_id, target_user_id, actor_profile_id, op_kind, idempotency_key
-  ) VALUES (_target_profile_id, v_target_user, v_actor, 'password_reset', _idempotency_key)
+    target_profile_id, target_user_id, actor_profile_id, op_kind,
+    idempotency_key, supersedes_id
+  ) VALUES (_target_profile_id, v_target_user, v_actor, 'password_reset',
+            _idempotency_key, v_previous_op_id)
   RETURNING id INTO v_op_id;
   PERFORM admin_internal.mark_mutation_source();
   INSERT INTO public.user_audit_log(action, actor_profile_id, target_profile_id, envelope)

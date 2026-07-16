@@ -1,6 +1,6 @@
-# admin-users-v18-manifest.md (revisão r3-b.3.3)
+# admin-users-v18-manifest.md (revisão r3-b.3.3.1)
 
-Pacote documental v18-r3-b.3.3. **Inerte**. Nenhum arquivo fora de
+Pacote documental v18-r3-b.3.3.1. **Inerte**. Nenhum arquivo fora de
 `docs/` foi modificado. Nenhum SQL foi executado. Nenhuma migration
 real foi criada em `supabase/migrations/`. **Não candidata à aprovação
 final**: `§R` termina com `RAISE EXCEPTION 'PACOTE PARCIAL: execução
@@ -29,9 +29,10 @@ para essas seções.
 |---|---|---|---|
 | r3-b.3.1 | 4: `migration-v18.sql`, `server-functions-v18.ts`, `v18-manifest.md`, `v18-manifest.sha256` | 15 | Remoção do §S3B3; ordem final; deduplicação TS `adminUserAccessLinkReissue`. |
 | r3-b.3.2 | **3**: `server-functions-v18.ts`, `v18-manifest.md`, `v18-manifest.sha256` | 16 | Correção: `admin-users-migration-v18.sql` permaneceu **byte a byte** idêntico ao r3-b.3.1. Itens 3 e 4 aplicados no TS. |
-| r3-b.3.3 (esta) | 3: `migration-v18.sql`, `v18-manifest.md`, `v18-manifest.sha256` | 16 | Item 5 (retornos padronizados) aplicado in-place nas RPCs A1/A2/A3/A6/A7/A8/A16/A18; limpeza do manifesto para versão única da verdade; TS inalterado. |
+| r3-b.3.3 | 3: `migration-v18.sql`, `v18-manifest.md`, `v18-manifest.sha256` | 16 | Item 5 (retornos padronizados) aplicado in-place nas RPCs A1/A2/A3/A6/A7/A8/A16/A18; limpeza do manifesto para versão única da verdade; TS inalterado. |
+| r3-b.3.3.1 (esta) | 3: `migration-v18.sql`, `v18-manifest.md`, `v18-manifest.sha256` | 16 | Item 5 — correção mínima do replay idempotente em A1/A8/A16: carrega row persistida completa, valida identidade do payload, deriva retorno exclusivamente do persistido (incluindo `previous_op_id` via nova coluna `supersedes_id` em `user_access_link_ops`/`user_auth_pending_ops`), rejeita com `idempotency_payload_conflict` se a chave existir com payload diferente ou (A16) em outro `op_kind`. TS inalterado. |
 
-## Tabela autoritativa de status (r3-b.3.3)
+## Tabela autoritativa de status (r3-b.3.3.1)
 
 Fonte da verdade. Substitui todas as afirmações em seções históricas.
 
@@ -39,7 +40,7 @@ Fonte da verdade. Substitui todas as afirmações em seções históricas.
 |---|---|---|---|
 | 3 | `assign/unassign_technician` usam `_target_profile_id` | **concluído** (r3-b.3) | `admin-users-server-functions-v18.ts`: handlers `adminUserAssignTechnician`/`adminUserUnassignTechnician` + linha `RPC_CONTRACT_MATRIX`. |
 | 4 | `rpc_admin_user_ambiguous_metadata_flag` usa `_invitation_id`, `_auth_user_id`, `_raw_metadata`, `_kind` | **concluído** (r3-b.3.2) | `admin-users-server-functions-v18.ts`: catch do handler de password_reset + linha `RPC_CONTRACT_MATRIX`. |
-| 5 | Retornos padronizados (`invitation_id`, `target_user_id`, `target_email`, `previous_op_id`) | **concluído** (r3-b.3.3) | `admin-users-migration-v18.sql`: §F.A1 `rpc_admin_user_invite_reserve`, §F.A2 `rpc_admin_user_invite_cancel`, §F.A3 `rpc_admin_user_invite_renew`, §F.A6 `rpc_admin_user_disable_start`, §F.A7 `rpc_admin_user_reactivate_start`, §F.A8 `rpc_admin_user_access_link_start`, §F.A16 `rpc_admin_user_password_reset_start`, §I.new2.A18 `rpc_admin_user_access_link_reissue`. Cada `RETURN jsonb_build_object(...)` marcado com comentário `-- r3-b.3.3 item 5`. |
+| 5 | Retornos padronizados (`invitation_id`, `target_user_id`, `target_email`, `previous_op_id`) + replay idempotente exato | **parcial — caminhos novos padronizados; replay idempotente pendente** (r3-b.3.3.1 corrigiu A1/A8/A16, mas restam confirmar A18 e demais consumidoras TS; item 15 alinha `target_email` vs `email` esperado pela consumidora de A18) | `admin-users-migration-v18.sql`: §F.A1 `rpc_admin_user_invite_reserve` (replay valida `email`/`full_name`/`requested_role`/`confirm_admin_change`, retorna `v_existing.supersedes_id`); §F.A8 `rpc_admin_user_access_link_start` (replay valida `target_profile_id`/`link_kind`, persiste `supersedes_id` no INSERT); §F.A16 `rpc_admin_user_password_reset_start` (replay exige `op_kind='password_reset'` e mesmo alvo, persiste `supersedes_id`); §C.6/§C.8 nova coluna `supersedes_id` em `user_auth_pending_ops` e `user_access_link_ops`; demais RPCs A2/A3/A6/A7/A18 mantêm retorno padronizado do r3-b.3.3. |
 | 6 | Assimetria disable/reactivate real dentro de A6/A7 (banco→disabled na RPC; Auth ban depois; Auth unban primeiro no reactivate; banco→active só na conclusão) | **aberto** | §F A6/A7 + §G C1..C4. |
 | 7 | Conclusão transacional como RPC C pública (substitui `post_invite_start` no inventário sem alterar o total 38) | **aberto** | §G nova RPC C + §Q dicionários service_role + §R lista de 38. |
 | 8 | Retry via `attempt_open` reabrindo attempt na mesma op-pai quando último em `failed/abandoned`, preservando `attempt_no`; sem coluna `reason`, sem estado `timeout` | **aberto** | §C.13 corpo real. |
@@ -83,23 +84,73 @@ Este contrato substitui os retornos anteriores (`{ ok, id }`,
 `{ ok, op_id }`, `{ ok, op_id, target_user_id }`) sem alterar
 assinaturas nem inventário. Nenhuma consumidora atual no TypeScript
 foi ajustada nesta fatia — o alinhamento TS ↔ contrato de retorno
-segue como item 15 (matriz completa).
+segue como item 15 (matriz completa). Registro: a consumidora TS
+de `rpc_admin_user_access_link_reissue` ainda espera o campo `email`
+enquanto a RPC retorna `target_email`; esse alinhamento permanece
+formalmente reservado ao item 15.
+
+## Item 5 — correção r3-b.3.3.1 (esta fatia)
+
+Regra geral de idempotência aplicada:
+
+```
+mesma chave + mesmo payload     → mesmo resultado sem novo efeito
+mesma chave + payload diferente → idempotency_payload_conflict
+```
+
+Correções mínimas aplicadas in-place no SQL, sem tocar o TypeScript:
+
+- **A1 `rpc_admin_user_invite_reserve`**: replay carrega a reserva
+  persistida completa por `idempotency_key` (`SELECT * INTO v_existing`),
+  valida `email`, `full_name`, `requested_role`, `confirm_admin_change`
+  contra o payload atual. Divergência → `idempotency_payload_conflict`.
+  Retorno derivado exclusivamente do persistido:
+  `invitation_id = v_existing.id`, `target_email = v_existing.email`,
+  `previous_op_id = v_existing.supersedes_id`. Nunca mistura e-mail da
+  chamada atual com ID de outra reserva.
+- **A8 `rpc_admin_user_access_link_start`**: replay carrega a op
+  persistida completa, valida `target_profile_id` e `link_kind`.
+  Chave pertencente a outro alvo ou outro `link_kind` →
+  `idempotency_payload_conflict`. `previous_op_id` agora é persistido
+  na própria op via nova coluna `supersedes_id` no INSERT, e o replay
+  retorna `v_replay.supersedes_id` — permitindo repetir exatamente o
+  vínculo anterior da chamada original.
+- **A16 `rpc_admin_user_password_reset_start`**: busca por
+  `idempotency_key` exige `op_kind = 'password_reset'`. Chave existente
+  em outro `op_kind` (`disable`/`reactivate`) →
+  `idempotency_payload_conflict`. Valida `target_profile_id` e retorna
+  `target_user_id`, `target_email` e `previous_op_id` (via
+  `supersedes_id`) derivados do persistido, nunca do alvo informado
+  na nova chamada.
+- **Suporte de schema**: novas colunas `supersedes_id UUID REFERENCES …`
+  em `public.user_auth_pending_ops` (§C.6) e
+  `public.user_access_link_ops` (§C.8), adicionadas via
+  `ADD COLUMN IF NOT EXISTS` logo após o `CREATE TABLE` correspondente
+  — nenhuma alteração após o §R. A1 continua usando o `supersedes_id`
+  já existente em `admin_internal.user_invitation_requests`.
+
+A6/A7 (disable/reactivate) não expõem `_idempotency_key` no r3-b.3.3
+e portanto não têm caminho de replay a corrigir nesta fatia.
+
+Testes formais do item 5 (contrato de replay idempotente) permanecem
+reservados ao arquivo `admin-users-test-plan-v18.md` em fatia posterior;
+esta correção mínima não os adicionou.
 
 ## Bloqueio §R
 
-Preservado exatamente como r3-b.3.1/r3-b.3.2:
+Preservado exatamente como r3-b.3.1/r3-b.3.2/r3-b.3.3:
 
 ```sql
 RAISE EXCEPTION
   'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';
 ```
 
-## Arquivos do ZIP r3-b.3.3 (19 arquivos)
+## Arquivos do ZIP r3-b.3.3.1 (19 arquivos)
 
-| Arquivo | Alterado em r3-b.3.3? |
+| Arquivo | Alterado em r3-b.3.3.1? |
 |---|---|
 | admin-users-v18-plan.md | não |
-| admin-users-migration-v18.sql | **sim** (item 5 in-place) |
+| admin-users-migration-v18.sql | **sim** (replay A1/A8/A16 + coluna `supersedes_id`) |
 | admin-users-server-functions-v18.md | não |
 | admin-users-server-functions-v18.ts | não |
 | admin-users-test-plan-v18.md | não |
