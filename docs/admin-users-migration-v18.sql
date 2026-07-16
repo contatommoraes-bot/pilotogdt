@@ -1978,10 +1978,12 @@ BEGIN
   IF v_row.state IN ('confirmed','failed','abandoned') THEN
     RAISE EXCEPTION 'attempt_already_terminal';
   END IF;
+  -- r3-b.2 item 1: escrever nas colunas reais (auth_snapshot/auth_error).
   UPDATE public.user_op_attempts
      SET state=_state, finished_at=now(),
-         terminal_snapshot=_outcome, last_error=_error
+         auth_snapshot=_outcome, auth_error=_error
    WHERE id=_attempt_id;
+
   RETURN jsonb_build_object('ok', true);
 END
 $$;
