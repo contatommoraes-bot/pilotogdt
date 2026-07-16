@@ -270,15 +270,15 @@ RAISE EXCEPTION
   'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';
 ```
 
-## Arquivos do ZIP r3-b.3.4 (19 arquivos)
+## Arquivos do ZIP r3-b.3.4.2 (19 arquivos)
 
-| Arquivo | Alterado em r3-b.3.4? |
+| Arquivo | Alterado em r3-b.3.4.2? |
 |---|---|
 | admin-users-v18-plan.md | não |
-| admin-users-migration-v18.sql | **sim** (A6/A7/C2/C4 + coluna `actor_user_id` em `user_access_link_ops` + A8 persiste/compara ambos os IDs + §R checa `uq_access_link_idem` no catálogo e presença da coluna) |
+| admin-users-migration-v18.sql | **sim** (§C.13 `attempt_open` com FOR UPDATE + resolução de schema + `current_attempt_id`; C1/C3 com `auth_user_not_found`, tratamento explícito de estado da attempt e comparação por `current_attempt_id`; C2/C4 com no-op `parent_terminal`; §R com checks de coluna e de corpo por `pg_proc.prosrc`) |
 | admin-users-server-functions-v18.md | não |
 | admin-users-server-functions-v18.ts | não |
-| admin-users-test-plan-v18.md | não |
+| admin-users-test-plan-v18.md | **sim** (nova seção "Item 6 — probes adicionais (r3-b.3.4.2)" com 9 probes) |
 | admin-users-acl-snapshot-v18.md | não |
 | admin-users-policies-snapshot-v18.md | não |
 | admin-users-audit-registry-preview-v18.md | não |
