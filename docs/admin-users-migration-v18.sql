@@ -642,6 +642,11 @@ ALTER TABLE public.user_access_link_ops
 ALTER TABLE public.user_access_link_ops
   ADD COLUMN IF NOT EXISTS reason TEXT,
   ADD COLUMN IF NOT EXISTS target_email_snapshot CITEXT;
+-- r3-b.3.4 item 9 (pendência transportada): autoria dupla auth × profile em
+-- user_access_link_ops. A8 preenche actor_user_id junto ao actor_profile_id
+-- na criação; replay idempotente compara ambos.
+ALTER TABLE public.user_access_link_ops
+  ADD COLUMN IF NOT EXISTS actor_user_id UUID REFERENCES auth.users(id);
 -- r3-b.3.3.2 item 1: unicidade real da chave idempotente. Preflight
 -- bloqueante lista IDs duplicados; jamais escolhe linha arbitrariamente.
 DO $ax$
