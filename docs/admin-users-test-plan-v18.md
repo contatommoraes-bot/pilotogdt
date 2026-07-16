@@ -850,3 +850,91 @@ dos 9 probes r3-b.3.4.2, dos 7 probes r3-b.3.4.3 e dos 7 probes
 r3-b.3.4.4 acima. Alinhamento TS ↔ SQL (itens 7 e 15) continua
 pendente.
 
+
+## Probes r3-b.3.4.5 (item 6, reordenamento diagnóstico + remoção de user_status_change_ops + endurecimento de uq_user_op_attempts_idem)
+
+Seis probes bloqueantes adicionais. Complementam R3B344-T1..T7 e o
+probe R3B344-T5 (atualizado) e são obrigatórios antes de qualquer
+conclusão do item 6. **Nota r3-b.3.4.5**: `R3B344-T5` passa a apontar
+para `rpc_admin_user_attempt_open` e cobrir **os dois** caminhos
+(`attempt_already_confirmed` e `parent_state_inconsistent`) — a
+enumeração original é substituída por esta redação.
+
+T3B, T4, T5 e T6 abaixo são **probes pré-migração** executados em
+fixture controlada. As regras são estritas:
+
+1. montar o estado legado somente em transação isolada ou banco descartável;
+2. executar apenas o trecho de preflight correspondente;
+3. comprovar o bloqueio e a mensagem esperada;
+4. executar rollback integral;
+5. nunca adulterar o ambiente real para produzir o cenário.
+
+### R3B345-T1 — attempt_open: parent confirmed + última attempt confirmed
+- Op-pai em `user_auth_pending_ops` com `state='confirmed'`.
+- Última attempt (por `attempt_no` DESC) em `state='confirmed'`.
+- Chamar `rpc_admin_user_attempt_open('user_auth_pending_ops', op, kind, k, s)`.
+- Aborta com `attempt_already_confirmed: attempt_id=<A> attempt_no=<n>`.
+- Nenhuma nova attempt é criada; `current_attempt_id` da op-pai não muda.
+- A rejeição ocorre no bloco `attempt-history precedes parent_terminal in
+  attempt_open`; jamais é classificada como `parent_terminal`.
+
+### R3B345-T2 — attempt_open: parent aberto + última attempt confirmed
+- Op-pai em `user_auth_pending_ops` com `state='started'` (drift real).
+- Última attempt em `state='confirmed'`.
+- Chamar `rpc_admin_user_attempt_open(...)`.
+- Aborta com `parent_state_inconsistent: attempt_id=<A>
+  attempt_state=confirmed parent_state=started`.
+- Nenhuma nova attempt é criada; `current_attempt_id` não muda.
+- A rejeição ocorre no mesmo bloco de attempt-history; jamais como
+  `parent_terminal`.
+
+### R3B345-T3A — invalid_parent_table antes de SQL dinâmico, lock ou INSERT
+- Chamar `rpc_admin_user_attempt_open('user_status_change_ops', qualquer,
+  qualquer, qualquer, qualquer)`.
+- Aborta com `invalid_parent_table: user_status_change_ops`.
+- A rejeição ocorre ANTES de qualquer `EXECUTE format(...)`, qualquer
+  `SELECT ... FOR UPDATE` e qualquer INSERT em `user_op_attempts`. O CHECK
+  e o parent guard não são exercitados neste probe.
+
+### R3B345-T3B — INSERT direto com user_status_change_ops rejeitado pelo CHECK/guard
+- Probe **pré-migração** em fixture transacional controlada.
+- Tentar INSERT direto em `public.user_op_attempts` com
+  `parent_table='user_status_change_ops'`.
+- Rejeitado pelo CHECK `user_op_attempts_parent_table_check` e/ou pelo
+  trigger `trg_user_op_attempts_parent_guard`.
+- Rollback integral ao término.
+
+### R3B345-T4 — linha legada com user_status_change_ops bloqueia o ALTER
+- Probe **pré-migração** em fixture transacional controlada.
+- Popular `public.user_op_attempts` com linha(s) cujo `parent_table` seja
+  `'user_status_change_ops'` (bypassando temporariamente o CHECK/guard em
+  fixture, ou usando um snapshot legado).
+- Executar apenas o trecho §2.1 da migration.
+- Aborta com `r3-b.3.4.5: user_op_attempts contém <n> linha(s) legadas com
+  parent_table='user_status_change_ops'; regularizar manualmente. IDs: <ids>`.
+- Rollback integral ao término.
+
+### R3B345-T5 — índice homônimo divergente bloqueia com indexdef
+- Probe **pré-migração** em fixture transacional controlada.
+- Criar um índice com o nome `uq_user_op_attempts_idem` mas com definição
+  divergente do contrato (por exemplo, sem `WHERE idempotency_key IS NOT NULL`,
+  ou com INCLUDE, ou multi-coluna).
+- Executar apenas o trecho §3.2 da migration.
+- Aborta com `r3-b.3.4.5: uq_user_op_attempts_idem já existe com definição
+  divergente do contrato (regularizar manualmente). indexdef atual: <def>`.
+- Rollback integral ao término.
+
+### R3B345-T6 — duplicidade de idempotency_key bloqueia antes da criação do índice
+- Probe **pré-migração** em fixture transacional controlada.
+- Populate `public.user_op_attempts` com duas ou mais linhas compartilhando
+  a mesma `idempotency_key` (em fixture onde o índice ainda não existe).
+- Executar apenas o trecho §3.1 da migration.
+- Aborta com `r3-b.3.4.5: duplicidade de idempotency_key em
+  public.user_op_attempts (regularizar manualmente antes de criar
+  uq_user_op_attempts_idem): <chave>=[<ids>]; ...`.
+- Rollback integral ao término.
+
+Item 6 permanece **parcial** até a execução dos 12 probes r3-b.3.4.1,
+dos 9 probes r3-b.3.4.2, dos 7 probes r3-b.3.4.3, dos 7 probes
+r3-b.3.4.4 (com `R3B344-T5` atualizado nesta fatia) e destes 6 probes
+r3-b.3.4.5. Alinhamento TS ↔ SQL (itens 7 e 15) continua pendente.
