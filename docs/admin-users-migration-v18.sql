@@ -2854,7 +2854,7 @@ BEGIN
     RAISE EXCEPTION 'r3-a: user_roles ainda concede DELETE a % roles (S4)', v_count;
   END IF;
 
-  RAISE NOTICE 'r3-b.3.1 verification checks executed (fatia intermediária; r3-c/r3-d pendentes)';
+  RAISE NOTICE 'r3-b.3.3 verification checks executed (fatia intermediária; r3-c/r3-d pendentes)';
 
   -- Bloqueio explícito e intencional de pacote parcial. §R é o ÚLTIMO bloco
   -- executável desta migration. Nenhum DDL, função ou correção pode aparecer
