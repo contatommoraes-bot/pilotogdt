@@ -1126,17 +1126,26 @@ BEGIN
    WHERE target_profile_id = _target_profile_id AND op_kind = 'disable'
    ORDER BY created_at DESC LIMIT 1;
 
+  -- r3-b.3.4 item 6: disable é assimétrico — o banco vai a 'disabled' na
+  -- mesma transação da RPC (com KEY_ADMIN_POOL já adquirido e o perfil
+  -- travado FOR UPDATE acima). O Auth é banido depois pela server function;
+  -- se o Auth falhar, o banco permanece 'disabled' e o parent op segue aberto.
   INSERT INTO public.user_auth_pending_ops(
-    target_profile_id, target_user_id, actor_profile_id, op_kind
-  ) VALUES (_target_profile_id, v_target_user, v_actor, 'disable')
+    target_profile_id, target_user_id, actor_profile_id, actor_user_id, op_kind
+  ) VALUES (_target_profile_id, v_target_user, v_actor, auth.uid(), 'disable')
   RETURNING id INTO v_op_id;
+
+  UPDATE public.user_profiles
+     SET status='disabled', status_changed_by=v_actor,
+         status_changed_at=now(), updated_at=now()
+   WHERE id=_target_profile_id;
 
   PERFORM admin_internal.mark_mutation_source();
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
   VALUES ('user_disable_requested', auth.uid(), v_actor, _target_profile_id,
-    jsonb_build_object('reason',_reason,'before',NULL,
-      'after',jsonb_build_object('op_id',v_op_id,'previous_op_id',v_previous_op_id),
-      'changed_fields', ARRAY['auth_pending_ops']::text[]));
+    jsonb_build_object('reason',_reason,'before',jsonb_build_object('status','active'),
+      'after',jsonb_build_object('op_id',v_op_id,'previous_op_id',v_previous_op_id,'status','disabled'),
+      'changed_fields', ARRAY['auth_pending_ops','status']::text[]));
   -- r3-b.3.3 item 5: contrato uniforme.
   RETURN jsonb_build_object(
     'ok', true, 'op_id', v_op_id,
