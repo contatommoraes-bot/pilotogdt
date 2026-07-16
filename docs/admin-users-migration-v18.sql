@@ -1981,7 +1981,8 @@ CREATE OR REPLACE FUNCTION public.rpc_admin_user_access_link_reissue(
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-DECLARE v_actor UUID; v_prev RECORD; v_new_op UUID;
+DECLARE
+  v_actor UUID; v_prev RECORD; v_new_op UUID; v_target_email CITEXT;
 BEGIN
   PERFORM admin_internal.check_admin_active();
   v_actor := admin_internal.current_profile_id();
@@ -1989,6 +1990,8 @@ BEGIN
   SELECT * INTO v_prev FROM public.user_access_link_ops
     WHERE id = _previous_op_id FOR SHARE;
   IF NOT FOUND THEN RAISE EXCEPTION 'previous_op_not_found'; END IF;
+  -- r3-b.3.3 item 5: email do alvo derivado do perfil.
+  SELECT email INTO v_target_email FROM public.user_profiles WHERE id = v_prev.target_profile_id;
   INSERT INTO public.user_access_link_ops(
     target_profile_id, target_user_id, actor_profile_id, link_kind
   ) VALUES (v_prev.target_profile_id, v_prev.target_user_id, v_actor, v_prev.link_kind)
@@ -1999,7 +2002,13 @@ BEGIN
     jsonb_build_object('reason',_reason,'before',jsonb_build_object('previous_op_id',_previous_op_id),
       'after',jsonb_build_object('op_id',v_new_op,'kind',v_prev.link_kind,'reissue',true),
       'changed_fields', ARRAY['access_link_ops']::text[]));
-  RETURN jsonb_build_object('ok', true, 'op_id', v_new_op, 'previous_op_id', _previous_op_id);
+  -- r3-b.3.3 item 5: contrato uniforme.
+  RETURN jsonb_build_object(
+    'ok', true, 'op_id', v_new_op,
+    'target_user_id', v_prev.target_user_id,
+    'target_email', v_target_email::text,
+    'previous_op_id', _previous_op_id
+  );
 END
 $$;
 
