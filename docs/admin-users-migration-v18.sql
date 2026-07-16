@@ -1789,6 +1789,23 @@ BEGIN
     RAISE EXCEPTION 'attempt_mismatch';
   END IF;
 
+  -- r3-b.3.4.4 item 4: stale_attempt vem ANTES de parent_terminal e do
+  -- estado terminal da attempt corrente. Resultado atrasado de attempt
+  -- antiga (após retomada com nova attempt) precisa ser classificado
+  -- como stale, mesmo que a op-pai já esteja terminal.
+  IF v_op.current_attempt_id IS DISTINCT FROM _attempt_id THEN
+    RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt',
+                              'attempt_id', _attempt_id,
+                              'current_attempt_id', v_op.current_attempt_id);
+  END IF;
+  SELECT MAX(attempt_no) INTO v_max_att FROM public.user_op_attempts
+    WHERE parent_table='user_auth_pending_ops' AND parent_op_id=_op_id;
+  IF v_att.attempt_no <> v_max_att THEN
+    RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt',
+                              'attempt_no', v_att.attempt_no,
+                              'current_attempt_no', v_max_att);
+  END IF;
+
   -- r3-b.3.4.2 item 4: parent terminal → no-op idempotente (sem mutação).
   IF v_op.state <> 'started' THEN
     RETURN jsonb_build_object('ok', true, 'noop', true,
@@ -1797,15 +1814,8 @@ BEGIN
 
   IF v_att.state IN ('confirmed','failed','abandoned') THEN
     RETURN jsonb_build_object('ok', true, 'noop', true, 'attempt_state', v_att.state);
-  END IF;
-  IF v_op.current_attempt_id IS DISTINCT FROM _attempt_id THEN
-    RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt');
-  END IF;
-  SELECT MAX(attempt_no) INTO v_max_att FROM public.user_op_attempts
-    WHERE parent_table='user_auth_pending_ops' AND parent_op_id=_op_id;
-  IF v_att.attempt_no <> v_max_att THEN
-    RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt');
-  END IF;
+  END IF>
+
 
 
   PERFORM admin_internal.mark_mutation_source();
