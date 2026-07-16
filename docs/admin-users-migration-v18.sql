@@ -514,7 +514,32 @@ CREATE INDEX IF NOT EXISTS ix_user_op_attempts_parent
 CREATE UNIQUE INDEX IF NOT EXISTS uq_user_op_attempts_idem
   ON public.user_op_attempts(idempotency_key)
   WHERE idempotency_key IS NOT NULL;
+-- r3-b.3.4.3 item 3: no máximo uma attempt em state='started' por op-pai.
+-- Preflight bloqueante: se já houver mais de uma linha started para o mesmo
+-- (parent_table, parent_op_id), abortar o pacote e listar os IDs. Nenhuma
+-- linha é encerrada automaticamente — a regularização é manual e explícita.
+DO $iv$
+DECLARE v_dups INT; v_ids TEXT;
+BEGIN
+  SELECT count(*), string_agg(sig, '; ') INTO v_dups, v_ids FROM (
+    SELECT parent_table || ':' || parent_op_id || '=[' ||
+           string_agg(id::text, ',') || ']' AS sig
+      FROM public.user_op_attempts
+     WHERE state='started'
+     GROUP BY parent_table, parent_op_id
+     HAVING count(*) > 1
+  ) d;
+  IF v_dups > 0 THEN
+    RAISE EXCEPTION
+      'r3-b.3.4.3: user_op_attempts com múltiplas attempts started na mesma op-pai (regularizar manualmente): %',
+      v_ids;
+  END IF;
+END $iv$;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_user_op_attempts_one_started
+  ON public.user_op_attempts(parent_table, parent_op_id)
+  WHERE state='started';
 ALTER TABLE public.user_op_attempts ENABLE ROW LEVEL SECURITY;
+
 -- Append-only: uma vez confirmed/failed/abandoned, não pode ser reescrito.
 DROP TRIGGER IF EXISTS trg_user_op_attempts_terminal_guard ON public.user_op_attempts;
 CREATE OR REPLACE FUNCTION admin_internal.op_attempts_terminal_guard()
