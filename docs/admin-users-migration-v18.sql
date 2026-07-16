@@ -642,6 +642,11 @@ ALTER TABLE public.user_access_link_ops
 ALTER TABLE public.user_access_link_ops
   ADD COLUMN IF NOT EXISTS reason TEXT,
   ADD COLUMN IF NOT EXISTS target_email_snapshot CITEXT;
+-- r3-b.3.4 item 9 (pendência transportada): autoria dupla auth × profile em
+-- user_access_link_ops. A8 preenche actor_user_id junto ao actor_profile_id
+-- na criação; replay idempotente compara ambos.
+ALTER TABLE public.user_access_link_ops
+  ADD COLUMN IF NOT EXISTS actor_user_id UUID REFERENCES auth.users(id);
 -- r3-b.3.3.2 item 1: unicidade real da chave idempotente. Preflight
 -- bloqueante lista IDs duplicados; jamais escolhe linha arbitrariamente.
 DO $ax$
@@ -1121,17 +1126,26 @@ BEGIN
    WHERE target_profile_id = _target_profile_id AND op_kind = 'disable'
    ORDER BY created_at DESC LIMIT 1;
 
+  -- r3-b.3.4 item 6: disable é assimétrico — o banco vai a 'disabled' na
+  -- mesma transação da RPC (com KEY_ADMIN_POOL já adquirido e o perfil
+  -- travado FOR UPDATE acima). O Auth é banido depois pela server function;
+  -- se o Auth falhar, o banco permanece 'disabled' e o parent op segue aberto.
   INSERT INTO public.user_auth_pending_ops(
-    target_profile_id, target_user_id, actor_profile_id, op_kind
-  ) VALUES (_target_profile_id, v_target_user, v_actor, 'disable')
+    target_profile_id, target_user_id, actor_profile_id, actor_user_id, op_kind
+  ) VALUES (_target_profile_id, v_target_user, v_actor, auth.uid(), 'disable')
   RETURNING id INTO v_op_id;
+
+  UPDATE public.user_profiles
+     SET status='disabled', status_changed_by=v_actor,
+         status_changed_at=now(), updated_at=now()
+   WHERE id=_target_profile_id;
 
   PERFORM admin_internal.mark_mutation_source();
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
   VALUES ('user_disable_requested', auth.uid(), v_actor, _target_profile_id,
-    jsonb_build_object('reason',_reason,'before',NULL,
-      'after',jsonb_build_object('op_id',v_op_id,'previous_op_id',v_previous_op_id),
-      'changed_fields', ARRAY['auth_pending_ops']::text[]));
+    jsonb_build_object('reason',_reason,'before',jsonb_build_object('status','active'),
+      'after',jsonb_build_object('op_id',v_op_id,'previous_op_id',v_previous_op_id,'status','disabled'),
+      'changed_fields', ARRAY['auth_pending_ops','status']::text[]));
   -- r3-b.3.3 item 5: contrato uniforme.
   RETURN jsonb_build_object(
     'ok', true, 'op_id', v_op_id,
@@ -1150,15 +1164,21 @@ SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
 DECLARE
   v_actor UUID; v_target_user UUID; v_target_email CITEXT;
-  v_op_id UUID; v_previous_op_id UUID;
+  v_op_id UUID; v_previous_op_id UUID; v_status TEXT;
 BEGIN
   PERFORM admin_internal.check_admin_active();
   v_actor := admin_internal.current_profile_id();
   IF _reason IS NULL OR btrim(_reason)='' THEN RAISE EXCEPTION 'reason_required'; END IF;
-  -- r3-b.3.3 item 5: email do alvo para retorno padronizado.
-  SELECT auth_user_id, email INTO v_target_user, v_target_email
+  -- r3-b.3.3 item 5 + r3-b.3.4 item 6: valida vínculo, e-mail e status
+  -- corrente. Reactivate é assimétrico — NÃO altera user_profiles.status
+  -- aqui; só a conclusão service_role (C3) flipará para 'active' após
+  -- verificar o unban real em auth.users.
+  SELECT auth_user_id, email, status INTO v_target_user, v_target_email, v_status
     FROM public.user_profiles WHERE id = _target_profile_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'not_found'; END IF;
+  IF v_status <> 'disabled' THEN
+    RAISE EXCEPTION 'reactivate_requires_disabled_status: current=%', v_status;
+  END IF;
 
   -- r3-b.3.3 item 5: op anterior de mesma natureza (nullable).
   SELECT id INTO v_previous_op_id
@@ -1167,14 +1187,14 @@ BEGIN
    ORDER BY created_at DESC LIMIT 1;
 
   INSERT INTO public.user_auth_pending_ops(
-    target_profile_id, target_user_id, actor_profile_id, op_kind
-  ) VALUES (_target_profile_id, v_target_user, v_actor, 'reactivate')
+    target_profile_id, target_user_id, actor_profile_id, actor_user_id, op_kind
+  ) VALUES (_target_profile_id, v_target_user, v_actor, auth.uid(), 'reactivate')
   RETURNING id INTO v_op_id;
   PERFORM admin_internal.mark_mutation_source();
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
   VALUES ('user_reactivate_requested', auth.uid(), v_actor, _target_profile_id,
-    jsonb_build_object('reason',_reason,'before',NULL,
-      'after',jsonb_build_object('op_id',v_op_id,'previous_op_id',v_previous_op_id),
+    jsonb_build_object('reason',_reason,'before',jsonb_build_object('status','disabled'),
+      'after',jsonb_build_object('op_id',v_op_id,'previous_op_id',v_previous_op_id,'status','disabled'),
       'changed_fields', ARRAY['auth_pending_ops']::text[]));
   -- r3-b.3.3 item 5: contrato uniforme.
   RETURN jsonb_build_object(
@@ -1215,7 +1235,8 @@ BEGIN
       IF v_replay.target_profile_id <> _target_profile_id
          OR v_replay.link_kind <> _kind
          OR COALESCE(v_replay.reason,'') <> COALESCE(_reason,'')
-         OR v_replay.actor_profile_id IS DISTINCT FROM v_actor THEN
+         OR v_replay.actor_profile_id IS DISTINCT FROM v_actor
+         OR v_replay.actor_user_id IS DISTINCT FROM auth.uid() THEN
         RAISE EXCEPTION 'idempotency_payload_conflict';
       END IF;
       -- item 5: alvo persistido deve seguir casado com o vínculo Auth atual.
@@ -1250,9 +1271,9 @@ BEGIN
    ORDER BY created_at DESC LIMIT 1;
   -- r3-b.3.3.2 itens 3 e 4: persistir reason + snapshot do e-mail para replay.
   INSERT INTO public.user_access_link_ops(
-    target_profile_id, target_user_id, actor_profile_id, link_kind,
+    target_profile_id, target_user_id, actor_profile_id, actor_user_id, link_kind,
     idempotency_key, supersedes_id, reason, target_email_snapshot
-  ) VALUES (_target_profile_id, v_target_user, v_actor, _kind,
+  ) VALUES (_target_profile_id, v_target_user, v_actor, auth.uid(), _kind,
             _idempotency_key, v_previous_op_id, _reason, v_target_email)
   RETURNING id INTO v_op_id;
   PERFORM admin_internal.mark_mutation_source();
@@ -1622,7 +1643,11 @@ BEGIN
 END
 $$;
 
--- C2 (r3-b): falhar disable. Substitui rpc_admin_user_ban_fail.
+-- C2 (r3-b.3.4 item 6): falha de attempt do disable NÃO encerra a op-pai.
+-- Apenas registra last_error e audita; parent op segue 'started' para que a
+-- server function possa abrir nova attempt via attempt_open. Encerramento
+-- terminal do parent op só ocorre via rpc_admin_user_disable_confirm ou via
+-- abandono explícito por watchdog/reconcile (fora desta RPC).
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_disable_fail(_op_id UUID, _error TEXT)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
@@ -1632,10 +1657,13 @@ BEGIN
   SELECT * INTO v_op FROM public.user_auth_pending_ops
     WHERE id=_op_id AND op_kind='disable' FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'op_not_found'; END IF;
-  IF v_op.state <> 'started' THEN RAISE EXCEPTION 'op_not_open'; END IF;
+  IF v_op.state <> 'started' THEN
+    -- Resultado atrasado: parent op já em estado terminal. Idempotente: no-op.
+    RETURN jsonb_build_object('ok', true, 'noop', true, 'state', v_op.state);
+  END IF;
   PERFORM admin_internal.mark_mutation_source();
   UPDATE public.user_auth_pending_ops
-     SET state='failed', finished_at=now(), last_error=_error
+     SET last_error=_error
    WHERE id=_op_id;
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
   VALUES ('user_disable_failed', NULL, v_op.actor_profile_id, v_op.target_profile_id,
@@ -1680,7 +1708,10 @@ BEGIN
 END
 $$;
 
--- C4 (r3-b): falhar reactivate. Substitui rpc_admin_user_unban_fail.
+-- C4 (r3-b.3.4 item 6): falha de attempt do reactivate NÃO encerra a op-pai.
+-- Apenas registra last_error e audita; parent op segue 'started'. Encerramento
+-- terminal só ocorre via rpc_admin_user_reactivate_confirm ou abandono
+-- explícito por watchdog/reconcile.
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_reactivate_fail(_op_id UUID, _error TEXT)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
@@ -1690,10 +1721,12 @@ BEGIN
   SELECT * INTO v_op FROM public.user_auth_pending_ops
     WHERE id=_op_id AND op_kind='reactivate' FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'op_not_found'; END IF;
-  IF v_op.state <> 'started' THEN RAISE EXCEPTION 'op_not_open'; END IF;
+  IF v_op.state <> 'started' THEN
+    RETURN jsonb_build_object('ok', true, 'noop', true, 'state', v_op.state);
+  END IF;
   PERFORM admin_internal.mark_mutation_source();
   UPDATE public.user_auth_pending_ops
-     SET state='failed', finished_at=now(), last_error=_error
+     SET last_error=_error
    WHERE id=_op_id;
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
   VALUES ('user_reactivate_failed', NULL, v_op.actor_profile_id, v_op.target_profile_id,
@@ -2986,7 +3019,29 @@ BEGIN
     RAISE EXCEPTION 'r3-a: user_roles ainda concede DELETE a % roles (S4)', v_count;
   END IF;
 
-  RAISE NOTICE 'r3-b.3.3 verification checks executed (fatia intermediária; r3-c/r3-d pendentes)';
+  -- r3-b.3.4: validar no catálogo a definição literal de uq_access_link_idem.
+  -- CREATE INDEX IF NOT EXISTS não prova que um índice preexistente com o
+  -- mesmo nome tem colunas/predicate corretos. Aqui checamos pg_indexes.
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes
+     WHERE schemaname='public'
+       AND tablename='user_access_link_ops'
+       AND indexname='uq_access_link_idem'
+       AND indexdef ILIKE 'CREATE UNIQUE INDEX%'
+       AND indexdef ILIKE '%(idempotency_key)%'
+       AND indexdef ILIKE '%WHERE%idempotency_key IS NOT NULL%'
+  ) THEN
+    RAISE EXCEPTION 'r3-b.3.4: uq_access_link_idem ausente ou com definição divergente (pg_indexes)';
+  END IF;
+
+  -- r3-b.3.4 item 9: user_access_link_ops deve possuir actor_user_id.
+  IF NOT EXISTS(SELECT 1 FROM information_schema.columns
+                 WHERE table_schema='public' AND table_name='user_access_link_ops'
+                   AND column_name='actor_user_id') THEN
+    RAISE EXCEPTION 'r3-b.3.4: user_access_link_ops sem coluna actor_user_id (item 9)';
+  END IF;
+
+  RAISE NOTICE 'r3-b.3.4 verification checks executed (fatia intermediária; r3-c/r3-d pendentes)';
 
   -- Bloqueio explícito e intencional de pacote parcial. §R é o ÚLTIMO bloco
   -- executável desta migration. Nenhum DDL, função ou correção pode aparecer
@@ -2995,6 +3050,6 @@ BEGIN
 END
 $r$;
 
--- Fim de admin-users-migration-v18.sql (r3-b.3.3)
+-- Fim de admin-users-migration-v18.sql (r3-b.3.4)
 
 

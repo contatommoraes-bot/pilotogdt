@@ -1,6 +1,6 @@
-# admin-users-v18-manifest.md (revisão r3-b.3.3.2)
+# admin-users-v18-manifest.md (revisão r3-b.3.4)
 
-Pacote documental v18-r3-b.3.3.2. **Inerte**. Nenhum arquivo fora de
+Pacote documental v18-r3-b.3.4. **Inerte**. Nenhum arquivo fora de
 `docs/` foi modificado. Nenhum SQL foi executado. Nenhuma migration
 real foi criada em `supabase/migrations/`. **Não candidata à aprovação
 final**: `§R` termina com `RAISE EXCEPTION 'PACOTE PARCIAL: execução
@@ -32,9 +32,10 @@ para essas seções.
 | r3-b.3.2 | **3**: `server-functions-v18.ts`, `v18-manifest.md`, `v18-manifest.sha256` | 16 | Correção: `admin-users-migration-v18.sql` permaneceu **byte a byte** idêntico ao r3-b.3.1. Itens 3 e 4 aplicados no TS. |
 | r3-b.3.3 | 3: `migration-v18.sql`, `v18-manifest.md`, `v18-manifest.sha256` | 16 | Item 5 (retornos padronizados) aplicado in-place nas RPCs A1/A2/A3/A6/A7/A8/A16/A18; limpeza do manifesto para versão única da verdade; TS inalterado. |
 | r3-b.3.3.1 | 3: `migration-v18.sql`, `v18-manifest.md`, `v18-manifest.sha256` | 16 | Item 5 — correção mínima do replay idempotente em A1/A8/A16: carrega row persistida completa, valida identidade do payload, deriva retorno exclusivamente do persistido (incluindo `previous_op_id` via nova coluna `supersedes_id` em `user_access_link_ops`/`user_auth_pending_ops`), rejeita com `idempotency_payload_conflict` se a chave existir com payload diferente ou (A16) em outro `op_kind`. TS inalterado. |
-| r3-b.3.3.2 (esta) | 4: `migration-v18.sql`, `test-plan-v18.md`, `v18-manifest.md`, `v18-manifest.sha256` | 15 | Item 5 — correções mínimas obrigatórias: (1) preflight bloqueante + `UNIQUE INDEX uq_access_link_idem` em `public.user_access_link_ops(idempotency_key)`; (2) `pg_advisory_xact_lock` determinístico por chave em A1/A8/A16 antes do primeiro `SELECT` — replay concorrente converge para o mesmo ID e envelope, sem `unique_violation`; (3) comparação estendida do payload no replay (A1: `reason`, `requested_by_user_id`, `requested_by`; A8/A16: `reason`, `actor_profile_id`, `actor_user_id`, `link_kind`/`op_kind`); (4) colunas `reason TEXT` e `target_email_snapshot CITEXT` em `user_access_link_ops` e `user_auth_pending_ops`, persistidas na criação e devolvidas no replay — nunca reconsulta e-mail atual; (5) validação `user_profiles.auth_user_id = op.target_user_id` no replay de A8/A16, com `target_auth_binding_changed` em caso de divergência; (6) testes bloqueantes de item 5 registrados no `admin-users-test-plan-v18.md`. TS **inalterado**. |
+| r3-b.3.3.2 | 4: `migration-v18.sql`, `test-plan-v18.md`, `v18-manifest.md`, `v18-manifest.sha256` | 15 | Item 5 — correções mínimas obrigatórias: (1) preflight bloqueante + `UNIQUE INDEX uq_access_link_idem` em `public.user_access_link_ops(idempotency_key)`; (2) `pg_advisory_xact_lock` determinístico por chave em A1/A8/A16 antes do primeiro `SELECT`; (3) comparação estendida do payload no replay; (4) `reason` + `target_email_snapshot` em `user_access_link_ops`/`user_auth_pending_ops`; (5) validação profile × Auth; (6) probes bloqueantes registrados. TS inalterado. |
+| r3-b.3.4 (esta) | 3: `migration-v18.sql`, `v18-manifest.md`, `v18-manifest.sha256` | 16 | Item 6 — assimetria disable/reactivate aplicada nos corpos reais A6/A7 + C1..C4: (a) A6 flipa `user_profiles.status='disabled'` na mesma transação, com `KEY_ADMIN_POOL` e perfil `FOR UPDATE`, e persiste `actor_user_id`; (b) A7 valida `status='disabled'` corrente, cria op-pai sem flipar o banco, e persiste `actor_user_id` — só C3 flipa para `active` após confirmar unban real em `auth.users`; (c) C2/C4 (fail) deixam de encerrar a op-pai: registram `last_error` e auditam; parent segue `'started'` para permitir novo `attempt_open`; resultado atrasado (parent já terminal) vira no-op idempotente. Item 9 (pendência transportada): coluna `actor_user_id UUID REFERENCES auth.users(id)` em `user_access_link_ops`; A8 persiste `actor_user_id = auth.uid()` e o replay idempotente compara `actor_profile_id` **e** `actor_user_id`. §R passa a checar em `pg_indexes` a definição literal de `uq_access_link_idem` (colunas + predicate) e a presença da coluna `actor_user_id` em `user_access_link_ops`. TS **inalterado**. Bloqueio do §R preservado. |
 
-## Tabela autoritativa de status (r3-b.3.3.2)
+## Tabela autoritativa de status (r3-b.3.4)
 
 
 Fonte da verdade. Substitui todas as afirmações em seções históricas.
@@ -44,10 +45,10 @@ Fonte da verdade. Substitui todas as afirmações em seções históricas.
 | 3 | `assign/unassign_technician` usam `_target_profile_id` | **concluído** (r3-b.3) | `admin-users-server-functions-v18.ts`: handlers `adminUserAssignTechnician`/`adminUserUnassignTechnician` + linha `RPC_CONTRACT_MATRIX`. |
 | 4 | `rpc_admin_user_ambiguous_metadata_flag` usa `_invitation_id`, `_auth_user_id`, `_raw_metadata`, `_kind` | **concluído** (r3-b.3.2) | `admin-users-server-functions-v18.ts`: catch do handler de password_reset + linha `RPC_CONTRACT_MATRIX`. |
 | 5 | Retornos padronizados (`invitation_id`, `target_user_id`, `target_email`, `previous_op_id`) + replay idempotente exato | **parcial — SQL endurecido em r3-b.3.3.2 (unicidade real; advisory lock; payload estendido: reason/ator/tipo; `target_email_snapshot`; validação profile × Auth). Conclusão só após: (a) execução dos probes listados em `admin-users-test-plan-v18.md` §Item 5; (b) alinhamento TS ↔ envelope, incluindo A18 (`target_email` vs `email`) — reservado ao item 15.** | `admin-users-migration-v18.sql`: §C.6/§C.8 colunas `supersedes_id`, `reason`, `target_email_snapshot` + preflight/`uq_access_link_idem`; §F.A1/A8/A16 replay com `pg_advisory_xact_lock`, comparação estendida e binding-check. |
-| 6 | Assimetria disable/reactivate real dentro de A6/A7 (banco→disabled na RPC; Auth ban depois; Auth unban primeiro no reactivate; banco→active só na conclusão) | **aberto** | §F A6/A7 + §G C1..C4. |
+| 6 | Assimetria disable/reactivate real dentro de A6/A7 (banco→disabled na RPC; Auth ban depois; Auth unban primeiro no reactivate; banco→active só na conclusão) | **parcial — SQL aplicado em r3-b.3.4 (A6 flipa `status='disabled'` na mesma transação; A7 exige `status='disabled'` corrente e não altera o banco; C3 flipa para `active` após verificar unban real; C2/C4 deixam parent op aberta em falhas de attempt, com no-op idempotente para resultados atrasados). Conclusão só após: (a) alinhamento TS ↔ server functions (invocar A6/A7, chamar Auth admin ban/unban, confirmar via C1/C3, capturar falhas via C2/C4 sem encerrar parent op); (b) probes de resultado atrasado e concorrência (fatia subsequente).** | `admin-users-migration-v18.sql`: §F A6/A7 + §G C1..C4 (idempotência + no-op em fail). |
 | 7 | Conclusão transacional como RPC C pública (substitui `post_invite_start` no inventário sem alterar o total 38) | **aberto** | §G nova RPC C + §Q dicionários service_role + §R lista de 38. |
 | 8 | Retry via `attempt_open` reabrindo attempt na mesma op-pai quando último em `failed/abandoned`, preservando `attempt_no`; sem coluna `reason`, sem estado `timeout` | **aberto** | §C.13 corpo real. |
-| 9 | Autoria: `actor_user_id`/`actor_profile_id` preenchidos no início de cada RPC A/C que muta; sem trigger genérico apontando para coluna inexistente | **aberto** | §F/§G handlers + §I schemas de tabelas de op. |
+| 9 | Autoria: `actor_user_id`/`actor_profile_id` preenchidos no início de cada RPC A/C que muta; sem trigger genérico apontando para coluna inexistente | **parcial — r3-b.3.4 adiciona coluna `actor_user_id` a `user_access_link_ops`; A8 persiste `actor_user_id = auth.uid()` e o replay compara ambos os IDs. A6/A7 já persistem `actor_user_id` no `user_auth_pending_ops`. Falta cobrir demais RPCs A/C mutantes (A2..A5, A10..A17, C5..C11) e adicionar checks em §R para cada tabela de op.** | §F A6/A7/A8 (aplicado); §F demais handlers + §G C5..C11 (aberto). |
 | 10 | Entrega real do link: provedor `operation_id` **ou** remoção de `email_sent_at`; link/token nunca persistidos | **aberto** | TS handlers access-link/password-reset + tipos de outcome. |
 | 11 | Reemissão funcional única com retorno real (op, previous_op_id), attempt, entrega real e conclusão transacional | **aberto** | TS `adminUserAccessLinkReissue` + §F A18. |
 | 12 | `reconcile_next_page` real com outcomes fechados e mesma chave de página em SQL e TS | **aberto** | §G C37 corpo real + TS `nextReconcilePage`. |
@@ -192,24 +193,88 @@ alinhamento TS ↔ envelope (item 15) fechar a diferença
 
 
 
+## Item 6 e Item 9 — correção r3-b.3.4 (esta fatia)
+
+Aplicado in-place no SQL, **sem** tocar o TypeScript e **sem** apêndice
+após o §R.
+
+### Item 6 — assimetria disable/reactivate
+
+- **A6 `rpc_admin_user_disable_start`**: já adquiria `KEY_ADMIN_POOL`
+  e travava o perfil `FOR UPDATE`; passa a **também** flipar
+  `user_profiles.status='disabled'` na mesma transação, imediatamente
+  após validar o último Admin ativo e criar a op-pai. `actor_user_id`
+  passa a ser persistido em `user_auth_pending_ops` no INSERT. O
+  banco fica em `disabled` mesmo que o Auth ban da server function
+  falhe depois; o parent op segue `'started'` até o Auth ser
+  verificado por `rpc_admin_user_disable_confirm`.
+- **A7 `rpc_admin_user_reactivate_start`**: agora valida
+  `user_profiles.status='disabled'` corrente e rejeita com
+  `reactivate_requires_disabled_status: current=<x>` caso contrário.
+  **NÃO** altera o status do banco — cria a op-pai de reativação com
+  `actor_user_id` persistido; só `rpc_admin_user_reactivate_confirm`
+  (C3) flipa para `'active'` após verificar `banned_until IS NULL` em
+  `auth.users`.
+- **C1/C3 (`disable_confirm`/`reactivate_confirm`)**: preservam a
+  verificação obrigatória `auth_verified=true` **e** a checagem
+  direta de `auth.users.banned_until` (nunca confiam somente no JSON
+  enviado pela server function). C1 continua fazendo `status='disabled'`
+  como no-op idempotente. C3 permanece como único caminho para
+  `status='active'`.
+- **C2/C4 (`disable_fail`/`reactivate_fail`)**: falha de attempt
+  **não** encerra a op-pai. Registra `last_error` e audita, mas o
+  parent op permanece `'started'` para permitir novo `attempt_open`.
+  Resultado atrasado (parent já em estado terminal) devolve
+  `{ ok, noop, state }` idempotentemente, sem sobrescrever a
+  tentativa mais nova.
+- **Ator**: `actor_user_id` e `actor_profile_id` de C1/C2/C3/C4
+  continuam derivando exclusivamente da op-pai (`v_op.actor_*`),
+  nunca do JSON da server function.
+
+### Item 9 — autoria em `user_access_link_ops` (pendência transportada)
+
+- Adicionada a coluna `actor_user_id UUID REFERENCES auth.users(id)`
+  em `public.user_access_link_ops` (via `ADD COLUMN IF NOT EXISTS`
+  logo após o `CREATE TABLE` correspondente).
+- A8 (`rpc_admin_user_access_link_start`) passa a persistir
+  `actor_user_id = auth.uid()` junto ao `actor_profile_id` no INSERT.
+- O replay idempotente de A8 passa a comparar **ambos** os IDs
+  (`actor_profile_id` e `actor_user_id`); divergência em qualquer um
+  → `idempotency_payload_conflict`.
+- As demais RPCs A/C mutantes (A2..A5, A10..A17, C5..C11) permanecem
+  sem cobertura completa de dupla autoria — item 9 segue **parcial**
+  até fatia subsequente.
+
+### §R — verificações adicionais
+
+- Consulta em `pg_indexes` valida a **definição literal** de
+  `uq_access_link_idem` (colunas `(idempotency_key)` + predicate
+  `WHERE idempotency_key IS NOT NULL`), fechando o gap do
+  `CREATE INDEX IF NOT EXISTS`.
+- Verifica presença da coluna `actor_user_id` em
+  `public.user_access_link_ops` (item 9).
+
+Nenhum bloco novo aparece após o `RAISE EXCEPTION` do §R; ambos os
+checks foram inseridos **antes** do bloqueio de pacote parcial.
+
 ## Bloqueio §R
 
-Preservado exatamente como r3-b.3.1/r3-b.3.2/r3-b.3.3:
+Preservado exatamente como r3-b.3.1/r3-b.3.2/r3-b.3.3/r3-b.3.3.2:
 
 ```sql
 RAISE EXCEPTION
   'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';
 ```
 
-## Arquivos do ZIP r3-b.3.3.2 (19 arquivos)
+## Arquivos do ZIP r3-b.3.4 (19 arquivos)
 
-| Arquivo | Alterado em r3-b.3.3.2? |
+| Arquivo | Alterado em r3-b.3.4? |
 |---|---|
 | admin-users-v18-plan.md | não |
-| admin-users-migration-v18.sql | **sim** (unicidade + advisory lock + payload estendido + snapshot + binding check em A1/A8/A16) |
+| admin-users-migration-v18.sql | **sim** (A6/A7/C2/C4 + coluna `actor_user_id` em `user_access_link_ops` + A8 persiste/compara ambos os IDs + §R checa `uq_access_link_idem` no catálogo e presença da coluna) |
 | admin-users-server-functions-v18.md | não |
 | admin-users-server-functions-v18.ts | não |
-| admin-users-test-plan-v18.md | **sim** (probes bloqueantes de item 5) |
+| admin-users-test-plan-v18.md | não |
 | admin-users-acl-snapshot-v18.md | não |
 | admin-users-policies-snapshot-v18.md | não |
 | admin-users-audit-registry-preview-v18.md | não |
@@ -226,6 +291,7 @@ RAISE EXCEPTION
 | admin-users-unique-index-strategy-v18.md | não |
 
 Total: 19 arquivos.
+
 
 
 ---
