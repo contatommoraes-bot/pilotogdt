@@ -193,24 +193,88 @@ alinhamento TS ↔ envelope (item 15) fechar a diferença
 
 
 
+## Item 6 e Item 9 — correção r3-b.3.4 (esta fatia)
+
+Aplicado in-place no SQL, **sem** tocar o TypeScript e **sem** apêndice
+após o §R.
+
+### Item 6 — assimetria disable/reactivate
+
+- **A6 `rpc_admin_user_disable_start`**: já adquiria `KEY_ADMIN_POOL`
+  e travava o perfil `FOR UPDATE`; passa a **também** flipar
+  `user_profiles.status='disabled'` na mesma transação, imediatamente
+  após validar o último Admin ativo e criar a op-pai. `actor_user_id`
+  passa a ser persistido em `user_auth_pending_ops` no INSERT. O
+  banco fica em `disabled` mesmo que o Auth ban da server function
+  falhe depois; o parent op segue `'started'` até o Auth ser
+  verificado por `rpc_admin_user_disable_confirm`.
+- **A7 `rpc_admin_user_reactivate_start`**: agora valida
+  `user_profiles.status='disabled'` corrente e rejeita com
+  `reactivate_requires_disabled_status: current=<x>` caso contrário.
+  **NÃO** altera o status do banco — cria a op-pai de reativação com
+  `actor_user_id` persistido; só `rpc_admin_user_reactivate_confirm`
+  (C3) flipa para `'active'` após verificar `banned_until IS NULL` em
+  `auth.users`.
+- **C1/C3 (`disable_confirm`/`reactivate_confirm`)**: preservam a
+  verificação obrigatória `auth_verified=true` **e** a checagem
+  direta de `auth.users.banned_until` (nunca confiam somente no JSON
+  enviado pela server function). C1 continua fazendo `status='disabled'`
+  como no-op idempotente. C3 permanece como único caminho para
+  `status='active'`.
+- **C2/C4 (`disable_fail`/`reactivate_fail`)**: falha de attempt
+  **não** encerra a op-pai. Registra `last_error` e audita, mas o
+  parent op permanece `'started'` para permitir novo `attempt_open`.
+  Resultado atrasado (parent já em estado terminal) devolve
+  `{ ok, noop, state }` idempotentemente, sem sobrescrever a
+  tentativa mais nova.
+- **Ator**: `actor_user_id` e `actor_profile_id` de C1/C2/C3/C4
+  continuam derivando exclusivamente da op-pai (`v_op.actor_*`),
+  nunca do JSON da server function.
+
+### Item 9 — autoria em `user_access_link_ops` (pendência transportada)
+
+- Adicionada a coluna `actor_user_id UUID REFERENCES auth.users(id)`
+  em `public.user_access_link_ops` (via `ADD COLUMN IF NOT EXISTS`
+  logo após o `CREATE TABLE` correspondente).
+- A8 (`rpc_admin_user_access_link_start`) passa a persistir
+  `actor_user_id = auth.uid()` junto ao `actor_profile_id` no INSERT.
+- O replay idempotente de A8 passa a comparar **ambos** os IDs
+  (`actor_profile_id` e `actor_user_id`); divergência em qualquer um
+  → `idempotency_payload_conflict`.
+- As demais RPCs A/C mutantes (A2..A5, A10..A17, C5..C11) permanecem
+  sem cobertura completa de dupla autoria — item 9 segue **parcial**
+  até fatia subsequente.
+
+### §R — verificações adicionais
+
+- Consulta em `pg_indexes` valida a **definição literal** de
+  `uq_access_link_idem` (colunas `(idempotency_key)` + predicate
+  `WHERE idempotency_key IS NOT NULL`), fechando o gap do
+  `CREATE INDEX IF NOT EXISTS`.
+- Verifica presença da coluna `actor_user_id` em
+  `public.user_access_link_ops` (item 9).
+
+Nenhum bloco novo aparece após o `RAISE EXCEPTION` do §R; ambos os
+checks foram inseridos **antes** do bloqueio de pacote parcial.
+
 ## Bloqueio §R
 
-Preservado exatamente como r3-b.3.1/r3-b.3.2/r3-b.3.3:
+Preservado exatamente como r3-b.3.1/r3-b.3.2/r3-b.3.3/r3-b.3.3.2:
 
 ```sql
 RAISE EXCEPTION
   'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';
 ```
 
-## Arquivos do ZIP r3-b.3.3.2 (19 arquivos)
+## Arquivos do ZIP r3-b.3.4 (19 arquivos)
 
-| Arquivo | Alterado em r3-b.3.3.2? |
+| Arquivo | Alterado em r3-b.3.4? |
 |---|---|
 | admin-users-v18-plan.md | não |
-| admin-users-migration-v18.sql | **sim** (unicidade + advisory lock + payload estendido + snapshot + binding check em A1/A8/A16) |
+| admin-users-migration-v18.sql | **sim** (A6/A7/C2/C4 + coluna `actor_user_id` em `user_access_link_ops` + A8 persiste/compara ambos os IDs + §R checa `uq_access_link_idem` no catálogo e presença da coluna) |
 | admin-users-server-functions-v18.md | não |
 | admin-users-server-functions-v18.ts | não |
-| admin-users-test-plan-v18.md | **sim** (probes bloqueantes de item 5) |
+| admin-users-test-plan-v18.md | não |
 | admin-users-acl-snapshot-v18.md | não |
 | admin-users-policies-snapshot-v18.md | não |
 | admin-users-audit-registry-preview-v18.md | não |
@@ -227,6 +291,7 @@ RAISE EXCEPTION
 | admin-users-unique-index-strategy-v18.md | não |
 
 Total: 19 arquivos.
+
 
 
 ---
