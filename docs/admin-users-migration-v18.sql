@@ -898,6 +898,14 @@ BEGIN
   v_actor := admin_internal.current_profile_id();
   IF _reason IS NULL OR btrim(_reason)='' THEN RAISE EXCEPTION 'reason_required'; END IF;
 
+  -- r3-b.2 item 15: bloquear destinos legados. 'supervisor' e 'consulta'
+  -- permanecem somente para linhas legadas em user_roles/user_profiles;
+  -- nenhuma mudança de role pode ter esses valores como destino.
+  IF _new_role IN ('supervisor','consulta') THEN
+    RAISE EXCEPTION 'role_destination_forbidden: %', _new_role;
+  END IF;
+
+
   -- KEY_ADMIN_POOL antes de qualquer row lock
   PERFORM admin_internal.lock_admin_pool();
 
