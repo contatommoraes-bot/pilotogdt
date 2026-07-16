@@ -1,31 +1,48 @@
-# admin-users-v18-manifest.md (revisão r3-b.2)
+# admin-users-v18-manifest.md (revisão r3-b.2.1)
 
-Pacote documental v18-r3-b.2. **Inerte**. Nenhum arquivo fora de `docs/`
+Pacote documental v18-r3-b.2.1. **Inerte**. Nenhum arquivo fora de `docs/`
 foi modificado. Nenhum SQL foi executado. Nenhuma migration real foi
 criada em `supabase/migrations/`. Fatia estritamente corretiva sobre o
-r3-b.1: fecha o alinhamento funcional TS↔SQL nas RPCs de attempt/parent,
-remove `ON CONFLICT` inválido de metadata_incidents, bloqueia destinos
-legados na mudança de role (SQL + TS). **Não candidata à aprovação
-final** — §R permanece bloqueado por `RAISE EXCEPTION` até r3-d.
+r3-b.2: fecha o item 2 (parent guard resolve schema por tabela e inclui
+`user_invitation_requests` na whitelist). TypeScript não é alterado
+nesta revisão. **Não candidata à aprovação final** — §R permanece
+bloqueado por `RAISE EXCEPTION` até r3-d.
 
-## Correções r3-b.2 aplicadas in-place
+Arquivos alterados nesta fatia: `admin-users-migration-v18.sql`,
+`admin-users-test-plan-v18.md`, `admin-users-v18-manifest.md`,
+`admin-users-v18-manifest.sha256`. Demais 15 arquivos idênticos ao
+r3-b.2 (byte-a-byte).
+
+## Correção r3-b.2.1 aplicada in-place
 
 | # | Escopo | Onde |
 |---|---|---|
-| 1 | `rpc_admin_user_attempt_open` insere em `op_kind` (não `kind`); `rpc_admin_user_attempt_close` grava em `auth_snapshot`/`auth_error` (não `terminal_snapshot`/`last_error`); TS envia `_kind: "disable"` e `"reactivate"` sem sufixo `_auth`. | `admin-users-migration-v18.sql` §C.13/§C.14; `admin-users-server-functions-v18.ts` handlers disable/reactivate |
-| 2 | `user_invitation_requests` adicionado à whitelist de `rpc_admin_user_attempt_open`; o parent_guard já cobria essa tabela em `public.%I`, agora ambos caminhos concordam. Convite real deixa de falhar antes de `inviteUserByEmail`. | §C.13 + §C.5.1 |
-| 9 | C11 `rpc_admin_user_ambiguous_metadata_flag` deixa de usar `ON CONFLICT (invitation_id)` — `invitation_id` não é mais UNIQUE em `metadata_incidents`. Idempotência real fica em reconcile_ops + attempt_no. | §I.metadata_incidents |
-| 15 | A5 `rpc_admin_user_change_role` rejeita `_new_role IN ('supervisor','consulta')` com `role_destination_forbidden`; enum Zod do TS remove `consulta`; `supervisor` já não constava. | §A5 SQL + `adminUserChangeRole` TS |
+| 2 | `admin_internal.user_op_attempts_parent_guard()` agora inclui `'user_invitation_requests'` na whitelist e resolve o schema em duas classes: `IF NEW.parent_table IN ('user_invitation_requests','invitation_reconcile_ops')` → `admin_internal.%I`; caso contrário → `public.%I`. A reserva vive exclusivamente em `admin_internal.user_invitation_requests`; qualquer tentativa de resolvê-la em `public` é bug. | `admin-users-migration-v18.sql` §C.5.1 (função `user_op_attempts_parent_guard`) |
 
-## Correções r3-b.2 registradas para o próximo giro
+Retificação sobre o manifesto r3-b.2: a afirmação de que o parent guard
+"já cobria `user_invitation_requests` em `public.%I`" era **falsa**.
+A tabela nunca existiu em `public`; a resolução anterior teria abortado
+com `parent_op_id % ausente em user_invitation_requests` mesmo para
+reservas válidas. Só o item 1 do r3-b.2 (whitelist da RPC) evitou que a
+falha aparecesse — inserções reais em `user_op_attempts` com esse
+`parent_table` chegariam ao guard e falhariam. O r3-b.2.1 corrige o
+guard e alinha as duas verificações no schema correto.
 
-Os itens abaixo permanecem abertos e serão integrados ao r3-b.3 ou r3-c,
-conforme a ordenação do revisor. Nenhum é dado por resolvido neste ZIP:
+## Correções r3-b.2 registradas para o próximo giro (r3-b.3)
 
-- Item 3 (parâmetros): assign/unassign e ambiguous_metadata_flag já usam os
-  nomes literais corretos após a auditoria (`_target_profile_id`;
-  `_invitation_id`, `_auth_user_id`, `_raw_metadata`, `_kind`). O teste
-  estático de nomes literais entra no r3-b.3 junto com o item 16.
+Os itens abaixo permanecem abertos. Nenhum é dado por resolvido neste
+ZIP:
+
+- Item 3 (parâmetros): **ainda divergentes no TypeScript**. Registrar
+  literalmente:
+  - `assignExtraPermission`/`unassignExtraPermission` chamam com
+    `_user_profile_id`, mas a assinatura SQL exige
+    `_target_profile_id`;
+  - `ambiguousMetadataFlag` envia nomes incompatíveis com a assinatura
+    SQL de `rpc_admin_user_ambiguous_metadata_flag`
+    (`_target_profile_id`, `_auth_user_id`, `_metadata`, `_reason`).
+  O alinhamento paramétrico e o teste estático literal ficam
+  formalmente reservados ao r3-b.3.
 - Item 4 (retornos padronizados): `invitation_id`, `target_user_id`,
   `target_email` e replay em formato do caminho novo — pendente de
   reescrita das RPCs de reserve/cancel/renew/access_link/password_reset.
@@ -54,6 +71,16 @@ conforme a ordenação do revisor. Nenhum é dado por resolvido neste ZIP:
   tipos × retorno × classe de cliente × op-pai × estados × tabela/colunas.
 - Item 17 (verificação das 38 RPCs): comparar contra a lista literal em §Q,
   não contra `rpc_admin_%`; validar efetivamente o conjunto extra.
+
+## Correções r3-b.2 (base) aplicadas in-place
+
+| # | Escopo | Onde |
+|---|---|---|
+| 1 | `rpc_admin_user_attempt_open` insere em `op_kind` (não `kind`); `rpc_admin_user_attempt_close` grava em `auth_snapshot`/`auth_error`; TS envia `_kind: "disable"` e `"reactivate"` sem sufixo `_auth`. | `admin-users-migration-v18.sql` §C.13/§C.14; TS handlers disable/reactivate |
+| 2 (whitelist RPC) | `user_invitation_requests` adicionado à whitelist de `rpc_admin_user_attempt_open` (a resolução de schema no parent guard é fechada em r3-b.2.1). | §C.13 |
+| 9 | C11 `rpc_admin_user_ambiguous_metadata_flag` deixa de usar `ON CONFLICT (invitation_id)`. | §I.metadata_incidents |
+| 15 | A5 `rpc_admin_user_change_role` rejeita `_new_role IN ('supervisor','consulta')`; enum Zod do TS remove `consulta`. | §A5 SQL + `adminUserChangeRole` TS |
+
 
 
 
