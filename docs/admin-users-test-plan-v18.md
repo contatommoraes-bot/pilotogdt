@@ -50,8 +50,9 @@ do SQL/TS. Nada é executado.
 - Antes do r3-b.2 a mesma chamada falhava com `invalid_parent_table:
   user_invitation_requests` e o TS interrompia o fluxo antes de chamar
   `auth.admin.inviteUserByEmail`.
-- Parent guard permanece consistente: a mesma tabela é consultada em
-  `public.%I` porque `user_invitation_requests` não é `invitation_reconcile_ops`.
+- Parent guard corrigido em r3-b.2.1: para `user_invitation_requests`
+  a existência é consultada em `admin_internal.%I` (a tabela vive apenas
+  em `admin_internal`, nunca em `public`). Ver R3B21-T2.
 
 ## R3B2-T9 — metadata_incidents sem ON CONFLICT (item 9 do r3-b.2)
 
