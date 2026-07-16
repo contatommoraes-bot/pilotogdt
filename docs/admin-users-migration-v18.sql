@@ -1220,7 +1220,8 @@ BEGIN
       IF v_replay.target_profile_id <> _target_profile_id
          OR v_replay.link_kind <> _kind
          OR COALESCE(v_replay.reason,'') <> COALESCE(_reason,'')
-         OR v_replay.actor_profile_id IS DISTINCT FROM v_actor THEN
+         OR v_replay.actor_profile_id IS DISTINCT FROM v_actor
+         OR v_replay.actor_user_id IS DISTINCT FROM auth.uid() THEN
         RAISE EXCEPTION 'idempotency_payload_conflict';
       END IF;
       -- item 5: alvo persistido deve seguir casado com o vínculo Auth atual.
