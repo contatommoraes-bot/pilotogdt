@@ -3434,25 +3434,61 @@ BEGIN
   -- r3-b.3.4.2 itens 2, 3 e 5: C1..C4 devem conter tratamento de
   -- auth_user_not_found (C1/C3), attempt_not_confirmable (C1/C3),
   -- parent_terminal (C2/C4) e comparação por current_attempt_id.
-  PERFORM 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-   WHERE n.nspname='public'
-     AND p.proname IN ('rpc_admin_user_disable_confirm','rpc_admin_user_reactivate_confirm')
-     AND p.prosrc ILIKE '%auth_user_not_found%'
-     AND p.prosrc ILIKE '%attempt_not_confirmable%'
-     AND p.prosrc ILIKE '%current_attempt_id%';
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'r3-b.3.4.2: C1/C3 sem auth_user_not_found/attempt_not_confirmable/current_attempt_id (itens 2, 3, 5)';
-  END IF;
-  PERFORM 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-   WHERE n.nspname='public'
-     AND p.proname IN ('rpc_admin_user_disable_fail','rpc_admin_user_reactivate_fail')
-     AND p.prosrc ILIKE '%parent_terminal%'
-     AND p.prosrc ILIKE '%current_attempt_id%';
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'r3-b.3.4.2: C2/C4 sem defesa parent_terminal/current_attempt_id (itens 4, 5)';
+  DECLARE v_cnt INT;
+  BEGIN
+    SELECT count(*) INTO v_cnt FROM pg_proc p
+      JOIN pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='public'
+       AND p.proname IN ('rpc_admin_user_disable_confirm','rpc_admin_user_reactivate_confirm')
+       AND p.prosrc ILIKE '%auth_user_not_found%'
+       AND p.prosrc ILIKE '%attempt_not_confirmable%'
+       AND p.prosrc ILIKE '%current_attempt_id%';
+    IF v_cnt <> 2 THEN
+      RAISE EXCEPTION 'r3-b.3.4.2: C1/C3 sem auth_user_not_found/attempt_not_confirmable/current_attempt_id (esperado count=2, obtido %)', v_cnt;
+    END IF;
+    SELECT count(*) INTO v_cnt FROM pg_proc p
+      JOIN pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='public'
+       AND p.proname IN ('rpc_admin_user_disable_fail','rpc_admin_user_reactivate_fail')
+       AND p.prosrc ILIKE '%parent_terminal%'
+       AND p.prosrc ILIKE '%current_attempt_id%'
+       AND p.prosrc ILIKE '%attempt_mismatch%';
+    IF v_cnt <> 2 THEN
+      RAISE EXCEPTION 'r3-b.3.4.2/3: C2/C4 sem defesa parent_terminal/current_attempt_id/attempt_mismatch (esperado count=2, obtido %)', v_cnt;
+    END IF;
+  END;
+
+  -- r3-b.3.4.3 item 3: índice parcial de UMA attempt started por op-pai.
+  IF NOT EXISTS(
+    SELECT 1 FROM pg_indexes
+     WHERE schemaname='public'
+       AND indexname='uq_user_op_attempts_one_started'
+       AND indexdef ILIKE '%UNIQUE%'
+       AND indexdef ILIKE '%(parent_table, parent_op_id)%'
+       AND indexdef ILIKE '%state = ''started''%'
+  ) THEN
+    RAISE EXCEPTION 'r3-b.3.4.3: uq_user_op_attempts_one_started ausente ou com definição divergente (item 3)';
   END IF;
 
-  RAISE NOTICE 'r3-b.3.4.2 verification checks executed (fatia intermediária; r3-c/r3-d pendentes)';
+  -- r3-b.3.4.3 itens 1, 2 e 4: rpc_admin_user_attempt_open deve
+  -- (a) validar estados por parent_table (não universal 'started');
+  -- (b) executar replay idempotente APÓS o lock; e
+  -- (c) rejeitar chamada divergente com attempt_already_open /
+  --     idempotency_payload_conflict.
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='public' AND p.proname='rpc_admin_user_attempt_open'
+       AND p.prosrc ILIKE '%user_invitation_requests%'
+       AND p.prosrc ILIKE '%reserved%'
+       AND p.prosrc ILIKE '%invitation_reconcile_ops%'
+       AND p.prosrc ILIKE '%in_progress%'
+       AND p.prosrc ILIKE '%attempt_already_open%'
+       AND p.prosrc ILIKE '%idempotency_payload_conflict%'
+  ) THEN
+    RAISE EXCEPTION 'r3-b.3.4.3: rpc_admin_user_attempt_open sem regras de estado por parent_table / replay pós-lock / conflitos (itens 1, 2, 4)';
+  END IF;
+
+  RAISE NOTICE 'r3-b.3.4.3 verification checks executed (fatia intermediária; r3-c/r3-d pendentes)';
 
   -- Bloqueio explícito e intencional de pacote parcial. §R é o ÚLTIMO bloco
   -- executável desta migration. Nenhum DDL, função ou correção pode aparecer
@@ -3461,6 +3497,7 @@ BEGIN
 END
 $r$;
 
--- Fim de admin-users-migration-v18.sql (r3-b.3.4.2)
+-- Fim de admin-users-migration-v18.sql (r3-b.3.4.3)
+
 
 
