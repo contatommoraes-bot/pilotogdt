@@ -1615,11 +1615,19 @@ $$;
 -- (executam com service_role, nunca por authenticated)
 -- =============================================================================
 
--- C1 (r3-b.3.4.1): confirmar disable, vinculado à attempt corrente.
+-- C1 (r3-b.3.4.1 + r3-b.3.4.2): confirmar disable, vinculado à attempt corrente.
 -- Fecha attempt e op-pai ATOMICAMENTE na mesma transação; não regrava
 -- user_profiles.status (A6 já colocou o perfil em 'disabled'). Idempotente
 -- em replay idêntico; rejeita replay conflitante. Autoria derivada da op-pai.
--- r3-b.3.4.1 itens 1..7: nova assinatura (op_id, attempt_id, outcome).
+-- r3-b.3.4.2 item 2: Auth user ausente gera `auth_user_not_found` (nunca
+--   trata SELECT sem linha como Auth compatível).
+-- r3-b.3.4.2 item 3: estado da attempt tratado explicitamente:
+--   started               → fecha attempt e parent;
+--   confirmed + parent    → conclui parent/perfil/auditoria sem tocar attempt;
+--   failed/abandoned      → attempt_not_confirmable;
+--   demais valores        → attempt_unexpected_state.
+-- r3-b.3.4.2 item 5: valida `parent.current_attempt_id = _attempt_id`
+--   além do MAX(attempt_no).
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_disable_confirm(
   _op_id UUID, _attempt_id UUID, _outcome JSONB)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
@@ -1627,15 +1635,13 @@ SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
 DECLARE
   v_op RECORD; v_att RECORD; v_max_att INT; v_banned_until TIMESTAMPTZ;
-  v_profile_status TEXT;
+  v_profile_status TEXT; v_auth_user_id UUID;
 BEGIN
   IF _attempt_id IS NULL THEN RAISE EXCEPTION 'attempt_id_required'; END IF;
   SELECT * INTO v_op FROM public.user_auth_pending_ops
     WHERE id=_op_id AND op_kind='disable' FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'op_not_found'; END IF;
 
-  -- Item 1: attempt deve pertencer à op-pai (parent_table/op_kind corretos)
-  -- e ainda ser a tentativa corrente.
   SELECT * INTO v_att FROM public.user_op_attempts
     WHERE id=_attempt_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'attempt_not_found'; END IF;
@@ -1645,18 +1651,39 @@ BEGIN
     RAISE EXCEPTION 'attempt_mismatch: parent_table=% parent_op_id=% op_kind=%',
       v_att.parent_table, v_att.parent_op_id, v_att.op_kind;
   END IF;
+
+  -- r3-b.3.4.2 item 5: vínculo direto attempt ↔ op-pai.
+  IF v_op.current_attempt_id IS DISTINCT FROM _attempt_id THEN
+    RETURN jsonb_build_object('ok', true, 'noop', true,
+      'reason', 'stale_attempt',
+      'attempt_id', _attempt_id,
+      'current_attempt_id', v_op.current_attempt_id);
+  END IF;
   SELECT MAX(attempt_no) INTO v_max_att FROM public.user_op_attempts
     WHERE parent_table='user_auth_pending_ops' AND parent_op_id=_op_id;
   IF v_att.attempt_no <> v_max_att THEN
-    -- Item 1: attempt antiga — no-op stale, sem alterar op-pai/perfil/auditoria.
     RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt',
                               'attempt_no', v_att.attempt_no,
                               'current_attempt_no', v_max_att);
   END IF;
 
-  -- Item 2: replay idempotente em op já confirmada com Auth compatível.
+  -- r3-b.3.4.2 item 3: tratamento explícito do estado da attempt.
+  IF v_att.state = 'confirmed' THEN
+    -- não regrava attempt; segue para conclusão (idempotente) do parent.
+    NULL;
+  ELSIF v_att.state IN ('failed','abandoned') THEN
+    RAISE EXCEPTION 'attempt_not_confirmable: state=%', v_att.state;
+  ELSIF v_att.state <> 'started' THEN
+    RAISE EXCEPTION 'attempt_unexpected_state: %', v_att.state;
+  END IF;
+
+  -- Idempotência da op-pai (replay em op já confirmada).
   IF v_op.state = 'confirmed' THEN
-    SELECT banned_until INTO v_banned_until FROM auth.users WHERE id=v_op.target_user_id;
+    SELECT id, banned_until INTO v_auth_user_id, v_banned_until
+      FROM auth.users WHERE id=v_op.target_user_id;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'auth_user_not_found: target_user_id=%', v_op.target_user_id;
+    END IF;
     IF v_banned_until IS NOT NULL AND v_banned_until > now() THEN
       RETURN jsonb_build_object('ok', true, 'noop', true, 'state', 'confirmed');
     END IF;
@@ -1669,29 +1696,34 @@ BEGIN
   IF NOT (COALESCE((_outcome->>'auth_verified')::boolean, false)) THEN
     RAISE EXCEPTION 'auth_state_not_verified: server function must confirm auth.users state before calling disable_confirm';
   END IF;
-  -- r3-b.1 item 12: validar de fato auth.users.banned_until.
-  SELECT banned_until INTO v_banned_until FROM auth.users WHERE id = v_op.target_user_id;
+
+  -- r3-b.3.4.2 item 2: exigir auth.users FOUND antes de validar banned_until.
+  SELECT id, banned_until INTO v_auth_user_id, v_banned_until
+    FROM auth.users WHERE id = v_op.target_user_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'auth_user_not_found: target_user_id=%', v_op.target_user_id;
+  END IF;
   IF v_banned_until IS NULL OR v_banned_until <= now() THEN
     RAISE EXCEPTION 'auth_state_not_persisted_disable: banned_until=%', v_banned_until;
   END IF;
 
-  -- Item 3: perfil já deve estar disabled (A6). Não regravar status.
+  -- Perfil já deve estar disabled (A6). Não regravar status.
   SELECT status INTO v_profile_status FROM public.user_profiles
     WHERE id=v_op.target_profile_id FOR UPDATE;
   IF v_profile_status <> 'disabled' THEN
     RAISE EXCEPTION 'profile_status_drift: expected=disabled current=%', v_profile_status;
   END IF;
 
-  -- Item 4: fechar attempt + op-pai + auditar na MESMA transação.
+  -- Fechamento transacional. Attempt em 'confirmed' preservada.
   PERFORM admin_internal.mark_mutation_source();
-  UPDATE public.user_op_attempts
-     SET state='confirmed', finished_at=now(), auth_snapshot=_outcome
-   WHERE id=_attempt_id;
+  IF v_att.state = 'started' THEN
+    UPDATE public.user_op_attempts
+       SET state='confirmed', finished_at=now(), auth_snapshot=_outcome
+     WHERE id=_attempt_id;
+  END IF;
   UPDATE public.user_auth_pending_ops
      SET state='confirmed', finished_at=now(), terminal_snapshot=_outcome
    WHERE id=_op_id;
-  -- Item 3: status/status_changed_at NÃO são regravados aqui.
-  -- Item 6: autoria vem da op-pai; actor_user_id nunca NULL.
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
   VALUES ('user_disable_confirmed', v_op.actor_user_id, v_op.actor_profile_id, v_op.target_profile_id,
     jsonb_build_object('reason','auth_confirmed','before',NULL,
