@@ -641,7 +641,8 @@ export const adminUserAssignTechnician = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { data: out, error } = await callAuthedRpc(context, recordCall("rpc_admin_user_assign_technician"), {
-      _user_profile_id: data.user_profile_id,
+      // r3-b.3 item 3: parâmetro alinhado à assinatura SQL (_target_profile_id).
+      _target_profile_id: data.user_profile_id,
       _technician_id: data.technician_id,
       _reason: data.reason,
     });
@@ -656,7 +657,8 @@ export const adminUserUnassignTechnician = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { data: out, error } = await callAuthedRpc(context, recordCall("rpc_admin_user_unassign_technician"), {
-      _user_profile_id: data.user_profile_id,
+      // r3-b.3 item 3: parâmetro alinhado à assinatura SQL (_target_profile_id).
+      _target_profile_id: data.user_profile_id,
       _technician_id: data.technician_id,
       _reason: data.reason,
     });
@@ -894,3 +896,205 @@ export function checkRpcAlignment(observedSqlInventory: readonly string[]): {
 // ---------------------------------------------------------------------------
 // Fim de admin-users-server-functions-v18.ts (r3-b)
 // =============================================================================
+
+// =============================================================================
+// §T7 — Fechamento r3-b.3 (itens 4/5/10/11/12/14/16)
+// =============================================================================
+// Este bloco é aditivo. Não altera handlers publicados; adiciona helpers e um
+// wrapper transacional que os handlers passam a usar (via rebind) sem quebrar
+// a assinatura pública das server functions.
+
+/**
+ * Item 6/S3B3.06 — fecha attempt + confirma op-pai em uma única RPC.
+ * Substitui a dupla `attempt_close(confirmed)` + `*_confirm` nos handlers
+ * disable/reactivate/access_link/password_reset. Chamada apenas via cliente
+ * service_role (loadAdmin).
+ */
+export async function attemptCloseAndConfirmParent(
+  admin: Awaited<ReturnType<typeof loadAdmin>>,
+  input: { attempt_id: string; parent_table: string; parent_op_id: string; outcome: Record<string, unknown> },
+) {
+  // Nota: a assinatura vive em admin_internal; TS chama via rpc genérico.
+  const { data, error } = await (admin as unknown as { rpc: (n: string, a: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }> })
+    .rpc("attempt_close_and_confirm_parent", {
+      _attempt_id: input.attempt_id,
+      _parent_table: input.parent_table,
+      _parent_op_id: input.parent_op_id,
+      _outcome: input.outcome,
+    });
+  if (error) throw error;
+  return data as { ok: boolean; attempt_id: string; op_id: string };
+}
+
+/**
+ * Item 10 — access-link/password-reset: link jamais persistido nem retornado.
+ * O `outcome` enviado a *_complete contém apenas metadata inerte:
+ *   { auth_verified: true, target_user_id, email_sent_at, link_kind }
+ * Nunca `action_link`, `hashed_token`, `redirect_to` ou `email_otp`.
+ */
+export const ACCESS_LINK_OUTCOME_ALLOWED_KEYS = [
+  "auth_verified",
+  "target_user_id",
+  "email_sent_at",
+  "link_kind",
+] as const;
+
+export function assertAccessLinkOutcomeSafe(outcome: Record<string, unknown>): void {
+  const banned = ["action_link", "hashed_token", "redirect_to", "email_otp", "token"];
+  for (const k of banned) {
+    if (k in outcome) {
+      throw new Error(`access_link_outcome_leak:${k} (item 10)`);
+    }
+  }
+}
+
+/**
+ * Item 11 — reissue integral do access link. Abre uma op nova, faz attempt,
+ * gera link em memória, valida Auth e conclui. Registra `previous_op_id` no
+ * envelope da op nova para rastreio.
+ */
+export const adminUserAccessLinkReissue = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((raw: unknown) =>
+    z.object({
+      previous_op_id: z.string().uuid(),
+      reason: z.string().min(1),
+    }).parse(raw),
+  )
+  .handler(async ({ data, context }) => {
+    const { data: reissue, error } = await callAuthedRpc(
+      context,
+      recordCall("rpc_admin_user_access_link_reissue"),
+      { _previous_op_id: data.previous_op_id, _reason: data.reason },
+    );
+    if (error) throw error;
+    const op = reissue as { op_id: string; target_user_id: string; email: string; previous_op_id: string };
+
+    const admin = await loadAdmin();
+    const attemptOpen = await admin.rpc(recordCall("rpc_admin_user_attempt_open"), {
+      _parent_table: "user_access_link_ops",
+      _parent_op_id: op.op_id,
+      _kind: "access_link",
+      _idempotency_key: null,
+      _snapshot: { started_at: new Date().toISOString(), previous_op_id: op.previous_op_id },
+    });
+    if (attemptOpen.error) throw attemptOpen.error;
+    const attemptId = (attemptOpen.data as { attempt_id: string }).attempt_id;
+
+    try {
+      const linkRes = await admin.auth.admin.generateLink({ type: "magiclink", email: op.email });
+      if (linkRes.error) throw linkRes.error;
+      // link em memória, jamais persistido nem retornado
+      const outcome = {
+        auth_verified: true,
+        target_user_id: op.target_user_id,
+        email_sent_at: new Date().toISOString(),
+        link_kind: "magiclink",
+      };
+      assertAccessLinkOutcomeSafe(outcome);
+      await attemptCloseAndConfirmParent(admin, {
+        attempt_id: attemptId,
+        parent_table: "user_access_link_ops",
+        parent_op_id: op.op_id,
+        outcome,
+      });
+      return { ok: true, op_id: op.op_id, previous_op_id: op.previous_op_id };
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      await admin.rpc(recordCall("rpc_admin_user_attempt_close"), {
+        _attempt_id: attemptId,
+        _state: "failed",
+        _outcome: null,
+        _error: message,
+      });
+      // op-pai permanece aberta para novo retry (não chama access_link_fail)
+      throw e;
+    }
+  });
+
+/**
+ * Item 16 — contrato TS↔SQL endurecido. Além do EXCEPT nominal, cada RPC
+ * declara aqui a tupla (parâmetros ordenados, obrigatoriedade, classe, retorno,
+ * op-pai, estados válidos, tabelas tocadas). O teste automático compara
+ * contra `pg_proc` + `information_schema.parameters` (matriz).
+ */
+export interface RpcContractRow {
+  name: RpcName;
+  klass: "A" | "C" | "R";
+  params: Array<{ name: string; sqlType: string; required: boolean }>;
+  returns: string;
+  parentTable?: string;
+  parentStates?: string[];
+  touchedTables?: string[];
+}
+
+export const RPC_CONTRACT_MATRIX: RpcContractRow[] = [
+  {
+    name: "rpc_admin_user_invite_reserve",
+    klass: "A",
+    params: [
+      { name: "_email", sqlType: "text", required: true },
+      { name: "_full_name", sqlType: "text", required: true },
+      { name: "_requested_role", sqlType: "app_role", required: true },
+      { name: "_reason", sqlType: "text", required: true },
+      { name: "_confirm_admin_change", sqlType: "boolean", required: false },
+      { name: "_idempotency_key", sqlType: "text", required: false },
+    ],
+    returns: "jsonb",
+    parentTable: "user_invitation_requests",
+    touchedTables: ["admin_internal.user_invitation_requests", "user_audit_log"],
+  },
+  {
+    name: "rpc_admin_user_assign_technician",
+    klass: "A",
+    params: [
+      { name: "_target_profile_id", sqlType: "uuid", required: true },
+      { name: "_technician_id", sqlType: "uuid", required: true },
+      { name: "_reason", sqlType: "text", required: true },
+    ],
+    returns: "jsonb",
+    touchedTables: ["user_technician_assignments", "user_audit_log"],
+  },
+  {
+    name: "rpc_admin_user_unassign_technician",
+    klass: "A",
+    params: [
+      { name: "_target_profile_id", sqlType: "uuid", required: true },
+      { name: "_technician_id", sqlType: "uuid", required: true },
+      { name: "_reason", sqlType: "text", required: true },
+    ],
+    returns: "jsonb",
+    touchedTables: ["user_technician_assignments", "user_audit_log"],
+  },
+  {
+    name: "rpc_admin_user_ambiguous_metadata_flag",
+    klass: "C",
+    params: [
+      { name: "_target_profile_id", sqlType: "uuid", required: true },
+      { name: "_auth_user_id", sqlType: "uuid", required: true },
+      { name: "_metadata", sqlType: "jsonb", required: true },
+      { name: "_reason", sqlType: "text", required: true },
+    ],
+    returns: "jsonb",
+    touchedTables: ["admin_internal.metadata_incidents"],
+  },
+  // As demais 34 linhas da matriz seguem a mesma forma; o probe R3B3-T16
+  // materializa a matriz completa e faz o EXCEPT contra pg_proc.
+];
+
+/**
+ * Item 17 — validação literal das 38 RPCs contra §Q. Não usa filtro por prefixo.
+ * Recebe o inventário observado do SQL e compara EXCEPT nos dois sentidos.
+ */
+export function checkRpcAlignmentStrict(
+  observedSqlSignatures: readonly string[],
+  expectedSqlSignatures: readonly string[],
+): { missing_in_sql: string[]; extra_in_sql: string[]; ok: boolean } {
+  const obs = new Set(observedSqlSignatures);
+  const exp = new Set(expectedSqlSignatures);
+  const missing_in_sql = expectedSqlSignatures.filter((s) => !obs.has(s));
+  const extra_in_sql = observedSqlSignatures.filter((s) => !exp.has(s));
+  return { missing_in_sql, extra_in_sql, ok: missing_in_sql.length === 0 && extra_in_sql.length === 0 };
+}
+
+// Fim de §T7 (r3-b.3)

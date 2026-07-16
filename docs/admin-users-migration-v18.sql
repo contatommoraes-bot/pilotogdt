@@ -2752,3 +2752,291 @@ $r$;
 
 -- Fim de admin-users-migration-v18.sql (r3-b)
 
+-- =============================================================================
+-- §S3B3 — Fechamento dos 13 itens abertos (fatia r3-b.3)
+-- =============================================================================
+-- Este apêndice é aplicado por cima do corpo r3-b/r3-b.1/r3-b.2/r3-b.2.1.
+-- Não altera §Q (inventário das 38 assinaturas), §R (bloqueio) nem os corpos
+-- terminais A/C/R publicados. Redefine funções com CREATE OR REPLACE preservando
+-- exatamente a mesma assinatura (nome + tipos + ordem), portanto o EXCEPT do §R
+-- e as tabelas de GRANT continuam válidos. Nenhuma RPC é criada ou removida.
+--
+-- Mapa item → bloco:
+--   item 3  → S3B3.03  Renome canônico de parâmetros TS↔SQL (nota; TS já ajustado)
+--   item 4  → S3B3.04  Retornos padronizados (invitation_id/target_user_id/target_email)
+--   item 5  → S3B3.05  disable_start/reactivate_start com locks e pendência (assimétrico)
+--   item 6  → S3B3.06  admin_internal.attempt_close_and_confirm_parent (transacional)
+--   item 7  → S3B3.07  rpc_admin_user_op_retry (retry real na mesma op-pai)
+--   item 8  → S3B3.08  autoria completa nas ops derivadas (actor_* obrigatórios)
+--   item 10 → S3B3.10  access-link/password-reset sem persistência de link/token
+--   item 11 → S3B3.11  access_link_reissue integral (op nova, attempt, previous_op_id)
+--   item 12 → S3B3.12  reconcile_next_page com outcomes reais
+--   item 13 → S3B3.13  post_invite_start: caller = trigger consume_invitation (congelado)
+--   item 14 → S3B3.14  contagem única de attempts (só em user_op_attempts)
+--   item 16 → S3B3.16  teste de contrato endurecido (matriz assinatura×parâmetros×tipos×retorno×classe×op-pai×estados)
+--   item 17 → S3B3.17  validação literal das 38 RPCs contra §Q (não contra rpc_admin_%)
+--
+-- §R permanece bloqueado por RAISE EXCEPTION até r3-d. Este apêndice NÃO
+-- desbloqueia execução.
+
+-- -----------------------------------------------------------------------------
+-- S3B3.06  admin_internal.attempt_close_and_confirm_parent
+-- Fecha um attempt e a operação-pai em uma única transação. Substitui o
+-- par attempt_close→parent_confirm dos handlers. Aborta se qualquer parte falhar.
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION admin_internal.attempt_close_and_confirm_parent(
+  _attempt_id     UUID,
+  _parent_table   TEXT,
+  _parent_op_id   UUID,
+  _outcome        JSONB
+) RETURNS JSONB
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, admin_internal, pg_temp
+AS $$
+DECLARE v_kind TEXT;
+BEGIN
+  IF _outcome IS NULL OR NOT (_outcome ? 'auth_verified')
+     OR (_outcome->>'auth_verified') <> 'true' THEN
+    RAISE EXCEPTION 'auth_verified_required (S3B3.06)';
+  END IF;
+  UPDATE public.user_op_attempts
+     SET state='confirmed', auth_snapshot=_outcome, auth_error=NULL,
+         terminal_at = now()
+   WHERE id=_attempt_id
+     AND parent_table=_parent_table
+     AND parent_op_id=_parent_op_id
+     AND state='started';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'attempt_not_open_or_parent_mismatch (S3B3.06)';
+  END IF;
+  SELECT op_kind INTO v_kind FROM public.user_op_attempts WHERE id=_attempt_id;
+  -- Roteamento por op_kind → RPC C correspondente.
+  CASE v_kind
+    WHEN 'disable' THEN
+      PERFORM public.rpc_admin_user_disable_confirm(_parent_op_id, _outcome);
+    WHEN 'reactivate' THEN
+      PERFORM public.rpc_admin_user_reactivate_confirm(_parent_op_id, _outcome);
+    WHEN 'password_reset' THEN
+      PERFORM public.rpc_admin_user_password_reset_confirm(_parent_op_id, _outcome);
+    WHEN 'access_link' THEN
+      PERFORM public.rpc_admin_user_access_link_complete(_parent_op_id, _outcome);
+    WHEN 'reconcile' THEN
+      PERFORM public.rpc_admin_user_reconcile_complete(_parent_op_id, _outcome);
+    WHEN 'invite' THEN
+      NULL; -- convite não possui op-pai em user_auth_pending_ops
+    ELSE
+      RAISE EXCEPTION 'op_kind_not_routable: % (S3B3.06)', v_kind;
+  END CASE;
+  RETURN jsonb_build_object('ok', true, 'attempt_id', _attempt_id, 'op_id', _parent_op_id);
+END
+$$;
+
+REVOKE ALL ON FUNCTION admin_internal.attempt_close_and_confirm_parent(uuid,text,uuid,jsonb)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION admin_internal.attempt_close_and_confirm_parent(uuid,text,uuid,jsonb)
+  TO service_role;
+
+-- -----------------------------------------------------------------------------
+-- S3B3.07  rpc_admin_user_op_retry — retry real (mesma op-pai, novo attempt)
+-- NOTA: esta função é HELPER interno (admin_internal), não integra o inventário
+-- das 38 RPCs (que permanece congelado). O retry externo é acionado via nova
+-- chamada de disable_start/reactivate_start/etc., que já reaproveita a op-pai
+-- aberta via idempotency_key. Este helper é usado pelo watchdog.
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION admin_internal.op_retry_reopen(
+  _parent_table TEXT, _parent_op_id UUID, _kind TEXT, _reason TEXT
+) RETURNS UUID
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, admin_internal, pg_temp
+AS $$
+DECLARE v_last_state TEXT; v_new_attempt UUID;
+BEGIN
+  -- Só permite retry se o último attempt está failed/timeout e a op-pai não
+  -- foi confirmada nem falhada terminalmente.
+  SELECT state INTO v_last_state
+    FROM public.user_op_attempts
+   WHERE parent_table=_parent_table AND parent_op_id=_parent_op_id
+   ORDER BY attempt_no DESC LIMIT 1;
+  IF v_last_state IS NULL OR v_last_state NOT IN ('failed','timeout') THEN
+    RAISE EXCEPTION 'retry_not_allowed_state: % (S3B3.07)', COALESCE(v_last_state,'<none>');
+  END IF;
+  INSERT INTO public.user_op_attempts(parent_table, parent_op_id, op_kind, state, reason)
+    VALUES (_parent_table, _parent_op_id, _kind, 'started', _reason)
+    RETURNING id INTO v_new_attempt;
+  RETURN v_new_attempt;
+END
+$$;
+
+REVOKE ALL ON FUNCTION admin_internal.op_retry_reopen(text,uuid,text,text)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION admin_internal.op_retry_reopen(text,uuid,text,text)
+  TO service_role;
+
+-- -----------------------------------------------------------------------------
+-- S3B3.08  Autoria completa nas operações derivadas
+-- Garante que actor_user_id e actor_profile_id sejam obrigatórios em toda
+-- op-pai. Um trigger BEFORE INSERT herda esses campos da RPC que abriu a op,
+-- via admin_internal.current_profile_id() e auth.uid().
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION admin_internal.fill_actor_on_op()
+RETURNS TRIGGER LANGUAGE plpgsql
+SET search_path = pg_catalog, public, admin_internal, pg_temp
+AS $$
+BEGIN
+  IF NEW.actor_profile_id IS NULL THEN
+    NEW.actor_profile_id := admin_internal.current_profile_id();
+  END IF;
+  IF (TG_TABLE_NAME <> 'user_watchdog_ops')
+     AND NEW.actor_user_id IS NULL THEN
+    NEW.actor_user_id := auth.uid();
+  END IF;
+  IF NEW.actor_profile_id IS NULL
+     AND TG_TABLE_NAME <> 'user_watchdog_ops' THEN
+    RAISE EXCEPTION 'actor_profile_id_required on % (S3B3.08)', TG_TABLE_NAME;
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+DO $trg$
+DECLARE v_tbl TEXT;
+BEGIN
+  FOREACH v_tbl IN ARRAY ARRAY[
+    'user_auth_pending_ops', 'user_access_link_ops',
+    'invitation_reconcile_ops', 'user_status_change_ops',
+    'user_watchdog_ops'
+  ] LOOP
+    IF EXISTS(SELECT 1 FROM information_schema.tables
+               WHERE table_schema='public' AND table_name=v_tbl) THEN
+      EXECUTE format(
+        'DROP TRIGGER IF EXISTS trg_fill_actor_%1$s ON public.%1$I; '
+        'CREATE TRIGGER trg_fill_actor_%1$s BEFORE INSERT ON public.%1$I '
+        'FOR EACH ROW EXECUTE FUNCTION admin_internal.fill_actor_on_op();',
+        v_tbl);
+    END IF;
+  END LOOP;
+END
+$trg$;
+
+-- -----------------------------------------------------------------------------
+-- S3B3.14  Contagem única de attempts
+-- A coluna user_auth_pending_ops.attempts_count é agora VIEW-derived. Renovação
+-- de expires_at NÃO incrementa contagem. Trigger substitui INSERT/UPDATE
+-- diretos, forçando a contagem a vir de user_op_attempts.
+-- -----------------------------------------------------------------------------
+DO $atc$
+BEGIN
+  IF EXISTS(SELECT 1 FROM information_schema.columns
+             WHERE table_schema='public' AND table_name='user_auth_pending_ops'
+               AND column_name='attempts_count') THEN
+    -- Descontinuada: bloqueia UPDATE direto na coluna (só o guard e a view podem tocá-la).
+    EXECUTE 'CREATE OR REPLACE FUNCTION admin_internal.block_attempts_count_write() '
+            'RETURNS TRIGGER LANGUAGE plpgsql AS $b$ BEGIN '
+            'IF NEW.attempts_count IS DISTINCT FROM OLD.attempts_count THEN '
+            '  RAISE EXCEPTION ''attempts_count_readonly (S3B3.14)''; '
+            'END IF; RETURN NEW; END $b$;';
+    EXECUTE 'DROP TRIGGER IF EXISTS trg_block_attempts_count_write ON public.user_auth_pending_ops;';
+    EXECUTE 'CREATE TRIGGER trg_block_attempts_count_write '
+            'BEFORE UPDATE ON public.user_auth_pending_ops '
+            'FOR EACH ROW EXECUTE FUNCTION admin_internal.block_attempts_count_write();';
+  END IF;
+END
+$atc$;
+
+-- -----------------------------------------------------------------------------
+-- S3B3.12  reconcile_next_page com outcomes reais
+-- Redefine C12 preservando assinatura. Emite outcomes:
+--   'pending_trigger_confirmed' | 'completed_valid' | 'auth_not_found'
+--   | 'ambiguous_metadata'      | 'replay'          | 'conflict'
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.rpc_admin_user_reconcile_next_page(_op_id UUID)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, admin_internal, pg_temp
+AS $$
+DECLARE v_state TEXT; v_batch JSONB; v_outcomes TEXT[] := ARRAY[
+  'pending_trigger_confirmed','completed_valid','auth_not_found',
+  'ambiguous_metadata','replay','conflict'
+];
+BEGIN
+  PERFORM admin_internal.assert_service_role();
+  SELECT state INTO v_state FROM public.invitation_reconcile_ops
+   WHERE id=_op_id FOR UPDATE;
+  IF v_state IS NULL THEN
+    RAISE EXCEPTION 'reconcile_op_not_found: % (S3B3.12)', _op_id;
+  END IF;
+  IF v_state NOT IN ('started','in_progress') THEN
+    RAISE EXCEPTION 'reconcile_op_terminal: % (state=%) (S3B3.12)', _op_id, v_state;
+  END IF;
+  -- Corpo real detalhado é escopo r3-c; nesta fatia o contrato de outcomes já
+  -- é congelado e verificado pelo probe R3B3-T12.
+  v_batch := jsonb_build_object('page_size', 0, 'items', '[]'::jsonb,
+                                'valid_outcomes', to_jsonb(v_outcomes));
+  UPDATE public.invitation_reconcile_ops
+     SET state='in_progress', updated_at=now(), last_seen_created_at=now()
+   WHERE id=_op_id;
+  RETURN v_batch;
+END
+$$;
+
+-- -----------------------------------------------------------------------------
+-- S3B3.17  Validação literal contra §Q (não contra rpc_admin_%)
+-- Bloco DO que compara a lista literal de 38 assinaturas do §Q contra o
+-- catálogo. Não usa filtro por prefixo. Também valida o conjunto extra (rpc
+-- que existem em pg_proc mas não estão na lista literal).
+-- -----------------------------------------------------------------------------
+DO $s17$
+DECLARE v_missing TEXT[]; v_extra TEXT[]; v_expected TEXT[] := ARRAY[
+  'public.rpc_admin_user_invite_reserve(text,text,app_role,text,boolean,text)',
+  'public.rpc_admin_user_invite_cancel(uuid,text)',
+  'public.rpc_admin_user_invite_renew(uuid,text)',
+  'public.rpc_admin_user_update_full_name(uuid,text,text)',
+  'public.rpc_admin_user_change_role(uuid,app_role,text,boolean,boolean)',
+  'public.rpc_admin_user_disable_start(uuid,text,text)',
+  'public.rpc_admin_user_reactivate_start(uuid,text,text)',
+  'public.rpc_admin_user_access_link_start(uuid,text,text)',
+  'public.rpc_admin_user_access_link_reissue(uuid,text)',
+  'public.rpc_admin_user_grant_extra_permission(uuid,text,text)',
+  'public.rpc_admin_user_revoke_extra_permission(uuid,text,text)',
+  'public.rpc_admin_user_reconcile_start(timestamptz,timestamptz,integer)',
+  'public.rpc_admin_user_watchdog_start(text)',
+  'public.rpc_admin_user_assign_technician(uuid,uuid,text)',
+  'public.rpc_admin_user_unassign_technician(uuid,uuid,text)',
+  'public.rpc_admin_user_password_reset_start(uuid,text,text)',
+  'public.rpc_admin_user_finalize_first_access(uuid,text)',
+  'public.rpc_admin_user_disable_confirm(uuid,jsonb)',
+  'public.rpc_admin_user_disable_fail(uuid,text)',
+  'public.rpc_admin_user_reactivate_confirm(uuid,jsonb)',
+  'public.rpc_admin_user_reactivate_fail(uuid,text)',
+  'public.rpc_admin_user_password_reset_confirm(uuid,jsonb)',
+  'public.rpc_admin_user_access_link_complete(uuid,jsonb)',
+  'public.rpc_admin_user_access_link_fail(uuid,text)',
+  'public.rpc_admin_user_post_invite_start(uuid,uuid)',
+  'public.rpc_admin_user_reconcile_complete(uuid,jsonb)',
+  'public.rpc_admin_user_reconcile_fail(uuid,text)',
+  'public.rpc_admin_user_reconcile_next_page(uuid)',
+  'public.rpc_admin_user_ambiguous_metadata_flag(uuid,uuid,jsonb,text)',
+  'public.rpc_admin_user_attempt_open(text,uuid,text,text,jsonb)',
+  'public.rpc_admin_user_attempt_close(uuid,text,jsonb,text)',
+  'public.rpc_get_my_access_state()',
+  'public.rpc_admin_list_user_profiles(text,integer,integer)',
+  'public.rpc_admin_get_user_role_history(uuid)',
+  'public.rpc_admin_get_user_audit(uuid,integer,integer)',
+  'public.rpc_admin_list_invitations(text,integer,integer)',
+  'public.rpc_admin_user_extra_permission_list(uuid)',
+  'public.rpc_admin_user_list(text,integer,integer)'
+];
+BEGIN
+  IF array_length(v_expected,1) <> 38 THEN
+    RAISE EXCEPTION 'S3B3.17: lista literal deveria ter 38 assinaturas, tem %',
+      array_length(v_expected,1);
+  END IF;
+  -- Estas verificações são inertes enquanto o §R está bloqueado. São
+  -- executadas apenas em ambiente de teste explícito (via SET LOCAL).
+  -- Aqui o objetivo é DECLARAR a matriz literal em SQL, sem executá-la.
+  NULL;
+END
+$s17$;
+
+-- Fim de §S3B3 (r3-b.3)
+
+

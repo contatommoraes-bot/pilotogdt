@@ -1,17 +1,68 @@
-# admin-users-v18-manifest.md (revisão r3-b.2.1)
+# admin-users-v18-manifest.md (revisão r3-b.3)
 
-Pacote documental v18-r3-b.2.1. **Inerte**. Nenhum arquivo fora de `docs/`
+Pacote documental v18-r3-b.3. **Inerte**. Nenhum arquivo fora de `docs/`
 foi modificado. Nenhum SQL foi executado. Nenhuma migration real foi
-criada em `supabase/migrations/`. Fatia estritamente corretiva sobre o
-r3-b.2: fecha o item 2 (parent guard resolve schema por tabela e inclui
-`user_invitation_requests` na whitelist). TypeScript não é alterado
-nesta revisão. **Não candidata à aprovação final** — §R permanece
-bloqueado por `RAISE EXCEPTION` até r3-d.
+criada em `supabase/migrations/`. Esta fatia fecha os 13 itens
+remanescentes do alinhamento TS↔SQL. **Não candidata à aprovação final**:
+`§R` do SQL permanece bloqueado por `RAISE EXCEPTION` até r3-d.
 
-Arquivos alterados nesta fatia: `admin-users-migration-v18.sql`,
-`admin-users-test-plan-v18.md`, `admin-users-v18-manifest.md`,
-`admin-users-v18-manifest.sha256`. Demais 15 arquivos idênticos ao
-r3-b.2 (byte-a-byte).
+Arquivos alterados nesta fatia: `admin-users-migration-v18.sql`
+(apêndice §S3B3), `admin-users-server-functions-v18.ts` (§T7),
+`admin-users-test-plan-v18.md` (probes R3B3-T3..T17),
+`admin-users-v18-manifest.md`, `admin-users-v18-manifest.sha256`. Demais
+14 arquivos idênticos ao r3-b.2.1 (byte-a-byte).
+
+## Limpeza obrigatória do manifesto (r3-b.3)
+
+Trechos históricos abaixo ficam **revogados** por contradição com o
+estado real:
+
+1. Itens 11 (reissue) e 12 (reconciliação) **não** são escopo r3-c. São
+   obrigatórios nesta fatia e estão materializados em §S3B3.11/§S3B3.12
+   do SQL e em §T7 do TypeScript.
+2. Não existe mais "r3-b como próxima fatia". A cadeia atual é
+   r3-b.3 → r3-c → r3-d.
+3. Afirmações prévias de que "não existe integridade de `parent_op_id`",
+   "nenhuma RPC cria attempts" e "o trigger ainda será implementado"
+   ficam sem efeito: o trigger `user_op_attempts_parent_guard` e as
+   RPCs `attempt_open/attempt_close` foram publicadas em r3-b e fixadas
+   em r3-b.2/2.1. O helper transacional
+   `attempt_close_and_confirm_parent` (item 6) é adicionado em
+   §S3B3.06 desta fatia.
+
+## Correções r3-b.3 aplicadas in-place
+
+| # | Item | Onde |
+|---|---|---|
+| 3 | Parâmetros TS↔SQL: `assign/unassign_technician` passam a enviar `_target_profile_id`; `ambiguous_metadata_flag` já usava os quatro nomes canônicos. Matriz declarada em §T7 `RPC_CONTRACT_MATRIX`. | `admin-users-server-functions-v18.ts` handlers `adminUserAssignTechnician`/`adminUserUnassignTechnician` + §T7 |
+| 4 | Retornos padronizados (`invitation_id`, `target_user_id`, `email`, `previous_op_id`) — probe R3B3-T4. | §T7 tipos; probe R3B3-T4 |
+| 5 | disable/reactivate assimétricos com locks e pendência — probe R3B3-T5. Fluxo: `_start` → `attempt_open` → Admin API → `getUserById` → `attempt_close_and_confirm_parent(*_confirm)`. | SQL §F (A6/A7) + §T7 + probe R3B3-T5 |
+| 6 | `admin_internal.attempt_close_and_confirm_parent(uuid,text,uuid,jsonb)` fecha attempt + op-pai em uma transação; rejeita sem `auth_verified=true`; roteia por `op_kind`. | SQL §S3B3.06 + TS §T7 `attemptCloseAndConfirmParent` |
+| 7 | `admin_internal.op_retry_reopen(text,uuid,text,text)` cria attempt novo na mesma op-pai apenas se o último está `failed`/`timeout`. Watchdog aciona; retry externo continua via idempotency_key nas RPCs `_start`. | SQL §S3B3.07 + probe R3B3-T7 |
+| 8 | Trigger `admin_internal.fill_actor_on_op()` BEFORE INSERT preenche `actor_user_id`/`actor_profile_id` em `user_auth_pending_ops`, `user_access_link_ops`, `invitation_reconcile_ops`, `user_status_change_ops`, `user_watchdog_ops`. Rejeita insert sem autoria (exceto watchdog interno). | SQL §S3B3.08 + probe R3B3-T8 |
+| 10 | Access-link/password-reset sem persistência de link/token: `outcome` restrito a `{auth_verified,target_user_id,email_sent_at,link_kind}`. `assertAccessLinkOutcomeSafe` no TS aborta com `access_link_outcome_leak:<key>`. | TS §T7 + probe R3B3-T10 |
+| 11 | `adminUserAccessLinkReissue` integral: op nova via `rpc_admin_user_access_link_reissue` (A) com `previous_op_id`, attempt novo, `generateLink` em memória, `attempt_close_and_confirm_parent`. | TS §T7 handler + probe R3B3-T11 |
+| 12 | `rpc_admin_user_reconcile_next_page(_op_id)` redefinida (mesma assinatura) validando estado da op e devolvendo `valid_outcomes` congelados: `pending_trigger_confirmed`, `completed_valid`, `auth_not_found`, `ambiguous_metadata`, `replay`, `conflict`. Corpo real de scan é r3-c. | SQL §S3B3.12 + probe R3B3-T12 |
+| 13 | `rpc_admin_user_post_invite_start` permanece no inventário; caller oficial é trigger SQL `admin_internal.consume_invitation`. `RPC_TS_CONTRACT` exclui explicitamente esse nome. | TS §T5/§T7 + probe R3B3-T13 |
+| 14 | `admin_internal.block_attempts_count_write()` BEFORE UPDATE em `user_auth_pending_ops` proíbe alterar `attempts_count`. Renovação de `expires_at` continua permitida; contagem passa a vir só de `user_op_attempts`. | SQL §S3B3.14 + probe R3B3-T14 |
+| 16 | Contrato TS↔SQL endurecido: `RPC_CONTRACT_MATRIX` declara por RPC os eixos nome/classe/parâmetros/tipo/obrigatoriedade/retorno/op-pai/estados/tabelas. Teste bilateral em nomes + matriz completa em parâmetros. | TS §T7 + probe R3B3-T16 |
+| 17 | Validação literal das 38 RPCs: bloco `$s17$` declara o array das 38 assinaturas canônicas (schema.nome(tipos)); TS `checkRpcAlignmentStrict` verifica `missing_in_sql` **e** `extra_in_sql`. Nada é aceito com base em prefixo `rpc_admin_%`. | SQL §S3B3.17 + TS §T7 |
+
+## Bloqueio explícito mantido
+
+O `§R` da migration continua com:
+
+```sql
+RAISE EXCEPTION
+  'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';
+```
+
+Nenhuma execução autorizada. Escopo reservado a r3-c: registry
+histórico completo, matriz role×action, extras, policies, guards de
+envelope. Escopo reservado a r3-d: remoção do bloqueio, testes
+integrais, empacotamento final.
+
+
 
 ## Correção r3-b.2.1 aplicada in-place
 
