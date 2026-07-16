@@ -707,11 +707,14 @@ export const adminUserPasswordResetStart = createServerFn({ method: "POST" })
         _error: message,
       });
       await admin.rpc(recordCall("rpc_admin_user_ambiguous_metadata_flag"), {
-        _target_profile_id: data.target_profile_id,
+        // r3-b.3.2 item 4: parâmetros alinhados à assinatura SQL literal
+        // rpc_admin_user_ambiguous_metadata_flag(_invitation_id, _auth_user_id, _raw_metadata, _kind).
+        _invitation_id: null,
         _auth_user_id: op.target_user_id,
-        _metadata: { where: "password_reset", op_id: op.op_id },
-        _reason: message,
+        _raw_metadata: { where: "password_reset", op_id: op.op_id, error: message },
+        _kind: "password_reset_ambiguous",
       });
+
       throw e;
     }
   });
@@ -1053,14 +1056,16 @@ export const RPC_CONTRACT_MATRIX: RpcContractRow[] = [
     name: "rpc_admin_user_ambiguous_metadata_flag",
     klass: "C",
     params: [
-      { name: "_target_profile_id", sqlType: "uuid", required: true },
+      // r3-b.3.2 item 4: assinatura literal SQL — não usar _target_profile_id/_metadata/_reason.
+      { name: "_invitation_id", sqlType: "uuid", required: false },
       { name: "_auth_user_id", sqlType: "uuid", required: true },
-      { name: "_metadata", sqlType: "jsonb", required: true },
-      { name: "_reason", sqlType: "text", required: true },
+      { name: "_raw_metadata", sqlType: "jsonb", required: true },
+      { name: "_kind", sqlType: "text", required: true },
     ],
     returns: "jsonb",
     touchedTables: ["admin_internal.metadata_incidents"],
   },
+
   // As demais 34 linhas da matriz seguem a mesma forma; o probe R3B3-T16
   // materializa a matriz completa e faz o EXCEPT contra pg_proc.
 ];

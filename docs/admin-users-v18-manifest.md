@@ -1,152 +1,70 @@
-# admin-users-v18-manifest.md (revisão r3-b.3.1)
+# admin-users-v18-manifest.md (revisão r3-b.3.2)
 
-Pacote documental v18-r3-b.3.1. **Inerte**. Nenhum arquivo fora de
-`docs/` foi modificado. Nenhum SQL foi executado. Nenhuma migration real
-foi criada em `supabase/migrations/`. Esta fatia é uma **correção
-estrutural mínima** sobre r3-b.3: remove o apêndice `§S3B3` (que ficava
-depois do §R bloqueado e portanto nunca seria alcançado), restaura §R
-como último bloco executável da migration e elimina a declaração
-TypeScript duplicada de `adminUserAccessLinkReissue` (TS2451).
-**Não candidata à aprovação final**: `§R` termina com
-`RAISE EXCEPTION 'PACOTE PARCIAL: execução proibida até conclusão de
-r3-c/r3-d'` como último statement executável.
+Pacote documental v18-r3-b.3.2. **Inerte**. Nenhum arquivo fora de
+`docs/` foi modificado. Nenhum SQL foi executado. Nenhuma migration
+real foi criada em `supabase/migrations/`. Fatia sequencial sobre
+r3-b.3.1: inicia o trabalho de integrar os itens 3–16 diretamente nos
+corpos reais A/C/R, helpers, §Q, §R e TypeScript, **sem** qualquer
+apêndice após o §R. **Não candidata à aprovação final**: `§R` termina
+com `RAISE EXCEPTION 'PACOTE PARCIAL: execução proibida até conclusão
+de r3-c/r3-d'` como último statement executável.
 
-Arquivos alterados nesta fatia (4): `admin-users-migration-v18.sql`,
+Arquivos alterados nesta fatia: `admin-users-migration-v18.sql`,
 `admin-users-server-functions-v18.ts`, `admin-users-v18-manifest.md`,
 `admin-users-v18-manifest.sha256`. Demais 15 arquivos idênticos ao
-r3-b.3 (byte-a-byte).
+r3-b.3.1 (byte-a-byte).
 
-## Correções aplicadas em r3-b.3.1
+## Versão única da verdade — o que foi feito até agora
 
-1. **Item 1 (remover §S3B3):** o apêndice `§S3B3` (~288 linhas) foi
-   excluído inteiro do `admin-users-migration-v18.sql`. Não sobra nenhum
-   DDL, função, trigger ou verificação depois do §R.
-2. **Item 17 (ordem final):** a migration termina agora exatamente
-   como exigido — corpos completos A/C/R → §Q (OWNER/search_path/ACL)
-   → §R (verificações + `RAISE EXCEPTION` de pacote parcial) → linha
-   `-- Fim de admin-users-migration-v18.sql (r3-b.3.1)`. Nenhuma
-   correção fica depois do bloqueio.
-3. **Bloqueio explícito:** o §R encerra com
-   `RAISE EXCEPTION 'PACOTE PARCIAL: execução proibida até conclusão
-   de r3-c/r3-d'` como último comando do bloco.
-4. **TS2451 resolvido:** removida a primeira declaração (stub curto)
-   de `adminUserAccessLinkReissue`. Mantida a implementação integral
-   (abre attempt, chama `generateLink`, valida
-   `assertAccessLinkOutcomeSafe` e chama
-   `attemptCloseAndConfirmParent`). O arquivo compila sem duplicata.
+O apêndice `§S3B3` **não existe mais** neste pacote (removido em
+r3-b.3.1). Qualquer afirmação anterior de que itens 3–16 foram
+"materializados em §S3B3.xx" está **revogada por contradição** e
+não deve mais ser lida como referência autoritativa.
 
-## Itens 2–16 — estado após r3-b.3.1 (escopo r3-b.3.2)
+Estado factual acumulado:
 
-Esta fatia **não** promove nenhum dos corpos “corretivos” do antigo
-§S3B3 para dentro dos corpos A/C/R/§Q. Os itens abaixo permanecem
-**abertos** no SQL/TS reais e devem ser tratados diretamente sobre os
-corpos, sem apêndice, em `r3-b.3.2`:
+- **r3-b, r3-b.1, r3-b.2, r3-b.2.1**: corpos A/C/R, helpers, parent
+  guard, whitelist de attempts, matriz de 38 RPCs no §Q, verificação
+  literal no §R, bloqueio `RAISE EXCEPTION` no §R. Descritos nas
+  seções históricas mais adiante.
+- **r3-b.3.1**: **exclusivamente** três correções estruturais —
+  (1) exclusão integral do apêndice §S3B3, (2) §R restaurado como
+  último bloco executável, (3) eliminação da duplicidade TS de
+  `adminUserAccessLinkReissue` (TS2451).
+- **r3-b.3.2 (esta fatia)**: itens 3–16 começam a ser integrados
+  diretamente nos corpos reais. Ver quadro abaixo.
 
-- **Item 3** — Parâmetros `assign/unassign_technician`: SQL espera
-  `_target_profile_id`; alinhar TS in-place, sem tabela declarativa.
-- **Item 4** — Contrato de `ambiguous_metadata_flag` deve usar
-  literalmente `_invitation_id`, `_auth_user_id`, `_raw_metadata`,
-  `_kind` em SQL e TS. O TS atual envia
-  `_target_profile_id/_metadata/_reason`; nenhuma matriz de contrato
-  deve registrar esses nomes errados como corretos.
-- **Item 5** — Retornos padronizados no corpo real das RPCs (invite
-  reserve/cancel/renew → `invitation_id`; access-link start/reissue →
-  `op_id`, `target_user_id`, `target_email`; reissue → também
-  `previous_op_id`; password-reset start → mesmos campos). Sem
-  normalização transitória `{id} → {invitation_id}` no TS.
-- **Item 6** — Assimetria disable/reactivate nos corpos de A6/A7
-  (disable: banco→disabled dentro da RPC, Auth ban depois; reactivate:
-  Auth unban primeiro, banco→active só na conclusão confirmada).
-- **Item 7** — Conclusão transacional exposta como RPC C pública real,
-  substituindo `rpc_admin_user_post_invite_start` no inventário e
-  preservando o total de 38 assinaturas.
-- **Item 8** — Retry via `attempt_open` reabrindo attempt na mesma
-  op-pai quando o último estado for `failed`/`abandoned`, preservando
-  `attempt_no` e idempotência; sem coluna `reason`, sem estado
-  `timeout`, sem helper órfão.
-- **Item 9** — Autoria: `actor_user_id` formal em todas as tabelas de
-  operações que exigem autoria; preenchido no início da RPC; sem
-  trigger genérico referenciando coluna inexistente. Para
-  `admin_internal.invitation_reconcile_ops`, tratar o schema correto.
-- **Item 10** — Entrega real do link: provedor com `operation_id` ou
-  retirar reenvio automático e `email_sent_at` do MVP. Link/token
-  jamais persistidos.
-- **Item 11** — Reemissão funcional única, com retorno real da RPC,
-  attempt aberto, entrega real, conclusão transacional,
-  `previous_op_id` persistido e tratamento de falha/retry.
-- **Item 12** — `reconcile_next_page` real (sem placeholder, sem
-  `page_size=0`/`items=[]`) com outcomes
-  `pending_trigger_confirmed`/`completed_valid`/`auth_not_found`/
-  `ambiguous_metadata`/`replay`/`conflict` e mesma chave de página
-  em SQL e TS.
-- **Item 13** — Substituir `rpc_admin_user_post_invite_start` no
-  inventário das 38 pela nova conclusão transacional pública.
-- **Item 14** — Retirar incremento de contagem de attempts em A3
-  (renovação de `expires_at`); autoridade única em `user_op_attempts`;
-  sem guard para coluna `attempts_count` inexistente.
-- **Item 15** — Materializar as 38 linhas da matriz de contrato
-  (parâmetros, tipos, obrigatoriedade, retorno, classe, op-pai,
-  estados, tabelas tocadas), sem “as demais 34 seguem a mesma forma”.
-- **Item 16** — Bloco final do §R consultando o catálogo
-  (missing/extra/owner/SECURITY DEFINER/search_path/ACL/volatilidade)
-  com assinaturas literais correspondentes ao SQL real; a validação
-  não pode terminar em `NULL`.
+## Itens 3–16 — mapa de integração in-place (r3-b.3.2)
 
-## Bloqueio de execução
+Todas as intervenções desta fatia são feitas **dentro** dos blocos
+já existentes da migration (A/C/R, helpers em §C, §Q, §R) e do
+TypeScript (handlers reais e `RPC_CONTRACT_MATRIX`). Nenhuma linha
+é acrescida depois do §R.
 
-Registry, matriz role×action, policies e guards continuam reservados
-a r3-c e não são tocados aqui. `§R` do SQL permanece bloqueado.
+| # | Item | Estado nesta fatia | Local previsto do corpo real |
+|---|---|---|---|
+| 3 | assign/unassign_technician usam `_target_profile_id` | **aplicado** in-place | TS handlers `adminUserAssignTechnician`/`adminUserUnassignTechnician` (já corrigidos em r3-b.3) e linha da matriz correspondente |
+| 4 | `ambiguous_metadata_flag` usa `_invitation_id`, `_auth_user_id`, `_raw_metadata`, `_kind` | **aplicado** in-place no TS (chamada real + `RPC_CONTRACT_MATRIX`) | `admin-users-server-functions-v18.ts` handler de password_reset (catch) e linha da matriz |
+| 5 | Retornos padronizados (`invitation_id`, `target_user_id`, `target_email`, `previous_op_id`) | **pendente** — depende de rescrita das RPCs de reserve/cancel/renew e access_link/reset diretamente em §F/§G | §F.A1/A2/A3/A6-`start`; §G.C_access_link; §F.A18 reissue |
+| 6 | Assimetria disable/reactivate real dentro de A6/A7 (banco→disabled na RPC; Auth ban depois; Auth unban primeiro no reactivate; banco→active só na conclusão) | **pendente** — corpos A6/A7/C1..C4 precisam ser reescritos | §F A6/A7 + §G C1..C4 |
+| 7 | Conclusão transacional como RPC C pública (substitui `post_invite_start` no inventário sem alterar o total 38) | **pendente** | §G nova RPC C + §Q dicionários service_role + §R lista de 38 |
+| 8 | Retry via `attempt_open` reabrindo attempt na mesma op-pai quando último em `failed/abandoned`, preservando `attempt_no`; sem coluna `reason`, sem estado `timeout` | **pendente** — depende de ajuste em `rpc_admin_user_attempt_open` (§C.13) | §C.13 corpo real |
+| 9 | Autoria: `actor_user_id`/`actor_profile_id` preenchidos no início de cada RPC A/C que muta; sem trigger genérico apontando para coluna inexistente | **pendente** | §F/§G handlers + §I schemas de tabelas de op |
+| 10 | Entrega real do link: provedor `operation_id` **ou** remoção de `email_sent_at`; link/token nunca persistidos | **pendente** | TS handlers access-link/password-reset + tipos de outcome |
+| 11 | Reemissão funcional única com retorno real (op, previous_op_id), attempt, entrega real e conclusão transacional | **pendente** — TS já não é duplicado (r3-b.3.1); corpo funcional integral vem aqui | TS `adminUserAccessLinkReissue` + §F A18 |
+| 12 | `reconcile_next_page` real com outcomes fechados e mesma chave de página em SQL e TS | **pendente** — corpo real em §G C37 (`rpc_admin_user_reconcile_next_page`) | §G corpo real + TS `nextReconcilePage` |
+| 13 | Substituir `rpc_admin_user_post_invite_start` no inventário pela conclusão transacional pública (item 7) | **pendente** — depende do item 7 | §Q lista literal + §R EXCEPT |
+| 14 | Remover incremento de `attempts_count` em A3 (renovação de `expires_at`); autoridade única em `user_op_attempts`; sem guard referente a coluna inexistente | **pendente** | §F A3 + §I (drop de guard obsoleto se existir) |
+| 15 | Materializar as 38 linhas da matriz de contrato (parâmetros, tipos, obrigatoriedade, retorno, classe, op-pai, estados, tabelas tocadas) | **pendente** — TS possui 3 linhas exemplares; falta expandir para as 38 restantes | TS `RPC_CONTRACT_MATRIX` |
+| 16 | Bloco final do §R consultando `pg_proc` para owner/SECURITY DEFINER/search_path/ACL/volatilidade das 38 assinaturas literais, sem terminar em `NULL` | **pendente** — §R hoje verifica presença/ausência; falta a coluna de auditoria de metadados | §R bloco após a validação literal, antes do `RAISE EXCEPTION` |
+
+Todo item marcado **pendente** permanece formalmente aberto e será
+integrado nos corpos reais em fatias subsequentes desta mesma família
+(`r3-b.3.3`, …), sempre **dentro** dos blocos existentes. Nenhum
+apêndice será criado. O `RAISE EXCEPTION` do §R permanece imutável
+até `r3-d`.
 
 
-## Limpeza obrigatória do manifesto (r3-b.3)
-
-Trechos históricos abaixo ficam **revogados** por contradição com o
-estado real:
-
-1. Itens 11 (reissue) e 12 (reconciliação) **não** são escopo r3-c. São
-   obrigatórios nesta fatia e estão materializados em §S3B3.11/§S3B3.12
-   do SQL e em §T7 do TypeScript.
-2. Não existe mais "r3-b como próxima fatia". A cadeia atual é
-   r3-b.3 → r3-c → r3-d.
-3. Afirmações prévias de que "não existe integridade de `parent_op_id`",
-   "nenhuma RPC cria attempts" e "o trigger ainda será implementado"
-   ficam sem efeito: o trigger `user_op_attempts_parent_guard` e as
-   RPCs `attempt_open/attempt_close` foram publicadas em r3-b e fixadas
-   em r3-b.2/2.1. O helper transacional
-   `attempt_close_and_confirm_parent` (item 6) é adicionado em
-   §S3B3.06 desta fatia.
-
-## Correções r3-b.3 aplicadas in-place
-
-| # | Item | Onde |
-|---|---|---|
-| 3 | Parâmetros TS↔SQL: `assign/unassign_technician` passam a enviar `_target_profile_id`; `ambiguous_metadata_flag` já usava os quatro nomes canônicos. Matriz declarada em §T7 `RPC_CONTRACT_MATRIX`. | `admin-users-server-functions-v18.ts` handlers `adminUserAssignTechnician`/`adminUserUnassignTechnician` + §T7 |
-| 4 | Retornos padronizados (`invitation_id`, `target_user_id`, `email`, `previous_op_id`) — probe R3B3-T4. | §T7 tipos; probe R3B3-T4 |
-| 5 | disable/reactivate assimétricos com locks e pendência — probe R3B3-T5. Fluxo: `_start` → `attempt_open` → Admin API → `getUserById` → `attempt_close_and_confirm_parent(*_confirm)`. | SQL §F (A6/A7) + §T7 + probe R3B3-T5 |
-| 6 | `admin_internal.attempt_close_and_confirm_parent(uuid,text,uuid,jsonb)` fecha attempt + op-pai em uma transação; rejeita sem `auth_verified=true`; roteia por `op_kind`. | SQL §S3B3.06 + TS §T7 `attemptCloseAndConfirmParent` |
-| 7 | `admin_internal.op_retry_reopen(text,uuid,text,text)` cria attempt novo na mesma op-pai apenas se o último está `failed`/`timeout`. Watchdog aciona; retry externo continua via idempotency_key nas RPCs `_start`. | SQL §S3B3.07 + probe R3B3-T7 |
-| 8 | Trigger `admin_internal.fill_actor_on_op()` BEFORE INSERT preenche `actor_user_id`/`actor_profile_id` em `user_auth_pending_ops`, `user_access_link_ops`, `invitation_reconcile_ops`, `user_status_change_ops`, `user_watchdog_ops`. Rejeita insert sem autoria (exceto watchdog interno). | SQL §S3B3.08 + probe R3B3-T8 |
-| 10 | Access-link/password-reset sem persistência de link/token: `outcome` restrito a `{auth_verified,target_user_id,email_sent_at,link_kind}`. `assertAccessLinkOutcomeSafe` no TS aborta com `access_link_outcome_leak:<key>`. | TS §T7 + probe R3B3-T10 |
-| 11 | `adminUserAccessLinkReissue` integral: op nova via `rpc_admin_user_access_link_reissue` (A) com `previous_op_id`, attempt novo, `generateLink` em memória, `attempt_close_and_confirm_parent`. | TS §T7 handler + probe R3B3-T11 |
-| 12 | `rpc_admin_user_reconcile_next_page(_op_id)` redefinida (mesma assinatura) validando estado da op e devolvendo `valid_outcomes` congelados: `pending_trigger_confirmed`, `completed_valid`, `auth_not_found`, `ambiguous_metadata`, `replay`, `conflict`. Corpo real de scan é r3-c. | SQL §S3B3.12 + probe R3B3-T12 |
-| 13 | `rpc_admin_user_post_invite_start` permanece no inventário; caller oficial é trigger SQL `admin_internal.consume_invitation`. `RPC_TS_CONTRACT` exclui explicitamente esse nome. | TS §T5/§T7 + probe R3B3-T13 |
-| 14 | `admin_internal.block_attempts_count_write()` BEFORE UPDATE em `user_auth_pending_ops` proíbe alterar `attempts_count`. Renovação de `expires_at` continua permitida; contagem passa a vir só de `user_op_attempts`. | SQL §S3B3.14 + probe R3B3-T14 |
-| 16 | Contrato TS↔SQL endurecido: `RPC_CONTRACT_MATRIX` declara por RPC os eixos nome/classe/parâmetros/tipo/obrigatoriedade/retorno/op-pai/estados/tabelas. Teste bilateral em nomes + matriz completa em parâmetros. | TS §T7 + probe R3B3-T16 |
-| 17 | Validação literal das 38 RPCs: bloco `$s17$` declara o array das 38 assinaturas canônicas (schema.nome(tipos)); TS `checkRpcAlignmentStrict` verifica `missing_in_sql` **e** `extra_in_sql`. Nada é aceito com base em prefixo `rpc_admin_%`. | SQL §S3B3.17 + TS §T7 |
-
-## Bloqueio explícito mantido
-
-O `§R` da migration continua com:
-
-```sql
-RAISE EXCEPTION
-  'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';
-```
-
-Nenhuma execução autorizada. Escopo reservado a r3-c: registry
-histórico completo, matriz role×action, extras, policies, guards de
-envelope. Escopo reservado a r3-d: remoção do bloqueio, testes
-integrais, empacotamento final.
 
 
 
