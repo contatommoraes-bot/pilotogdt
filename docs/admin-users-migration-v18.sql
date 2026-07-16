@@ -760,6 +760,7 @@ AS $$
 DECLARE
   v_email CITEXT := admin_internal.normalize_email(_email);
   v_actor UUID; v_reservation_id UUID; v_existing RECORD;
+  v_previous_op_id UUID := NULL;   -- r3-b.3.3 item 5: retorno padronizado
 BEGIN
   PERFORM admin_internal.check_admin_active();
   v_actor := admin_internal.current_profile_id();
@@ -779,7 +780,13 @@ BEGIN
     SELECT id INTO v_reservation_id FROM admin_internal.user_invitation_requests
       WHERE idempotency_key = _idempotency_key;
     IF v_reservation_id IS NOT NULL THEN
-      RETURN jsonb_build_object('ok', true, 'replayed', true, 'id', v_reservation_id);
+      -- r3-b.3.3 item 5: replay carrega o mesmo contrato de retorno.
+      RETURN jsonb_build_object(
+        'ok', true, 'replayed', true,
+        'invitation_id', v_reservation_id,
+        'target_email', v_email::text,
+        'previous_op_id', NULL
+      );
     END IF;
   END IF;
 
@@ -792,6 +799,7 @@ BEGIN
          SET state='superseded', finished_at=now(),
              supersede_reason='expired at reserve-time'
        WHERE id = v_existing.id;
+      v_previous_op_id := v_existing.id;   -- r3-b.3.3 item 5
     ELSE
       RAISE EXCEPTION 'active_reservation_exists' USING DETAIL = v_existing.id::text;
     END IF;
@@ -805,7 +813,7 @@ BEGIN
     (_requested_role='admin' AND _confirm_admin_change),
     _confirm_admin_change,
     auth.uid(), v_actor, _reason, _idempotency_key,
-    (CASE WHEN v_existing.id IS NOT NULL THEN v_existing.id END)
+    v_previous_op_id
   ) RETURNING id INTO v_reservation_id;
 
   PERFORM admin_internal.mark_mutation_source();
@@ -813,12 +821,20 @@ BEGIN
   VALUES ('user_invitation_reserved', v_actor,
     jsonb_build_object('reason', _reason, 'before', NULL,
       'after', jsonb_build_object('id', v_reservation_id, 'email', v_email::text,
-                                  'role', _requested_role::text),
+                                  'role', _requested_role::text,
+                                  'previous_op_id', v_previous_op_id),
       'changed_fields', ARRAY['email','role']::text[]));
 
-  RETURN jsonb_build_object('ok', true, 'id', v_reservation_id);
+  -- r3-b.3.3 item 5: contrato uniforme.
+  RETURN jsonb_build_object(
+    'ok', true,
+    'invitation_id', v_reservation_id,
+    'target_email', v_email::text,
+    'previous_op_id', v_previous_op_id
+  );
 END
 $$;
+
 
 -- A2: cancelar reserva ativa
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_invite_cancel(_reservation_id UUID, _reason TEXT)
@@ -841,7 +857,13 @@ BEGIN
   VALUES ('user_invitation_cancelled', v_actor,
     jsonb_build_object('reason', _reason, 'before', to_jsonb(v_r), 'after', NULL,
                        'changed_fields', ARRAY['state']::text[]));
-  RETURN jsonb_build_object('ok', true);
+  -- r3-b.3.3 item 5: contrato uniforme.
+  RETURN jsonb_build_object(
+    'ok', true,
+    'invitation_id', _reservation_id,
+    'target_email', v_r.email::text,
+    'previous_op_id', NULL
+  );
 END
 $$;
 
@@ -868,7 +890,13 @@ BEGIN
     jsonb_build_object('reason', _reason, 'before', jsonb_build_object('expires_at', v_r.expires_at),
                        'after', jsonb_build_object('expires_at', now() + INTERVAL '72 hours'),
                        'changed_fields', ARRAY['expires_at']::text[]));
-  RETURN jsonb_build_object('ok', true);
+  -- r3-b.3.3 item 5: contrato uniforme.
+  RETURN jsonb_build_object(
+    'ok', true,
+    'invitation_id', _reservation_id,
+    'target_email', v_r.email::text,
+    'previous_op_id', NULL
+  );
 END
 $$;
 
@@ -996,14 +1024,17 @@ CREATE OR REPLACE FUNCTION public.rpc_admin_user_disable_start(
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-DECLARE v_actor UUID; v_target_user UUID; v_op_id UUID; v_admins INT;
+DECLARE
+  v_actor UUID; v_target_user UUID; v_target_email CITEXT;
+  v_op_id UUID; v_admins INT; v_previous_op_id UUID;
 BEGIN
   PERFORM admin_internal.check_admin_active();
   v_actor := admin_internal.current_profile_id();
   IF _reason IS NULL OR btrim(_reason)='' THEN RAISE EXCEPTION 'reason_required'; END IF;
   PERFORM admin_internal.lock_admin_pool();
 
-  SELECT auth_user_id INTO v_target_user
+  -- r3-b.3.3 item 5: email do alvo para retorno padronizado.
+  SELECT auth_user_id, email INTO v_target_user, v_target_email
     FROM public.user_profiles WHERE id = _target_profile_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'not_found'; END IF;
 
@@ -1016,6 +1047,12 @@ BEGIN
     RAISE EXCEPTION 'last_admin_cannot_be_disabled';
   END IF;
 
+  -- r3-b.3.3 item 5: op anterior de mesma natureza (nullable).
+  SELECT id INTO v_previous_op_id
+    FROM public.user_auth_pending_ops
+   WHERE target_profile_id = _target_profile_id AND op_kind = 'disable'
+   ORDER BY created_at DESC LIMIT 1;
+
   INSERT INTO public.user_auth_pending_ops(
     target_profile_id, target_user_id, actor_profile_id, op_kind
   ) VALUES (_target_profile_id, v_target_user, v_actor, 'disable')
@@ -1025,9 +1062,15 @@ BEGIN
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
   VALUES ('user_disable_requested', auth.uid(), v_actor, _target_profile_id,
     jsonb_build_object('reason',_reason,'before',NULL,
-      'after',jsonb_build_object('op_id',v_op_id),
+      'after',jsonb_build_object('op_id',v_op_id,'previous_op_id',v_previous_op_id),
       'changed_fields', ARRAY['auth_pending_ops']::text[]));
-  RETURN jsonb_build_object('ok', true, 'op_id', v_op_id, 'target_user_id', v_target_user);
+  -- r3-b.3.3 item 5: contrato uniforme.
+  RETURN jsonb_build_object(
+    'ok', true, 'op_id', v_op_id,
+    'target_user_id', v_target_user,
+    'target_email', v_target_email::text,
+    'previous_op_id', v_previous_op_id
+  );
 END
 $$;
 
@@ -1037,14 +1080,24 @@ CREATE OR REPLACE FUNCTION public.rpc_admin_user_reactivate_start(
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-DECLARE v_actor UUID; v_target_user UUID; v_op_id UUID;
+DECLARE
+  v_actor UUID; v_target_user UUID; v_target_email CITEXT;
+  v_op_id UUID; v_previous_op_id UUID;
 BEGIN
   PERFORM admin_internal.check_admin_active();
   v_actor := admin_internal.current_profile_id();
   IF _reason IS NULL OR btrim(_reason)='' THEN RAISE EXCEPTION 'reason_required'; END IF;
-  SELECT auth_user_id INTO v_target_user
+  -- r3-b.3.3 item 5: email do alvo para retorno padronizado.
+  SELECT auth_user_id, email INTO v_target_user, v_target_email
     FROM public.user_profiles WHERE id = _target_profile_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'not_found'; END IF;
+
+  -- r3-b.3.3 item 5: op anterior de mesma natureza (nullable).
+  SELECT id INTO v_previous_op_id
+    FROM public.user_auth_pending_ops
+   WHERE target_profile_id = _target_profile_id AND op_kind = 'reactivate'
+   ORDER BY created_at DESC LIMIT 1;
+
   INSERT INTO public.user_auth_pending_ops(
     target_profile_id, target_user_id, actor_profile_id, op_kind
   ) VALUES (_target_profile_id, v_target_user, v_actor, 'reactivate')
@@ -1053,9 +1106,15 @@ BEGIN
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
   VALUES ('user_reactivate_requested', auth.uid(), v_actor, _target_profile_id,
     jsonb_build_object('reason',_reason,'before',NULL,
-      'after',jsonb_build_object('op_id',v_op_id),
+      'after',jsonb_build_object('op_id',v_op_id,'previous_op_id',v_previous_op_id),
       'changed_fields', ARRAY['auth_pending_ops']::text[]));
-  RETURN jsonb_build_object('ok', true, 'op_id', v_op_id, 'target_user_id', v_target_user);
+  -- r3-b.3.3 item 5: contrato uniforme.
+  RETURN jsonb_build_object(
+    'ok', true, 'op_id', v_op_id,
+    'target_user_id', v_target_user,
+    'target_email', v_target_email::text,
+    'previous_op_id', v_previous_op_id
+  );
 END
 $$;
 
@@ -1065,22 +1124,36 @@ CREATE OR REPLACE FUNCTION public.rpc_admin_user_access_link_start(
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-DECLARE v_actor UUID; v_target_user UUID; v_op_id UUID;
+DECLARE
+  v_actor UUID; v_target_user UUID; v_target_email CITEXT;
+  v_op_id UUID; v_previous_op_id UUID;
 BEGIN
   PERFORM admin_internal.check_admin_active();
   v_actor := admin_internal.current_profile_id();
   IF _kind NOT IN ('invite','recovery','magiclink') THEN RAISE EXCEPTION 'invalid_kind'; END IF;
   IF _reason IS NULL OR btrim(_reason)='' THEN RAISE EXCEPTION 'reason_required'; END IF;
-  SELECT auth_user_id INTO v_target_user
+  -- r3-b.3.3 item 5: email do alvo para retorno padronizado.
+  SELECT auth_user_id, email INTO v_target_user, v_target_email
     FROM public.user_profiles WHERE id = _target_profile_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'not_found'; END IF;
   IF _idempotency_key IS NOT NULL THEN
     SELECT id INTO v_op_id FROM public.user_access_link_ops
       WHERE idempotency_key = _idempotency_key;
     IF v_op_id IS NOT NULL THEN
-      RETURN jsonb_build_object('ok', true, 'replayed', true, 'op_id', v_op_id);
+      -- r3-b.3.3 item 5: replay carrega o mesmo contrato.
+      RETURN jsonb_build_object(
+        'ok', true, 'replayed', true, 'op_id', v_op_id,
+        'target_user_id', v_target_user,
+        'target_email', v_target_email::text,
+        'previous_op_id', NULL
+      );
     END IF;
   END IF;
+  -- r3-b.3.3 item 5: op anterior de mesma natureza (nullable).
+  SELECT id INTO v_previous_op_id
+    FROM public.user_access_link_ops
+   WHERE target_profile_id = _target_profile_id AND link_kind = _kind
+   ORDER BY created_at DESC LIMIT 1;
   INSERT INTO public.user_access_link_ops(
     target_profile_id, target_user_id, actor_profile_id, link_kind, idempotency_key
   ) VALUES (_target_profile_id, v_target_user, v_actor, _kind, _idempotency_key)
@@ -1089,9 +1162,15 @@ BEGIN
   INSERT INTO public.user_audit_log(action, actor_profile_id, target_profile_id, envelope)
   VALUES ('user_access_link_requested', v_actor, _target_profile_id,
     jsonb_build_object('reason',_reason,'before',NULL,
-      'after',jsonb_build_object('op_id',v_op_id,'kind',_kind),
+      'after',jsonb_build_object('op_id',v_op_id,'kind',_kind,'previous_op_id',v_previous_op_id),
       'changed_fields', ARRAY['access_link_ops']::text[]));
-  RETURN jsonb_build_object('ok', true, 'op_id', v_op_id);
+  -- r3-b.3.3 item 5: contrato uniforme.
+  RETURN jsonb_build_object(
+    'ok', true, 'op_id', v_op_id,
+    'target_user_id', v_target_user,
+    'target_email', v_target_email::text,
+    'previous_op_id', v_previous_op_id
+  );
 END
 $$;
 
@@ -1258,21 +1337,35 @@ CREATE OR REPLACE FUNCTION public.rpc_admin_user_password_reset_start(
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-DECLARE v_actor UUID; v_target_user UUID; v_op_id UUID;
+DECLARE
+  v_actor UUID; v_target_user UUID; v_target_email CITEXT;
+  v_op_id UUID; v_previous_op_id UUID;
 BEGIN
   PERFORM admin_internal.check_admin_active();
   v_actor := admin_internal.current_profile_id();
   IF _reason IS NULL OR btrim(_reason)='' THEN RAISE EXCEPTION 'reason_required'; END IF;
-  SELECT auth_user_id INTO v_target_user
+  -- r3-b.3.3 item 5: email do alvo para retorno padronizado.
+  SELECT auth_user_id, email INTO v_target_user, v_target_email
     FROM public.user_profiles WHERE id=_target_profile_id;
   IF NOT FOUND THEN RAISE EXCEPTION 'not_found'; END IF;
   IF _idempotency_key IS NOT NULL THEN
     SELECT id INTO v_op_id FROM public.user_auth_pending_ops
       WHERE idempotency_key=_idempotency_key;
     IF v_op_id IS NOT NULL THEN
-      RETURN jsonb_build_object('ok',true,'replayed',true,'op_id',v_op_id);
+      -- r3-b.3.3 item 5: replay carrega o mesmo contrato.
+      RETURN jsonb_build_object(
+        'ok',true,'replayed',true,'op_id',v_op_id,
+        'target_user_id', v_target_user,
+        'target_email', v_target_email::text,
+        'previous_op_id', NULL
+      );
     END IF;
   END IF;
+  -- r3-b.3.3 item 5: op anterior de mesma natureza (nullable).
+  SELECT id INTO v_previous_op_id
+    FROM public.user_auth_pending_ops
+   WHERE target_profile_id = _target_profile_id AND op_kind = 'password_reset'
+   ORDER BY created_at DESC LIMIT 1;
   INSERT INTO public.user_auth_pending_ops(
     target_profile_id, target_user_id, actor_profile_id, op_kind, idempotency_key
   ) VALUES (_target_profile_id, v_target_user, v_actor, 'password_reset', _idempotency_key)
@@ -1281,9 +1374,15 @@ BEGIN
   INSERT INTO public.user_audit_log(action, actor_profile_id, target_profile_id, envelope)
   VALUES ('user_password_reset_requested', v_actor, _target_profile_id,
     jsonb_build_object('reason',_reason,'before',NULL,
-      'after',jsonb_build_object('op_id',v_op_id),
+      'after',jsonb_build_object('op_id',v_op_id,'previous_op_id',v_previous_op_id),
       'changed_fields', ARRAY['auth_pending_ops']::text[]));
-  RETURN jsonb_build_object('ok', true, 'op_id', v_op_id);
+  -- r3-b.3.3 item 5: contrato uniforme.
+  RETURN jsonb_build_object(
+    'ok', true, 'op_id', v_op_id,
+    'target_user_id', v_target_user,
+    'target_email', v_target_email::text,
+    'previous_op_id', v_previous_op_id
+  );
 END
 $$;
 
@@ -1882,7 +1981,8 @@ CREATE OR REPLACE FUNCTION public.rpc_admin_user_access_link_reissue(
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-DECLARE v_actor UUID; v_prev RECORD; v_new_op UUID;
+DECLARE
+  v_actor UUID; v_prev RECORD; v_new_op UUID; v_target_email CITEXT;
 BEGIN
   PERFORM admin_internal.check_admin_active();
   v_actor := admin_internal.current_profile_id();
@@ -1890,6 +1990,8 @@ BEGIN
   SELECT * INTO v_prev FROM public.user_access_link_ops
     WHERE id = _previous_op_id FOR SHARE;
   IF NOT FOUND THEN RAISE EXCEPTION 'previous_op_not_found'; END IF;
+  -- r3-b.3.3 item 5: email do alvo derivado do perfil.
+  SELECT email INTO v_target_email FROM public.user_profiles WHERE id = v_prev.target_profile_id;
   INSERT INTO public.user_access_link_ops(
     target_profile_id, target_user_id, actor_profile_id, link_kind
   ) VALUES (v_prev.target_profile_id, v_prev.target_user_id, v_actor, v_prev.link_kind)
@@ -1900,7 +2002,13 @@ BEGIN
     jsonb_build_object('reason',_reason,'before',jsonb_build_object('previous_op_id',_previous_op_id),
       'after',jsonb_build_object('op_id',v_new_op,'kind',v_prev.link_kind,'reissue',true),
       'changed_fields', ARRAY['access_link_ops']::text[]));
-  RETURN jsonb_build_object('ok', true, 'op_id', v_new_op, 'previous_op_id', _previous_op_id);
+  -- r3-b.3.3 item 5: contrato uniforme.
+  RETURN jsonb_build_object(
+    'ok', true, 'op_id', v_new_op,
+    'target_user_id', v_prev.target_user_id,
+    'target_email', v_target_email::text,
+    'previous_op_id', _previous_op_id
+  );
 END
 $$;
 
@@ -2746,7 +2854,7 @@ BEGIN
     RAISE EXCEPTION 'r3-a: user_roles ainda concede DELETE a % roles (S4)', v_count;
   END IF;
 
-  RAISE NOTICE 'r3-b.3.1 verification checks executed (fatia intermediária; r3-c/r3-d pendentes)';
+  RAISE NOTICE 'r3-b.3.3 verification checks executed (fatia intermediária; r3-c/r3-d pendentes)';
 
   -- Bloqueio explícito e intencional de pacote parcial. §R é o ÚLTIMO bloco
   -- executável desta migration. Nenhum DDL, função ou correção pode aparecer
@@ -2755,6 +2863,6 @@ BEGIN
 END
 $r$;
 
--- Fim de admin-users-migration-v18.sql (r3-b.3.1)
+-- Fim de admin-users-migration-v18.sql (r3-b.3.3)
 
 
