@@ -2463,17 +2463,22 @@ $$;
 -- C13: abrir attempt vinculado a uma op-pai. Validação de integridade
 -- polimórfica de parent_op_id é feita pelo trigger
 -- admin_internal.user_op_attempts_parent_guard (§C.5.1, r3-b).
--- r3-b.2 item 1: colunas reais da tabela são (op_kind, auth_snapshot,
---   auth_error). O r3-b.1 inseria em `kind` e o r3-b.1 fechava em
---   `terminal_snapshot/last_error`, quebrando qualquer attempt em runtime.
--- r3-b.2 item 2: 'user_invitation_requests' incluído na whitelist para
---   destravar attempts de convite reais (invite_reserve → attempt_open).
--- r3-b.3.4.2 item 1: serializar attempt_open com a op-pai. Antes de calcular
---   attempt_no, resolver o schema por parent_table, bloquear a op-pai FOR
---   UPDATE e validar state='started'. Duas aberturas concorrentes ficam
---   serializadas entre si e com C1/C3 (que também travam a op-pai).
--- r3-b.3.4.2 item 5: gravar current_attempt_id na op-pai (quando expõe a
---   coluna) para fornecer vínculo direto ao attempt corrente.
+-- r3-b.2 item 1: colunas reais são (op_kind, auth_snapshot, auth_error).
+-- r3-b.2 item 2: 'user_invitation_requests' na whitelist (invite_reserve).
+-- r3-b.3.4.2 item 1: serializa attempt_open com a op-pai (FOR UPDATE).
+-- r3-b.3.4.2 item 5: grava current_attempt_id na op-pai que expõe a coluna.
+-- r3-b.3.4.3 item 1: estados permitidos por parent_table (não universal
+--   'started'): user_invitation_requests={reserved};
+--   invitation_reconcile_ops={started,in_progress}; user_status_change_ops,
+--   user_auth_pending_ops, user_access_link_ops={started}.
+-- r3-b.3.4.3 item 2: replay idempotente vem DEPOIS do lock. Chave existente
+--   deve casar parent_table, parent_op_id, op_kind e snapshot; divergência
+--   dispara `idempotency_payload_conflict`.
+-- r3-b.3.4.3 item 4: enquanto houver attempt started para a mesma op-pai,
+--   nenhuma segunda linha started pode ser aberta. Mesma chave/payload →
+--   replay; chamada diferente → `attempt_already_open`. Nova attempt_no só
+--   é criada quando a anterior estiver failed/abandoned (o índice parcial
+--   uq_user_op_attempts_one_started reforça isso no catálogo).
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_attempt_open(
   _parent_table TEXT, _parent_op_id UUID, _kind TEXT,
   _idempotency_key TEXT, _snapshot JSONB)
@@ -2483,6 +2488,7 @@ AS $$
 DECLARE
   v_attempt_no INT; v_attempt_id UUID;
   v_schema TEXT; v_parent_state TEXT;
+  v_existing RECORD; v_allowed BOOLEAN;
 BEGIN
   -- Whitelist + resolução determinística de schema.
   IF _parent_table IN ('user_invitation_requests','invitation_reconcile_ops') THEN
@@ -2495,18 +2501,9 @@ BEGIN
     RAISE EXCEPTION 'invalid_parent_table: %', _parent_table;
   END IF;
 
-  -- Replay idempotente por chave: mesma tentativa, nenhum efeito novo.
-  IF _idempotency_key IS NOT NULL THEN
-    SELECT id INTO v_attempt_id FROM public.user_op_attempts
-      WHERE idempotency_key = _idempotency_key;
-    IF v_attempt_id IS NOT NULL THEN
-      RETURN jsonb_build_object('ok', true, 'replayed', true, 'attempt_id', v_attempt_id);
-    END IF;
-  END IF;
-
-  -- r3-b.3.4.2 item 1: trava a op-pai e valida state='started'
-  -- ANTES de calcular attempt_no. Serializa duas aberturas concorrentes
-  -- e bloqueia enquanto C1/C3 mantiverem o FOR UPDATE da mesma op.
+  -- r3-b.3.4.3 item 2: lock da op-pai ANTES de qualquer leitura de
+  -- idempotência ou de attempts existentes. Serializa aberturas
+  -- concorrentes e bloqueia enquanto C1/C3 mantiverem o FOR UPDATE.
   EXECUTE format(
     'SELECT state FROM %I.%I WHERE id = $1 FOR UPDATE',
     v_schema, _parent_table
@@ -2515,11 +2512,73 @@ BEGIN
     RAISE EXCEPTION 'parent_not_found: %.% id=%',
       v_schema, _parent_table, _parent_op_id;
   END IF;
-  IF v_parent_state <> 'started' THEN
-    -- r3-b.3.4.2 item 1: nova attempt sob parent terminal é proibida.
-    RAISE EXCEPTION 'parent_terminal: state=%', v_parent_state;
+
+  -- r3-b.3.4.3 item 1: estados permitidos por parent_table (não universal).
+  v_allowed := FALSE;
+  IF _parent_table = 'user_invitation_requests' THEN
+    v_allowed := (v_parent_state = 'reserved');
+  ELSIF _parent_table = 'invitation_reconcile_ops' THEN
+    v_allowed := (v_parent_state IN ('started','in_progress'));
+  ELSE
+    -- user_status_change_ops, user_auth_pending_ops, user_access_link_ops
+    v_allowed := (v_parent_state = 'started');
+  END IF;
+  IF NOT v_allowed THEN
+    RAISE EXCEPTION 'parent_terminal: parent_table=% state=%',
+      _parent_table, v_parent_state;
   END IF;
 
+  -- r3-b.3.4.3 item 4: attempt started existente para a mesma op-pai.
+  -- Se pertencer à mesma chamada, é replay; caso contrário,
+  -- attempt_already_open. Nenhuma segunda linha started pode coexistir
+  -- (o índice parcial uq_user_op_attempts_one_started também bloquearia).
+  SELECT id, op_kind, idempotency_key, auth_snapshot, attempt_no
+    INTO v_existing
+    FROM public.user_op_attempts
+   WHERE parent_table = _parent_table
+     AND parent_op_id = _parent_op_id
+     AND state = 'started'
+   ORDER BY attempt_no DESC
+   LIMIT 1;
+  IF FOUND THEN
+    IF v_existing.op_kind = _kind
+       AND v_existing.idempotency_key IS NOT DISTINCT FROM _idempotency_key
+       AND v_existing.auth_snapshot IS NOT DISTINCT FROM _snapshot THEN
+      RETURN jsonb_build_object('ok', true, 'replayed', true,
+                                'attempt_id', v_existing.id,
+                                'attempt_no', v_existing.attempt_no);
+    END IF;
+    RAISE EXCEPTION 'attempt_already_open: attempt_id=% attempt_no=%',
+      v_existing.id, v_existing.attempt_no;
+  END IF;
+
+  -- r3-b.3.4.3 item 2: replay idempotente DEPOIS do lock. Chave existente
+  -- deve casar parent_table, parent_op_id, op_kind e snapshot. Divergência
+  -- em qualquer campo dispara idempotency_payload_conflict.
+  IF _idempotency_key IS NOT NULL THEN
+    SELECT id, parent_table, parent_op_id, op_kind, auth_snapshot, attempt_no, state
+      INTO v_existing
+      FROM public.user_op_attempts
+     WHERE idempotency_key = _idempotency_key
+     LIMIT 1;
+    IF FOUND THEN
+      IF v_existing.parent_table <> _parent_table
+         OR v_existing.parent_op_id <> _parent_op_id
+         OR v_existing.op_kind <> _kind
+         OR v_existing.auth_snapshot IS DISTINCT FROM _snapshot THEN
+        RAISE EXCEPTION 'idempotency_payload_conflict: key=% attempt_id=%',
+          _idempotency_key, v_existing.id;
+      END IF;
+      RETURN jsonb_build_object('ok', true, 'replayed', true,
+                                'attempt_id', v_existing.id,
+                                'attempt_no', v_existing.attempt_no,
+                                'attempt_state', v_existing.state);
+    END IF;
+  END IF;
+
+  -- Nova attempt: só aqui, quando nenhuma started existe e nenhuma chave
+  -- casou. attempt_no seguinte só é criado quando a anterior está
+  -- failed/abandoned (attempts confirmed encerram a op-pai).
   SELECT COALESCE(MAX(attempt_no), 0) + 1 INTO v_attempt_no
     FROM public.user_op_attempts
    WHERE parent_table = _parent_table AND parent_op_id = _parent_op_id;
@@ -2532,7 +2591,7 @@ BEGIN
   ) RETURNING id INTO v_attempt_id;
 
   -- r3-b.3.4.2 item 5: persistir current_attempt_id nas ops-pai que expõem
-  -- a coluna (ver §S12: user_status_change_ops e user_auth_pending_ops).
+  -- a coluna (user_status_change_ops e user_auth_pending_ops).
   IF _parent_table IN ('user_status_change_ops','user_auth_pending_ops') THEN
     EXECUTE format(
       'UPDATE public.%I SET current_attempt_id = $1 WHERE id = $2',
@@ -2544,6 +2603,8 @@ BEGIN
                             'attempt_no', v_attempt_no);
 END
 $$;
+
+
 
 
 -- C14: fechar attempt em estado terminal (confirmed/failed/abandoned).
