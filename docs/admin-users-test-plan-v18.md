@@ -1,9 +1,48 @@
-# admin-users-test-plan-v18.md (fatia r3-b)
+# admin-users-test-plan-v18.md (fatia r3-b.2)
 
-Plano de testes reduzido ao escopo r3-a.1. Os testes T1–T13 completos do
-v18 ficam retidos para r3-d; aqui listamos apenas o que as fatias r3-a e
-r3-a.1 introduzem ou modificam no comportamento verificável do SQL. Nada
-é executado.
+Plano de testes reduzido ao escopo r3-a.1 + delta r3-b/r3-b.1/r3-b.2. Os
+testes T1–T13 completos do v18 ficam retidos para r3-d; aqui listamos
+apenas o que as fatias introduzem ou modificam no comportamento verificável
+do SQL/TS. Nada é executado.
+
+## R3B2-T1 — Attempt open/close usa colunas reais (item 1 do r3-b.2)
+
+- `rpc_admin_user_attempt_open` insere em `op_kind` (não `kind`). Uma
+  INSERT direta em `kind` deve falhar por `column "kind" does not exist`.
+- `rpc_admin_user_attempt_close` atualiza `auth_snapshot` e `auth_error`.
+  UPDATE em `terminal_snapshot`/`last_error` deve falhar por coluna
+  inexistente.
+- TS: caller de disable/reactivate envia `_kind: "disable"` / `"reactivate"`
+  (sem sufixo `_auth`); os literais aparecem no CHECK de `user_op_attempts.op_kind`.
+
+## R3B2-T2 — Convite abre attempt (item 2 do r3-b.2)
+
+- `rpc_admin_user_attempt_open('user_invitation_requests', <invitation_id>,
+  'invite', <idem>, <snapshot>)` retorna `ok: true` com `attempt_no = 1`.
+- Antes do r3-b.2 a mesma chamada falhava com `invalid_parent_table:
+  user_invitation_requests` e o TS interrompia o fluxo antes de chamar
+  `auth.admin.inviteUserByEmail`.
+- Parent guard permanece consistente: a mesma tabela é consultada em
+  `public.%I` porque `user_invitation_requests` não é `invitation_reconcile_ops`.
+
+## R3B2-T9 — metadata_incidents sem ON CONFLICT (item 9 do r3-b.2)
+
+- Duas chamadas consecutivas de `rpc_admin_user_ambiguous_metadata_flag`
+  com o mesmo `_invitation_id` produzem duas linhas em
+  `admin_internal.metadata_incidents` (invitation_id não é UNIQUE).
+- Regressão: nenhuma constraint UNIQUE parcial sobre `invitation_id`
+  aparece em `pg_constraint` para `admin_internal.metadata_incidents`
+  (item 6 do r3-a.1 continua válido).
+
+## R3B2-T15 — Bloqueio de destino legado em change_role (item 15 do r3-b.2)
+
+- `rpc_admin_user_change_role(_new_role => 'supervisor', ...)` aborta com
+  `role_destination_forbidden: supervisor`.
+- Mesmo comportamento com `'consulta'`.
+- Zod do TS rejeita `new_role: 'consulta'` antes do RPC; `'supervisor'`
+  já não constava no enum. Testes negativos verificam a mensagem Zod.
+
+
 
 ## R3A1-T0 — Bloqueio explícito do §R (item 3 do r3-a.1)
 
