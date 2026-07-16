@@ -2773,7 +2773,13 @@ DECLARE v_removed TEXT[] := ARRAY[
   'public.rpc_admin_user_ban_confirm(uuid,jsonb)',
   'public.rpc_admin_user_ban_fail(uuid,text)',
   'public.rpc_admin_user_unban_confirm(uuid,jsonb)',
-  'public.rpc_admin_user_unban_fail(uuid,text)'
+  'public.rpc_admin_user_unban_fail(uuid,text)',
+  -- r3-b.3.4.1 item 1: assinaturas antigas de C1..C4 (sem _attempt_id) são
+  -- removidas em favor das novas assinaturas (op_id, attempt_id, outcome/error).
+  'public.rpc_admin_user_disable_confirm(uuid,jsonb)',
+  'public.rpc_admin_user_disable_fail(uuid,text)',
+  'public.rpc_admin_user_reactivate_confirm(uuid,jsonb)',
+  'public.rpc_admin_user_reactivate_fail(uuid,text)'
 ];
   v_sig TEXT;
 BEGIN
@@ -2782,6 +2788,7 @@ BEGIN
   END LOOP;
 END
 $qdrop$;
+
 
 DO $q$
 DECLARE
