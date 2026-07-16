@@ -348,3 +348,134 @@ sub-teste, mas não é suficiente por si só.
 
 Fim.
 
+
+## R3B3-T3 — Parâmetros TS↔SQL alinhados (item 3)
+
+- `adminUserAssignTechnician` e `adminUserUnassignTechnician` no TS agora
+  enviam `_target_profile_id`, coincidindo com a assinatura SQL
+  `rpc_admin_user_(un)assign_technician(_target_profile_id uuid, ...)`.
+- `adminUserAmbiguousMetadataFlag` continua enviando `_target_profile_id`,
+  `_auth_user_id`, `_metadata`, `_reason` — nomes literais da assinatura SQL.
+- Falha esperada em execução: `function rpc_admin_user_assign_technician(uuid,uuid,text) does not exist`
+  caso qualquer chamada envie `_user_profile_id`.
+
+## R3B3-T4 — Retornos padronizados (item 4)
+
+- `rpc_admin_user_invite_reserve/cancel/renew` retornam `invitation_id`.
+- `rpc_admin_user_disable_start/reactivate_start/password_reset_start/access_link_start`
+  retornam `op_id` + `target_user_id` (+ `email` quando access-link/reissue).
+- `access_link_reissue` retorna `op_id`, `target_user_id`, `email`, `previous_op_id`.
+- Handler normaliza retorno legado `{ id }` → `{ invitation_id }` (transitório;
+  removido no r3-c).
+
+## R3B3-T5 — disable/reactivate assimétricos (item 5)
+
+- `rpc_admin_user_disable_start` (SQL): adquire `lock_admin_pool()` antes de
+  qualquer row lock quando `_target_profile_id` tem role `admin`; grava
+  pending op com `state='started'`.
+- Handler TS:
+  1. chama `disable_start` (RPC A);
+  2. `attempt_open(kind=disable)`;
+  3. `supabaseAdmin.auth.admin.updateUserById({ban_duration:"87600h"})`;
+  4. `getUserById` para conferir `banned_until` futuro;
+  5. `attempt_close_and_confirm_parent(disable_confirm, outcome={auth_verified:true})`.
+- Reactivate: mesma máquina; `ban_duration:"none"` e `banned_until` NULL/no passado.
+- Falha em qualquer passo → `attempt_close(failed)`; op-pai NÃO fecha.
+
+## R3B3-T6 — Conclusão transacional (item 6)
+
+- `admin_internal.attempt_close_and_confirm_parent(_attempt_id, _parent_table, _parent_op_id, _outcome)`
+  fecha attempt+op-pai em uma transação. Rejeita se `_outcome.auth_verified <> 'true'`.
+- Assinatura acessível apenas a service_role (GRANT literal em §S3B3).
+- Se qualquer parte falhar (op não encontrada, kind desconhecido, RPC C falha),
+  a transação é revertida — attempt volta para `started`, op-pai não muda de estado.
+
+## R3B3-T7 — Retry real (item 7)
+
+- `admin_internal.op_retry_reopen(_parent_table, _parent_op_id, _kind, _reason)`
+  cria novo attempt na mesma op-pai apenas se o último attempt está
+  `failed` ou `timeout`. Rejeita se está `started` (retry_not_allowed_state).
+- Watchdog agenda essa reabertura respeitando janela mínima (definida em r3-c).
+
+## R3B3-T8 — Autoria completa (item 8)
+
+- Trigger `admin_internal.fill_actor_on_op()` BEFORE INSERT nas tabelas
+  `user_auth_pending_ops`, `user_access_link_ops`, `invitation_reconcile_ops`,
+  `user_status_change_ops` (e `user_watchdog_ops`, com `actor_user_id` opcional).
+- Insere `actor_profile_id := admin_internal.current_profile_id()` e
+  `actor_user_id := auth.uid()` quando omitidos.
+- Rejeita INSERT sem autoria (exceto watchdog do próprio banco).
+
+## R3B3-T10 — Access-link/password-reset sem persistência (item 10)
+
+- Handler chama `admin.auth.admin.generateLink(...)`; o link permanece em
+  memória e é descartado ao final da requisição.
+- `outcome` enviado ao `*_complete` contém apenas
+  `{auth_verified, target_user_id, email_sent_at, link_kind}`.
+- `assertAccessLinkOutcomeSafe` no TS aborta com `access_link_outcome_leak:<key>`
+  caso `action_link`, `hashed_token`, `redirect_to`, `email_otp` ou `token`
+  apareçam no envelope antes do envio à RPC.
+- Baseline: `SELECT ... FROM user_access_link_ops WHERE envelope ? 'action_link'`
+  deve retornar 0 linhas em qualquer ambiente.
+
+## R3B3-T11 — Reissue integral (item 11)
+
+- `adminUserAccessLinkReissue`:
+  1. chama `rpc_admin_user_access_link_reissue(_previous_op_id, _reason)` (A);
+     RPC abre `user_access_link_ops` novo com `previous_op_id` no envelope;
+  2. `attempt_open(access_link)`;
+  3. `generateLink` em memória;
+  4. `attempt_close_and_confirm_parent(access_link_complete, outcome)`.
+- Falha → `attempt_close(failed)`; op-pai nova permanece aberta.
+
+## R3B3-T12 — Reconcile outcomes (item 12)
+
+- `rpc_admin_user_reconcile_next_page(_op_id)` retorna JSONB com chave
+  `valid_outcomes` cujo array contém exatamente:
+  `['pending_trigger_confirmed','completed_valid','auth_not_found','ambiguous_metadata','replay','conflict']`.
+- A RPC exige service_role e op em `started`/`in_progress`; rejeita op terminal.
+- O corpo real de scan é escopo r3-c; o contrato de outcomes já é congelado
+  aqui.
+
+## R3B3-T13 — post_invite_start caller (item 13)
+
+- `rpc_admin_user_post_invite_start(_auth_user_id, _invitation_id)` **permanece**
+  no inventário das 38 RPCs (SQL §Q, linha `post_invite_start`).
+- Caller oficial: trigger SQL `admin_internal.consume_invitation` disparado
+  por `AFTER INSERT ON auth.users`. Nenhum handler TS chama essa RPC.
+- Documentação: `RPC_TS_CONTRACT` exclui explicitamente o nome
+  (`RPC_TS_CONTRACT = RPC_SQL_INVENTORY \ {post_invite_start}`).
+
+## R3B3-T14 — Contagem única de attempts (item 14)
+
+- Trigger `admin_internal.block_attempts_count_write()` BEFORE UPDATE em
+  `public.user_auth_pending_ops` rejeita qualquer UPDATE que altere
+  `attempts_count` (`attempts_count_readonly`).
+- Renovação de `expires_at` continua permitida; `attempts_count` fica
+  imutável, alimentada por `SELECT count(*) FROM user_op_attempts WHERE parent_*`.
+
+## R3B3-T16 — Contrato TS↔SQL endurecido (item 16)
+
+- `RPC_CONTRACT_MATRIX` no TypeScript declara por RPC:
+  `(nome, classe A/C/R, parâmetros ordenados com tipo e obrigatoriedade,
+  tipo de retorno, tabela-pai, estados válidos, tabelas tocadas)`.
+- Teste automatiza:
+  1. `checkRpcAlignment` (nomes) — sentido bilateral com RPC_TS_CONTRACT;
+  2. `checkRpcAlignmentStrict` (assinaturas literais) — compara array
+     de 38 strings `schema.nome(tipo1,tipo2,...)` contra
+     `pg_get_function_identity_arguments`;
+  3. matriz — compara `RPC_CONTRACT_MATRIX` contra
+     `information_schema.parameters` ordenado por `ordinal_position`.
+- Divergência em qualquer eixo (nome, ordem, tipo, obrigatoriedade, retorno,
+  classe de GRANT) é falha bloqueante.
+
+## R3B3-T17 — Validação literal das 38 (item 17)
+
+- `checkRpcAlignmentStrict(observed, expected)` roda com `expected` = a mesma
+  lista literal de 38 assinaturas do bloco `$s17$` em §S3B3.17, sem
+  filtro `LIKE 'rpc_admin_%'`.
+- `extra_in_sql` também é verificado (não apenas `missing_in_sql`): qualquer
+  RPC `rpc_admin_%` que exista no catálogo mas não esteja na lista literal
+  é falha.
+
+Fim r3-b.3.
