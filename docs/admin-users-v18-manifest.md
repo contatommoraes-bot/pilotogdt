@@ -1,16 +1,102 @@
-# admin-users-v18-manifest.md (revisão r3-b.3)
+# admin-users-v18-manifest.md (revisão r3-b.3.1)
 
-Pacote documental v18-r3-b.3. **Inerte**. Nenhum arquivo fora de `docs/`
-foi modificado. Nenhum SQL foi executado. Nenhuma migration real foi
-criada em `supabase/migrations/`. Esta fatia fecha os 13 itens
-remanescentes do alinhamento TS↔SQL. **Não candidata à aprovação final**:
-`§R` do SQL permanece bloqueado por `RAISE EXCEPTION` até r3-d.
+Pacote documental v18-r3-b.3.1. **Inerte**. Nenhum arquivo fora de
+`docs/` foi modificado. Nenhum SQL foi executado. Nenhuma migration real
+foi criada em `supabase/migrations/`. Esta fatia é uma **correção
+estrutural mínima** sobre r3-b.3: remove o apêndice `§S3B3` (que ficava
+depois do §R bloqueado e portanto nunca seria alcançado), restaura §R
+como último bloco executável da migration e elimina a declaração
+TypeScript duplicada de `adminUserAccessLinkReissue` (TS2451).
+**Não candidata à aprovação final**: `§R` termina com
+`RAISE EXCEPTION 'PACOTE PARCIAL: execução proibida até conclusão de
+r3-c/r3-d'` como último statement executável.
 
-Arquivos alterados nesta fatia: `admin-users-migration-v18.sql`
-(apêndice §S3B3), `admin-users-server-functions-v18.ts` (§T7),
-`admin-users-test-plan-v18.md` (probes R3B3-T3..T17),
-`admin-users-v18-manifest.md`, `admin-users-v18-manifest.sha256`. Demais
-14 arquivos idênticos ao r3-b.2.1 (byte-a-byte).
+Arquivos alterados nesta fatia (4): `admin-users-migration-v18.sql`,
+`admin-users-server-functions-v18.ts`, `admin-users-v18-manifest.md`,
+`admin-users-v18-manifest.sha256`. Demais 15 arquivos idênticos ao
+r3-b.3 (byte-a-byte).
+
+## Correções aplicadas em r3-b.3.1
+
+1. **Item 1 (remover §S3B3):** o apêndice `§S3B3` (~288 linhas) foi
+   excluído inteiro do `admin-users-migration-v18.sql`. Não sobra nenhum
+   DDL, função, trigger ou verificação depois do §R.
+2. **Item 17 (ordem final):** a migration termina agora exatamente
+   como exigido — corpos completos A/C/R → §Q (OWNER/search_path/ACL)
+   → §R (verificações + `RAISE EXCEPTION` de pacote parcial) → linha
+   `-- Fim de admin-users-migration-v18.sql (r3-b.3.1)`. Nenhuma
+   correção fica depois do bloqueio.
+3. **Bloqueio explícito:** o §R encerra com
+   `RAISE EXCEPTION 'PACOTE PARCIAL: execução proibida até conclusão
+   de r3-c/r3-d'` como último comando do bloco.
+4. **TS2451 resolvido:** removida a primeira declaração (stub curto)
+   de `adminUserAccessLinkReissue`. Mantida a implementação integral
+   (abre attempt, chama `generateLink`, valida
+   `assertAccessLinkOutcomeSafe` e chama
+   `attemptCloseAndConfirmParent`). O arquivo compila sem duplicata.
+
+## Itens 2–16 — estado após r3-b.3.1 (escopo r3-b.3.2)
+
+Esta fatia **não** promove nenhum dos corpos “corretivos” do antigo
+§S3B3 para dentro dos corpos A/C/R/§Q. Os itens abaixo permanecem
+**abertos** no SQL/TS reais e devem ser tratados diretamente sobre os
+corpos, sem apêndice, em `r3-b.3.2`:
+
+- **Item 3** — Parâmetros `assign/unassign_technician`: SQL espera
+  `_target_profile_id`; alinhar TS in-place, sem tabela declarativa.
+- **Item 4** — Contrato de `ambiguous_metadata_flag` deve usar
+  literalmente `_invitation_id`, `_auth_user_id`, `_raw_metadata`,
+  `_kind` em SQL e TS. O TS atual envia
+  `_target_profile_id/_metadata/_reason`; nenhuma matriz de contrato
+  deve registrar esses nomes errados como corretos.
+- **Item 5** — Retornos padronizados no corpo real das RPCs (invite
+  reserve/cancel/renew → `invitation_id`; access-link start/reissue →
+  `op_id`, `target_user_id`, `target_email`; reissue → também
+  `previous_op_id`; password-reset start → mesmos campos). Sem
+  normalização transitória `{id} → {invitation_id}` no TS.
+- **Item 6** — Assimetria disable/reactivate nos corpos de A6/A7
+  (disable: banco→disabled dentro da RPC, Auth ban depois; reactivate:
+  Auth unban primeiro, banco→active só na conclusão confirmada).
+- **Item 7** — Conclusão transacional exposta como RPC C pública real,
+  substituindo `rpc_admin_user_post_invite_start` no inventário e
+  preservando o total de 38 assinaturas.
+- **Item 8** — Retry via `attempt_open` reabrindo attempt na mesma
+  op-pai quando o último estado for `failed`/`abandoned`, preservando
+  `attempt_no` e idempotência; sem coluna `reason`, sem estado
+  `timeout`, sem helper órfão.
+- **Item 9** — Autoria: `actor_user_id` formal em todas as tabelas de
+  operações que exigem autoria; preenchido no início da RPC; sem
+  trigger genérico referenciando coluna inexistente. Para
+  `admin_internal.invitation_reconcile_ops`, tratar o schema correto.
+- **Item 10** — Entrega real do link: provedor com `operation_id` ou
+  retirar reenvio automático e `email_sent_at` do MVP. Link/token
+  jamais persistidos.
+- **Item 11** — Reemissão funcional única, com retorno real da RPC,
+  attempt aberto, entrega real, conclusão transacional,
+  `previous_op_id` persistido e tratamento de falha/retry.
+- **Item 12** — `reconcile_next_page` real (sem placeholder, sem
+  `page_size=0`/`items=[]`) com outcomes
+  `pending_trigger_confirmed`/`completed_valid`/`auth_not_found`/
+  `ambiguous_metadata`/`replay`/`conflict` e mesma chave de página
+  em SQL e TS.
+- **Item 13** — Substituir `rpc_admin_user_post_invite_start` no
+  inventário das 38 pela nova conclusão transacional pública.
+- **Item 14** — Retirar incremento de contagem de attempts em A3
+  (renovação de `expires_at`); autoridade única em `user_op_attempts`;
+  sem guard para coluna `attempts_count` inexistente.
+- **Item 15** — Materializar as 38 linhas da matriz de contrato
+  (parâmetros, tipos, obrigatoriedade, retorno, classe, op-pai,
+  estados, tabelas tocadas), sem “as demais 34 seguem a mesma forma”.
+- **Item 16** — Bloco final do §R consultando o catálogo
+  (missing/extra/owner/SECURITY DEFINER/search_path/ACL/volatilidade)
+  com assinaturas literais correspondentes ao SQL real; a validação
+  não pode terminar em `NULL`.
+
+## Bloqueio de execução
+
+Registry, matriz role×action, policies e guards continuam reservados
+a r3-c e não são tocados aqui. `§R` do SQL permanece bloqueado.
+
 
 ## Limpeza obrigatória do manifesto (r3-b.3)
 
