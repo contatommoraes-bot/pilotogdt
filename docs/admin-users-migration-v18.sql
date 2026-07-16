@@ -2368,21 +2368,34 @@ $$;
 --   `terminal_snapshot/last_error`, quebrando qualquer attempt em runtime.
 -- r3-b.2 item 2: 'user_invitation_requests' incluído na whitelist para
 --   destravar attempts de convite reais (invite_reserve → attempt_open).
+-- r3-b.3.4.2 item 1: serializar attempt_open com a op-pai. Antes de calcular
+--   attempt_no, resolver o schema por parent_table, bloquear a op-pai FOR
+--   UPDATE e validar state='started'. Duas aberturas concorrentes ficam
+--   serializadas entre si e com C1/C3 (que também travam a op-pai).
+-- r3-b.3.4.2 item 5: gravar current_attempt_id na op-pai (quando expõe a
+--   coluna) para fornecer vínculo direto ao attempt corrente.
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_attempt_open(
   _parent_table TEXT, _parent_op_id UUID, _kind TEXT,
   _idempotency_key TEXT, _snapshot JSONB)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-DECLARE v_attempt_no INT; v_attempt_id UUID;
+DECLARE
+  v_attempt_no INT; v_attempt_id UUID;
+  v_schema TEXT; v_parent_state TEXT;
 BEGIN
-  IF _parent_table NOT IN (
-    'user_invitation_requests','user_status_change_ops',
-    'user_auth_pending_ops','user_access_link_ops',
-    'invitation_reconcile_ops'
+  -- Whitelist + resolução determinística de schema.
+  IF _parent_table IN ('user_invitation_requests','invitation_reconcile_ops') THEN
+    v_schema := 'admin_internal';
+  ELSIF _parent_table IN (
+    'user_status_change_ops','user_auth_pending_ops','user_access_link_ops'
   ) THEN
+    v_schema := 'public';
+  ELSE
     RAISE EXCEPTION 'invalid_parent_table: %', _parent_table;
   END IF;
+
+  -- Replay idempotente por chave: mesma tentativa, nenhum efeito novo.
   IF _idempotency_key IS NOT NULL THEN
     SELECT id INTO v_attempt_id FROM public.user_op_attempts
       WHERE idempotency_key = _idempotency_key;
@@ -2390,6 +2403,23 @@ BEGIN
       RETURN jsonb_build_object('ok', true, 'replayed', true, 'attempt_id', v_attempt_id);
     END IF;
   END IF;
+
+  -- r3-b.3.4.2 item 1: trava a op-pai e valida state='started'
+  -- ANTES de calcular attempt_no. Serializa duas aberturas concorrentes
+  -- e bloqueia enquanto C1/C3 mantiverem o FOR UPDATE da mesma op.
+  EXECUTE format(
+    'SELECT state FROM %I.%I WHERE id = $1 FOR UPDATE',
+    v_schema, _parent_table
+  ) INTO v_parent_state USING _parent_op_id;
+  IF v_parent_state IS NULL THEN
+    RAISE EXCEPTION 'parent_not_found: %.% id=%',
+      v_schema, _parent_table, _parent_op_id;
+  END IF;
+  IF v_parent_state <> 'started' THEN
+    -- r3-b.3.4.2 item 1: nova attempt sob parent terminal é proibida.
+    RAISE EXCEPTION 'parent_terminal: state=%', v_parent_state;
+  END IF;
+
   SELECT COALESCE(MAX(attempt_no), 0) + 1 INTO v_attempt_no
     FROM public.user_op_attempts
    WHERE parent_table = _parent_table AND parent_op_id = _parent_op_id;
@@ -2400,6 +2430,16 @@ BEGIN
     _parent_table, _parent_op_id, v_attempt_no, 'started', _kind,
     _idempotency_key, _snapshot
   ) RETURNING id INTO v_attempt_id;
+
+  -- r3-b.3.4.2 item 5: persistir current_attempt_id nas ops-pai que expõem
+  -- a coluna (ver §S12: user_status_change_ops e user_auth_pending_ops).
+  IF _parent_table IN ('user_status_change_ops','user_auth_pending_ops') THEN
+    EXECUTE format(
+      'UPDATE public.%I SET current_attempt_id = $1 WHERE id = $2',
+      _parent_table
+    ) USING v_attempt_id, _parent_op_id;
+  END IF;
+
   RETURN jsonb_build_object('ok', true, 'attempt_id', v_attempt_id,
                             'attempt_no', v_attempt_no);
 END
