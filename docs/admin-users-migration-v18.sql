@@ -3600,7 +3600,69 @@ BEGIN
     RAISE EXCEPTION 'r3-b.3.4.3: rpc_admin_user_attempt_open sem regras de estado por parent_table / replay pós-lock / conflitos (itens 1, 2, 4)';
   END IF;
 
-  RAISE NOTICE 'r3-b.3.4.3 verification checks executed (fatia intermediária; r3-c/r3-d pendentes)';
+  -- r3-b.3.4.4 item 1: rpc_admin_user_attempt_open deve validar op_kind
+  -- contra a operação-pai (attempt_kind_mismatch) e ter removido
+  -- user_status_change_ops da whitelist. Verificação pelo prosrc.
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='public' AND p.proname='rpc_admin_user_attempt_open'
+       AND p.prosrc ILIKE '%attempt_kind_mismatch%'
+       AND p.prosrc ILIKE '%''invite''%'
+       AND p.prosrc ILIKE '%''reconcile''%'
+       AND p.prosrc ILIKE '%''access_link''%'
+       AND p.prosrc NOT ILIKE '%''user_status_change_ops''%'
+  ) THEN
+    RAISE EXCEPTION 'r3-b.3.4.4: rpc_admin_user_attempt_open sem validação de op_kind ou com user_status_change_ops ainda na whitelist (item 1)';
+  END IF;
+
+  -- r3-b.3.4.4 item 2: serialização global por idempotency_key via
+  -- pg_advisory_xact_lock(738002, hashtext(...)) e tolerância a
+  -- unique_violation com releitura → idempotency_payload_conflict.
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='public' AND p.proname='rpc_admin_user_attempt_open'
+       AND p.prosrc ILIKE '%pg_advisory_xact_lock(738002%'
+       AND p.prosrc ILIKE '%hashtext(_idempotency_key)%'
+       AND p.prosrc ILIKE '%unique_violation%'
+  ) THEN
+    RAISE EXCEPTION 'r3-b.3.4.4: rpc_admin_user_attempt_open sem advisory lock global / tolerância a unique_violation (item 2)';
+  END IF;
+
+  -- r3-b.3.4.4 item 3: validação do estado da ÚLTIMA attempt
+  -- (attempt_already_confirmed / parent_state_inconsistent).
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='public' AND p.proname='rpc_admin_user_attempt_open'
+       AND p.prosrc ILIKE '%attempt_already_confirmed%'
+       AND p.prosrc ILIKE '%parent_state_inconsistent%'
+  ) THEN
+    RAISE EXCEPTION 'r3-b.3.4.4: rpc_admin_user_attempt_open sem validação da última attempt confirmed (item 3)';
+  END IF;
+
+  -- r3-b.3.4.4 item 4: C2/C4 devem priorizar stale_attempt sobre
+  -- parent_terminal. Verifica que a comparação por current_attempt_id
+  -- aparece ANTES do bloco parent_terminal no prosrc.
+  DECLARE
+    v_src TEXT;
+    v_pos_stale INT;
+    v_pos_parent INT;
+  BEGIN
+    FOR v_src IN
+      SELECT p.prosrc FROM pg_proc p
+        JOIN pg_namespace n ON n.oid=p.pronamespace
+       WHERE n.nspname='public'
+         AND p.proname IN ('rpc_admin_user_disable_fail','rpc_admin_user_reactivate_fail')
+    LOOP
+      v_pos_stale  := position('current_attempt_id IS DISTINCT FROM _attempt_id' in v_src);
+      v_pos_parent := position('parent_terminal' in v_src);
+      IF v_pos_stale = 0 OR v_pos_parent = 0 OR v_pos_stale > v_pos_parent THEN
+        RAISE EXCEPTION 'r3-b.3.4.4: C2/C4 sem prioridade stale_attempt > parent_terminal (item 4)';
+      END IF;
+    END LOOP;
+  END;
+
+  RAISE NOTICE 'r3-b.3.4.4 verification checks executed (fatia intermediária; r3-c/r3-d pendentes)';
+
 
   -- Bloqueio explícito e intencional de pacote parcial. §R é o ÚLTIMO bloco
   -- executável desta migration. Nenhum DDL, função ou correção pode aparecer
