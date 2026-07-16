@@ -637,3 +637,76 @@ o item 6 como "concluído" na Tabela autoritativa do manifesto. O
 alinhamento TS↔SQL das novas assinaturas C1..C4 (com `_attempt_id`)
 segue como pendência do item 15 (matriz de contratos) e do item 7
 (TypeScript), ambos abertos.
+
+## Item 6 — probes adicionais (r3-b.3.4.2)
+
+Complementam os 12 probes r3-b.3.4.1 e cobrem serialização de
+`attempt_open`, Auth user ausente, estado explícito da attempt e
+vínculo direto por `current_attempt_id`. Todos permanecem inertes.
+
+### R3B342-T1 — duas attempt_open simultâneas
+- Sessão S1 e S2 abrem tx e chamam `rpc_admin_user_attempt_open` para
+  a mesma op-pai `disable` `started`, sem `_idempotency_key`.
+- A segunda espera o `FOR UPDATE` da primeira (item 1). Após commit
+  de S1, S2 encontra `attempt_no = MAX+1` (não colide) e prossegue.
+- `current_attempt_id` da op-pai reflete o attempt de S2 ao final
+  (item 5); attempt de S1 fica `stale_attempt` sob C1/C2.
+
+### R3B342-T2 — attempt_open concorrente com C1
+- S1 executa C1 (`disable_confirm`) segurando `FOR UPDATE` da op-pai.
+- S2 chama `attempt_open` para a mesma op-pai. S2 aguarda; ao final
+  do commit de S1 (parent → `confirmed`), S2 lê `state='confirmed'`
+  e aborta com `parent_terminal: state=confirmed` (item 1).
+
+### R3B342-T3 — attempt_open após parent confirmed
+- Op-pai `disable` já em `state='confirmed'`.
+- `attempt_open('user_auth_pending_ops', op, 'disable', ...)` aborta
+  com `parent_terminal: state=confirmed`. Nenhuma linha nova em
+  `user_op_attempts`.
+
+### R3B342-T4 — attempt confirmed com parent started
+- A6 → attempt_open (A1) → UPDATE direto `user_op_attempts.state='confirmed'`
+  (via caminho de teste, mantendo parent `started`).
+- Chamar `disable_confirm(op, A1, outcome)` com o mesmo outcome: não
+  atualiza a attempt (segue `confirmed`), conclui parent + audit
+  (item 3).
+
+### R3B342-T5 — attempt failed recebendo confirm
+- attempt em `state='failed'`. `disable_confirm(op, att, outcome)`
+  rejeita com `attempt_not_confirmable: state=failed` (item 3).
+  Idem para `abandoned`.
+
+### R3B342-T6 — Auth user ausente em C3
+- Op de `reactivate` `started`, attempt corrente. `auth.users` não
+  contém `target_user_id` (usuário removido fora do fluxo).
+- `reactivate_confirm(op, attempt, outcome{auth_verified:true})`
+  aborta com `auth_user_not_found: target_user_id=…` (item 2).
+- `user_profiles.status` permanece `disabled`; nenhum audit terminal.
+
+### R3B342-T7 — C2/C4 contra parent confirmed
+- Op-pai `disable` em `state='confirmed'`, attempt corrente
+  `state='confirmed'`.
+- `disable_fail(op, attempt, error)` retorna
+  `{ok:true, noop:true, reason:'parent_terminal', state:'confirmed'}`
+  (item 4). `last_error` não é escrito; nenhuma linha em audit.
+- Idem para `reactivate_fail`.
+
+### R3B342-T8 — current_attempt_id divergente
+- A6 → attempt_open (A1) → attempt_open (A2). `current_attempt_id`
+  agora aponta para A2 (item 5).
+- `disable_confirm(op, A1, outcome)` retorna
+  `{ok:true, noop:true, reason:'stale_attempt', current_attempt_id:A2}`.
+- `disable_fail(op, A1, error)` retorna
+  `{ok:true, noop:true, reason:'stale_attempt'}`.
+- `disable_confirm(op, A2, outcome)` prossegue normalmente.
+
+### R3B342-T9 — nenhuma attempt started após parent confirmed
+- Após C1/C3 concluírem, consulta
+  `SELECT count(*) FROM user_op_attempts
+     WHERE parent_op_id = op AND state='started'` deve retornar 0.
+- Nenhum novo `attempt_open` é aceito para essa op (item 1); tenta
+  aborta com `parent_terminal`.
+
+Item 6 permanece **parcial** até a execução dos 12 probes r3-b.3.4.1
+E dos 9 probes r3-b.3.4.2 acima, além do alinhamento TS ↔ SQL (itens
+7 e 15).
