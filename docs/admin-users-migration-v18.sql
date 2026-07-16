@@ -451,7 +451,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_auth_idem
 ALTER TABLE public.user_auth_pending_ops
   ADD COLUMN IF NOT EXISTS supersedes_id UUID
   REFERENCES public.user_auth_pending_ops(id);
+-- r3-b.3.3.2 item 3 e item 4: motivo e snapshot inequívoco do e-mail do alvo
+-- na criação da op. O replay deriva o retorno exclusivamente do persistido,
+-- nunca reconsulta user_profiles.email.
+ALTER TABLE public.user_auth_pending_ops
+  ADD COLUMN IF NOT EXISTS reason TEXT,
+  ADD COLUMN IF NOT EXISTS target_email_snapshot CITEXT;
+-- r3-b.3.3.2 item 4 (backfill seguro): a coluna é populada obrigatoriamente
+-- em NOVAS ops pelos A8/A16 (r3-b.3.3.2). Para ops legadas que não possuam
+-- snapshot, o replay bloqueia com 'target_email_snapshot_missing' — o
+-- backfill inequívoco só é possível quando existe um único par
+-- (target_profile_id, target_user_id) preservado; caso contrário, exige
+-- intervenção manual (registrada em user_audit_log). Nenhuma linha é
+-- alterada silenciosamente.
 ALTER TABLE public.user_auth_pending_ops ENABLE ROW LEVEL SECURITY;
+
 
 -- §C.5.1 Attempts multi-linha vinculadas à op-pai (S12).
 -- Cada chamada externa (Auth Admin API) grava uma linha. attempts++ vive aqui.
@@ -623,6 +637,32 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_access_link_open
 ALTER TABLE public.user_access_link_ops
   ADD COLUMN IF NOT EXISTS supersedes_id UUID
   REFERENCES public.user_access_link_ops(id);
+-- r3-b.3.3.2 item 3 e item 4: reason e snapshot inequívoco do e-mail.
+-- Persistidos na criação por A8. O replay idempotente lê do persistido.
+ALTER TABLE public.user_access_link_ops
+  ADD COLUMN IF NOT EXISTS reason TEXT,
+  ADD COLUMN IF NOT EXISTS target_email_snapshot CITEXT;
+-- r3-b.3.3.2 item 1: unicidade real da chave idempotente. Preflight
+-- bloqueante lista IDs duplicados; jamais escolhe linha arbitrariamente.
+DO $ax$
+DECLARE v_dups INT; v_ids TEXT;
+BEGIN
+  SELECT count(*), string_agg(id::text, ',') INTO v_dups, v_ids FROM (
+    SELECT id FROM public.user_access_link_ops
+     WHERE idempotency_key IS NOT NULL
+       AND idempotency_key IN (
+         SELECT idempotency_key FROM public.user_access_link_ops
+          WHERE idempotency_key IS NOT NULL
+          GROUP BY idempotency_key HAVING count(*) > 1)
+  ) d;
+  IF v_dups > 0 THEN
+    RAISE EXCEPTION
+      'user_access_link_ops idempotency_key duplicates found (regularizar manualmente): %', v_ids;
+  END IF;
+END $ax$;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_access_link_idem
+  ON public.user_access_link_ops(idempotency_key)
+  WHERE idempotency_key IS NOT NULL;
 ALTER TABLE public.user_access_link_ops ENABLE ROW LEVEL SECURITY;
 
 -- §C.10 user_audit_log (envelope full + autoria completa auth × profile)
@@ -787,16 +827,25 @@ BEGIN
     RAISE EXCEPTION 'admin_confirmation_required';
   END IF;
 
-  -- idempotência (r3-b.3.3.1 item 5: carregar reserva completa e validar
-  -- identidade do payload; retorno derivado exclusivamente do persistido).
+  -- idempotência (r3-b.3.3.2 item 2 e item 3): advisory lock determinístico
+  -- na chave para serializar chamadas concorrentes; comparação estendida do
+  -- payload inclui reason, requested_by_user_id (auth.uid()) e requested_by
+  -- (perfil ator). Concorrência com mesmo payload converge para o mesmo
+  -- invitation_id e mesmo envelope; ator ou motivo divergente produz
+  -- idempotency_payload_conflict, nunca unique_violation.
   IF _idempotency_key IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(
+      hashtextextended('rpc_admin_user_invite_reserve:' || _idempotency_key, 0));
     SELECT * INTO v_existing FROM admin_internal.user_invitation_requests
       WHERE idempotency_key = _idempotency_key;
     IF FOUND THEN
       IF v_existing.email <> v_email
          OR COALESCE(v_existing.full_name,'') <> COALESCE(NULLIF(btrim(_full_name),''),'')
          OR v_existing.requested_role <> _requested_role
-         OR v_existing.confirm_admin_change IS DISTINCT FROM _confirm_admin_change THEN
+         OR v_existing.confirm_admin_change IS DISTINCT FROM _confirm_admin_change
+         OR COALESCE(v_existing.reason,'') <> COALESCE(_reason,'')
+         OR v_existing.requested_by_user_id IS DISTINCT FROM auth.uid()
+         OR v_existing.requested_by IS DISTINCT FROM v_actor THEN
         RAISE EXCEPTION 'idempotency_payload_conflict';
       END IF;
       RETURN jsonb_build_object(
@@ -807,6 +856,7 @@ BEGIN
       );
     END IF;
   END IF;
+
 
   -- supersede de expirada, se existir
   SELECT * INTO v_existing FROM admin_internal.user_invitation_requests
@@ -1151,29 +1201,45 @@ BEGIN
   v_actor := admin_internal.current_profile_id();
   IF _kind NOT IN ('invite','recovery','magiclink') THEN RAISE EXCEPTION 'invalid_kind'; END IF;
   IF _reason IS NULL OR btrim(_reason)='' THEN RAISE EXCEPTION 'reason_required'; END IF;
-  -- r3-b.3.3.1 item 5: replay idempotente — carregar op persistida completa,
-  -- validar identidade (target_profile_id, target_user_id, link_kind) e
-  -- derivar retorno exclusivamente do persistido (incluindo supersedes_id).
+  -- r3-b.3.3.2 itens 2, 3, 4 e 5: advisory lock determinístico serializa
+  -- chamadas concorrentes com a mesma chave; comparação estendida de
+  -- payload (link_kind, target_profile_id, target_user_id, actor,
+  -- reason); snapshot inequívoco de e-mail lido do persistido; e
+  -- validação de vínculo profile × Auth antes de devolver o envelope.
   IF _idempotency_key IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(
+      hashtextextended('rpc_admin_user_access_link_start:' || _idempotency_key, 0));
     SELECT * INTO v_replay FROM public.user_access_link_ops
       WHERE idempotency_key = _idempotency_key;
     IF FOUND THEN
       IF v_replay.target_profile_id <> _target_profile_id
-         OR v_replay.link_kind <> _kind THEN
+         OR v_replay.link_kind <> _kind
+         OR COALESCE(v_replay.reason,'') <> COALESCE(_reason,'')
+         OR v_replay.actor_profile_id IS DISTINCT FROM v_actor THEN
         RAISE EXCEPTION 'idempotency_payload_conflict';
       END IF;
-      SELECT email INTO v_target_email
-        FROM public.user_profiles WHERE id = v_replay.target_profile_id;
+      -- item 5: alvo persistido deve seguir casado com o vínculo Auth atual.
+      IF NOT EXISTS (
+        SELECT 1 FROM public.user_profiles p
+         WHERE p.id = v_replay.target_profile_id
+           AND p.auth_user_id = v_replay.target_user_id
+      ) THEN
+        RAISE EXCEPTION 'target_auth_binding_changed';
+      END IF;
+      -- item 4: snapshot inequívoco — nunca reconsulta email atual.
+      IF v_replay.target_email_snapshot IS NULL THEN
+        RAISE EXCEPTION 'target_email_snapshot_missing';
+      END IF;
       RETURN jsonb_build_object(
         'ok', true, 'replayed', true,
         'op_id', v_replay.id,
         'target_user_id', v_replay.target_user_id,
-        'target_email', v_target_email::text,
+        'target_email', v_replay.target_email_snapshot::text,
         'previous_op_id', v_replay.supersedes_id
       );
     END IF;
   END IF;
-  -- r3-b.3.3 item 5: email do alvo para retorno padronizado.
+  -- r3-b.3.3.2 item 4: snapshot capturado na criação, imutável no replay.
   SELECT auth_user_id, email INTO v_target_user, v_target_email
     FROM public.user_profiles WHERE id = _target_profile_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'not_found'; END IF;
@@ -1182,12 +1248,12 @@ BEGIN
     FROM public.user_access_link_ops
    WHERE target_profile_id = _target_profile_id AND link_kind = _kind
    ORDER BY created_at DESC LIMIT 1;
-  -- r3-b.3.3.1 item 5: persistir vínculo à op anterior para replay exato.
+  -- r3-b.3.3.2 itens 3 e 4: persistir reason + snapshot do e-mail para replay.
   INSERT INTO public.user_access_link_ops(
     target_profile_id, target_user_id, actor_profile_id, link_kind,
-    idempotency_key, supersedes_id
+    idempotency_key, supersedes_id, reason, target_email_snapshot
   ) VALUES (_target_profile_id, v_target_user, v_actor, _kind,
-            _idempotency_key, v_previous_op_id)
+            _idempotency_key, v_previous_op_id, _reason, v_target_email)
   RETURNING id INTO v_op_id;
   PERFORM admin_internal.mark_mutation_source();
   INSERT INTO public.user_audit_log(action, actor_profile_id, target_profile_id, envelope)
@@ -1202,6 +1268,7 @@ BEGIN
     'target_email', v_target_email::text,
     'previous_op_id', v_previous_op_id
   );
+
 END
 $$;
 
@@ -1376,23 +1443,39 @@ BEGIN
   PERFORM admin_internal.check_admin_active();
   v_actor := admin_internal.current_profile_id();
   IF _reason IS NULL OR btrim(_reason)='' THEN RAISE EXCEPTION 'reason_required'; END IF;
-  -- r3-b.3.3.1 item 5: replay idempotente — chave deve pertencer a
-  -- op_kind='password_reset' e ao mesmo alvo; retorno derivado do persistido.
+  -- r3-b.3.3.2 itens 2, 3, 4 e 5: advisory lock determinístico serializa
+  -- concorrência; comparação estendida do payload (target_profile_id,
+  -- target_user_id, actor_profile_id, actor_user_id, op_kind, reason);
+  -- snapshot inequívoco de e-mail lido do persistido; validação de
+  -- vínculo profile × Auth antes do envelope.
   IF _idempotency_key IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(
+      hashtextextended('rpc_admin_user_password_reset_start:' || _idempotency_key, 0));
     SELECT * INTO v_replay FROM public.user_auth_pending_ops
       WHERE idempotency_key = _idempotency_key
         AND op_kind = 'password_reset';
     IF FOUND THEN
-      IF v_replay.target_profile_id <> _target_profile_id THEN
+      IF v_replay.target_profile_id <> _target_profile_id
+         OR COALESCE(v_replay.reason,'') <> COALESCE(_reason,'')
+         OR v_replay.actor_profile_id IS DISTINCT FROM v_actor
+         OR v_replay.actor_user_id IS DISTINCT FROM auth.uid() THEN
         RAISE EXCEPTION 'idempotency_payload_conflict';
       END IF;
-      SELECT email INTO v_target_email
-        FROM public.user_profiles WHERE id = v_replay.target_profile_id;
+      IF NOT EXISTS (
+        SELECT 1 FROM public.user_profiles p
+         WHERE p.id = v_replay.target_profile_id
+           AND p.auth_user_id = v_replay.target_user_id
+      ) THEN
+        RAISE EXCEPTION 'target_auth_binding_changed';
+      END IF;
+      IF v_replay.target_email_snapshot IS NULL THEN
+        RAISE EXCEPTION 'target_email_snapshot_missing';
+      END IF;
       RETURN jsonb_build_object(
         'ok', true, 'replayed', true,
         'op_id', v_replay.id,
         'target_user_id', v_replay.target_user_id,
-        'target_email', v_target_email::text,
+        'target_email', v_replay.target_email_snapshot::text,
         'previous_op_id', v_replay.supersedes_id
       );
     END IF;
@@ -1402,7 +1485,7 @@ BEGIN
       RAISE EXCEPTION 'idempotency_payload_conflict';
     END IF;
   END IF;
-  -- r3-b.3.3 item 5: email do alvo para retorno padronizado.
+  -- r3-b.3.3.2 item 4: snapshot capturado na criação, imutável no replay.
   SELECT auth_user_id, email INTO v_target_user, v_target_email
     FROM public.user_profiles WHERE id=_target_profile_id;
   IF NOT FOUND THEN RAISE EXCEPTION 'not_found'; END IF;
@@ -1411,12 +1494,12 @@ BEGIN
     FROM public.user_auth_pending_ops
    WHERE target_profile_id = _target_profile_id AND op_kind = 'password_reset'
    ORDER BY created_at DESC LIMIT 1;
-  -- r3-b.3.3.1 item 5: persistir vínculo à op anterior para replay exato.
+  -- r3-b.3.3.2 itens 3 e 4: persistir reason + snapshot do e-mail e actor auth.
   INSERT INTO public.user_auth_pending_ops(
-    target_profile_id, target_user_id, actor_profile_id, op_kind,
-    idempotency_key, supersedes_id
-  ) VALUES (_target_profile_id, v_target_user, v_actor, 'password_reset',
-            _idempotency_key, v_previous_op_id)
+    target_profile_id, target_user_id, actor_user_id, actor_profile_id, op_kind,
+    idempotency_key, supersedes_id, reason, target_email_snapshot
+  ) VALUES (_target_profile_id, v_target_user, auth.uid(), v_actor, 'password_reset',
+            _idempotency_key, v_previous_op_id, _reason, v_target_email)
   RETURNING id INTO v_op_id;
   PERFORM admin_internal.mark_mutation_source();
   INSERT INTO public.user_audit_log(action, actor_profile_id, target_profile_id, envelope)
@@ -1431,6 +1514,7 @@ BEGIN
     'target_email', v_target_email::text,
     'previous_op_id', v_previous_op_id
   );
+
 END
 $$;
 
