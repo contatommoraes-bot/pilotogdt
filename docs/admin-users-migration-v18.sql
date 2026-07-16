@@ -1735,10 +1735,12 @@ BEGIN
 END
 $$;
 
--- C2 (r3-b.3.4.1 itens 1, 5, 6): falha de attempt do disable NÃO encerra a
+-- C2 (r3-b.3.4.1 + r3-b.3.4.2): falha de attempt do disable NÃO encerra a
 -- op-pai. Recebe attempt_id e fecha SOMENTE aquela attempt como failed;
 -- parent segue 'started' para novas tentativas. Attempts antigas (stale)
 -- viram no-op sem afetar tentativa mais nova. Autoria da op-pai.
+-- r3-b.3.4.2 item 4: parent já terminal → no-op sem tocar last_error/audit.
+-- r3-b.3.4.2 item 5: valida current_attempt_id além de MAX(attempt_no).
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_disable_fail(
   _op_id UUID, _attempt_id UUID, _error TEXT)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
@@ -1751,6 +1753,12 @@ BEGIN
     WHERE id=_op_id AND op_kind='disable' FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'op_not_found'; END IF;
 
+  -- r3-b.3.4.2 item 4: parent terminal → no-op idempotente.
+  IF v_op.state <> 'started' THEN
+    RETURN jsonb_build_object('ok', true, 'noop', true,
+      'reason', 'parent_terminal', 'state', v_op.state);
+  END IF;
+
   SELECT * INTO v_att FROM public.user_op_attempts
     WHERE id=_attempt_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'attempt_not_found'; END IF;
@@ -1760,25 +1768,24 @@ BEGIN
     RAISE EXCEPTION 'attempt_mismatch';
   END IF;
   IF v_att.state IN ('confirmed','failed','abandoned') THEN
-    -- Idempotente: attempt já em estado terminal.
     RETURN jsonb_build_object('ok', true, 'noop', true, 'attempt_state', v_att.state);
+  END IF;
+  IF v_op.current_attempt_id IS DISTINCT FROM _attempt_id THEN
+    RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt');
   END IF;
   SELECT MAX(attempt_no) INTO v_max_att FROM public.user_op_attempts
     WHERE parent_table='user_auth_pending_ops' AND parent_op_id=_op_id;
   IF v_att.attempt_no <> v_max_att THEN
-    -- Item 1: stale — não afeta parent nem tentativa mais nova.
     RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt');
   END IF;
 
   PERFORM admin_internal.mark_mutation_source();
-  -- Item 5: fecha apenas a attempt; parent permanece 'started'.
   UPDATE public.user_op_attempts
      SET state='failed', finished_at=now(), auth_error=_error
    WHERE id=_attempt_id;
   UPDATE public.user_auth_pending_ops
      SET last_error=_error
    WHERE id=_op_id;
-  -- Item 5: changed_fields=['last_error']. Autoria da op-pai.
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
   VALUES ('user_disable_failed', v_op.actor_user_id, v_op.actor_profile_id, v_op.target_profile_id,
     jsonb_build_object('reason', coalesce(_error,'unknown'),'before',NULL,
@@ -1788,8 +1795,10 @@ BEGIN
 END
 $$;
 
--- C3 (r3-b.3.4.1): confirmar reactivate. Aplica o status='active' aqui
--- (assimetria — A7 mantém 'disabled' até unban real). Atomicidade attempt+parent+perfil.
+-- C3 (r3-b.3.4.1 + r3-b.3.4.2): confirmar reactivate. Aplica o
+-- status='active' aqui (assimetria — A7 mantém 'disabled' até unban real).
+-- Atomicidade attempt+parent+perfil. Auth user ausente → auth_user_not_found.
+-- Estado da attempt tratado explicitamente. Vínculo direto por current_attempt_id.
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_reactivate_confirm(
   _op_id UUID, _attempt_id UUID, _outcome JSONB)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
@@ -1797,7 +1806,7 @@ SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
 DECLARE
   v_op RECORD; v_att RECORD; v_max_att INT; v_banned_until TIMESTAMPTZ;
-  v_profile_status TEXT;
+  v_profile_status TEXT; v_auth_user_id UUID;
 BEGIN
   IF _attempt_id IS NULL THEN RAISE EXCEPTION 'attempt_id_required'; END IF;
   SELECT * INTO v_op FROM public.user_auth_pending_ops
@@ -1812,15 +1821,34 @@ BEGIN
      OR v_att.op_kind <> 'reactivate' THEN
     RAISE EXCEPTION 'attempt_mismatch';
   END IF;
+
+  IF v_op.current_attempt_id IS DISTINCT FROM _attempt_id THEN
+    RETURN jsonb_build_object('ok', true, 'noop', true,
+      'reason', 'stale_attempt',
+      'attempt_id', _attempt_id,
+      'current_attempt_id', v_op.current_attempt_id);
+  END IF;
   SELECT MAX(attempt_no) INTO v_max_att FROM public.user_op_attempts
     WHERE parent_table='user_auth_pending_ops' AND parent_op_id=_op_id;
   IF v_att.attempt_no <> v_max_att THEN
     RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt');
   END IF;
 
-  -- Item 2: replay idempotente em op já confirmada com Auth compatível.
+  -- r3-b.3.4.2 item 3: estado da attempt.
+  IF v_att.state = 'confirmed' THEN
+    NULL;
+  ELSIF v_att.state IN ('failed','abandoned') THEN
+    RAISE EXCEPTION 'attempt_not_confirmable: state=%', v_att.state;
+  ELSIF v_att.state <> 'started' THEN
+    RAISE EXCEPTION 'attempt_unexpected_state: %', v_att.state;
+  END IF;
+
   IF v_op.state = 'confirmed' THEN
-    SELECT banned_until INTO v_banned_until FROM auth.users WHERE id=v_op.target_user_id;
+    SELECT id, banned_until INTO v_auth_user_id, v_banned_until
+      FROM auth.users WHERE id=v_op.target_user_id;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'auth_user_not_found: target_user_id=%', v_op.target_user_id;
+    END IF;
     IF v_banned_until IS NULL OR v_banned_until <= now() THEN
       RETURN jsonb_build_object('ok', true, 'noop', true, 'state', 'confirmed');
     END IF;
@@ -1833,23 +1861,29 @@ BEGIN
   IF NOT (COALESCE((_outcome->>'auth_verified')::boolean, false)) THEN
     RAISE EXCEPTION 'auth_state_not_verified: server function must confirm auth.users state before calling reactivate_confirm';
   END IF;
-  SELECT banned_until INTO v_banned_until FROM auth.users WHERE id = v_op.target_user_id;
+
+  -- r3-b.3.4.2 item 2: Auth user precisa existir para conferir unban real.
+  SELECT id, banned_until INTO v_auth_user_id, v_banned_until
+    FROM auth.users WHERE id = v_op.target_user_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'auth_user_not_found: target_user_id=%', v_op.target_user_id;
+  END IF;
   IF v_banned_until IS NOT NULL AND v_banned_until > now() THEN
     RAISE EXCEPTION 'auth_state_still_banned_reactivate: banned_until=%', v_banned_until;
   END IF;
 
-  -- Perfil deve estar 'disabled' (assimetria mantida por A7).
   SELECT status INTO v_profile_status FROM public.user_profiles
     WHERE id=v_op.target_profile_id FOR UPDATE;
   IF v_profile_status <> 'disabled' THEN
     RAISE EXCEPTION 'profile_status_drift: expected=disabled current=%', v_profile_status;
   END IF;
 
-  -- Item 4: atomicidade attempt + parent + perfil + auditoria.
   PERFORM admin_internal.mark_mutation_source();
-  UPDATE public.user_op_attempts
-     SET state='confirmed', finished_at=now(), auth_snapshot=_outcome
-   WHERE id=_attempt_id;
+  IF v_att.state = 'started' THEN
+    UPDATE public.user_op_attempts
+       SET state='confirmed', finished_at=now(), auth_snapshot=_outcome
+     WHERE id=_attempt_id;
+  END IF;
   UPDATE public.user_auth_pending_ops
      SET state='confirmed', finished_at=now(), terminal_snapshot=_outcome
    WHERE id=_op_id;
@@ -1868,7 +1902,8 @@ BEGIN
 END
 $$;
 
--- C4 (r3-b.3.4.1): falha de attempt do reactivate — mesmas regras de C2.
+-- C4 (r3-b.3.4.1 + r3-b.3.4.2): falha de attempt do reactivate — mesmas
+-- regras de C2. Parent terminal → no-op sem tocar last_error/audit.
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_reactivate_fail(
   _op_id UUID, _attempt_id UUID, _error TEXT)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
@@ -1881,6 +1916,11 @@ BEGIN
     WHERE id=_op_id AND op_kind='reactivate' FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'op_not_found'; END IF;
 
+  IF v_op.state <> 'started' THEN
+    RETURN jsonb_build_object('ok', true, 'noop', true,
+      'reason', 'parent_terminal', 'state', v_op.state);
+  END IF;
+
   SELECT * INTO v_att FROM public.user_op_attempts
     WHERE id=_attempt_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'attempt_not_found'; END IF;
@@ -1891,6 +1931,9 @@ BEGIN
   END IF;
   IF v_att.state IN ('confirmed','failed','abandoned') THEN
     RETURN jsonb_build_object('ok', true, 'noop', true, 'attempt_state', v_att.state);
+  END IF;
+  IF v_op.current_attempt_id IS DISTINCT FROM _attempt_id THEN
+    RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt');
   END IF;
   SELECT MAX(attempt_no) INTO v_max_att FROM public.user_op_attempts
     WHERE parent_table='user_auth_pending_ops' AND parent_op_id=_op_id;
