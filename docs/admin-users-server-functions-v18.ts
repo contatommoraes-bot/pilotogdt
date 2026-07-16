@@ -707,11 +707,14 @@ export const adminUserPasswordResetStart = createServerFn({ method: "POST" })
         _error: message,
       });
       await admin.rpc(recordCall("rpc_admin_user_ambiguous_metadata_flag"), {
-        _target_profile_id: data.target_profile_id,
+        // r3-b.3.2 item 4: parâmetros alinhados à assinatura SQL literal
+        // rpc_admin_user_ambiguous_metadata_flag(_invitation_id, _auth_user_id, _raw_metadata, _kind).
+        _invitation_id: null,
         _auth_user_id: op.target_user_id,
-        _metadata: { where: "password_reset", op_id: op.op_id },
-        _reason: message,
+        _raw_metadata: { where: "password_reset", op_id: op.op_id, error: message },
+        _kind: "password_reset_ambiguous",
       });
+
       throw e;
     }
   });
