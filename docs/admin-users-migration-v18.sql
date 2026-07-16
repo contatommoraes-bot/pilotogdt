@@ -1917,6 +1917,11 @@ $$;
 -- C13: abrir attempt vinculado a uma op-pai. Validação de integridade
 -- polimórfica de parent_op_id é feita pelo trigger
 -- admin_internal.user_op_attempts_parent_guard (§C.5.1, r3-b).
+-- r3-b.2 item 1: colunas reais da tabela são (op_kind, auth_snapshot,
+--   auth_error). O r3-b.1 inseria em `kind` e o r3-b.1 fechava em
+--   `terminal_snapshot/last_error`, quebrando qualquer attempt em runtime.
+-- r3-b.2 item 2: 'user_invitation_requests' incluído na whitelist para
+--   destravar attempts de convite reais (invite_reserve → attempt_open).
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_attempt_open(
   _parent_table TEXT, _parent_op_id UUID, _kind TEXT,
   _idempotency_key TEXT, _snapshot JSONB)
@@ -1926,7 +1931,8 @@ AS $$
 DECLARE v_attempt_no INT; v_attempt_id UUID;
 BEGIN
   IF _parent_table NOT IN (
-    'user_status_change_ops','user_auth_pending_ops','user_access_link_ops',
+    'user_invitation_requests','user_status_change_ops',
+    'user_auth_pending_ops','user_access_link_ops',
     'invitation_reconcile_ops'
   ) THEN
     RAISE EXCEPTION 'invalid_parent_table: %', _parent_table;
@@ -1942,7 +1948,7 @@ BEGIN
     FROM public.user_op_attempts
    WHERE parent_table = _parent_table AND parent_op_id = _parent_op_id;
   INSERT INTO public.user_op_attempts(
-    parent_table, parent_op_id, attempt_no, state, kind,
+    parent_table, parent_op_id, attempt_no, state, op_kind,
     idempotency_key, auth_snapshot
   ) VALUES (
     _parent_table, _parent_op_id, v_attempt_no, 'started', _kind,
@@ -1952,6 +1958,7 @@ BEGIN
                             'attempt_no', v_attempt_no);
 END
 $$;
+
 
 -- C14: fechar attempt em estado terminal (confirmed/failed/abandoned).
 -- O trigger op_attempts_terminal_guard bloqueia UPDATEs subsequentes.
