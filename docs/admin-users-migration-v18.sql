@@ -1814,7 +1814,7 @@ BEGIN
 
   IF v_att.state IN ('confirmed','failed','abandoned') THEN
     RETURN jsonb_build_object('ok', true, 'noop', true, 'attempt_state', v_att.state);
-  END IF>
+  END IF;
 
 
 
