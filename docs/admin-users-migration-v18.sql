@@ -1124,22 +1124,36 @@ CREATE OR REPLACE FUNCTION public.rpc_admin_user_access_link_start(
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
-DECLARE v_actor UUID; v_target_user UUID; v_op_id UUID;
+DECLARE
+  v_actor UUID; v_target_user UUID; v_target_email CITEXT;
+  v_op_id UUID; v_previous_op_id UUID;
 BEGIN
   PERFORM admin_internal.check_admin_active();
   v_actor := admin_internal.current_profile_id();
   IF _kind NOT IN ('invite','recovery','magiclink') THEN RAISE EXCEPTION 'invalid_kind'; END IF;
   IF _reason IS NULL OR btrim(_reason)='' THEN RAISE EXCEPTION 'reason_required'; END IF;
-  SELECT auth_user_id INTO v_target_user
+  -- r3-b.3.3 item 5: email do alvo para retorno padronizado.
+  SELECT auth_user_id, email INTO v_target_user, v_target_email
     FROM public.user_profiles WHERE id = _target_profile_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'not_found'; END IF;
   IF _idempotency_key IS NOT NULL THEN
     SELECT id INTO v_op_id FROM public.user_access_link_ops
       WHERE idempotency_key = _idempotency_key;
     IF v_op_id IS NOT NULL THEN
-      RETURN jsonb_build_object('ok', true, 'replayed', true, 'op_id', v_op_id);
+      -- r3-b.3.3 item 5: replay carrega o mesmo contrato.
+      RETURN jsonb_build_object(
+        'ok', true, 'replayed', true, 'op_id', v_op_id,
+        'target_user_id', v_target_user,
+        'target_email', v_target_email::text,
+        'previous_op_id', NULL
+      );
     END IF;
   END IF;
+  -- r3-b.3.3 item 5: op anterior de mesma natureza (nullable).
+  SELECT id INTO v_previous_op_id
+    FROM public.user_access_link_ops
+   WHERE target_profile_id = _target_profile_id AND link_kind = _kind
+   ORDER BY created_at DESC LIMIT 1;
   INSERT INTO public.user_access_link_ops(
     target_profile_id, target_user_id, actor_profile_id, link_kind, idempotency_key
   ) VALUES (_target_profile_id, v_target_user, v_actor, _kind, _idempotency_key)
@@ -1148,9 +1162,15 @@ BEGIN
   INSERT INTO public.user_audit_log(action, actor_profile_id, target_profile_id, envelope)
   VALUES ('user_access_link_requested', v_actor, _target_profile_id,
     jsonb_build_object('reason',_reason,'before',NULL,
-      'after',jsonb_build_object('op_id',v_op_id,'kind',_kind),
+      'after',jsonb_build_object('op_id',v_op_id,'kind',_kind,'previous_op_id',v_previous_op_id),
       'changed_fields', ARRAY['access_link_ops']::text[]));
-  RETURN jsonb_build_object('ok', true, 'op_id', v_op_id);
+  -- r3-b.3.3 item 5: contrato uniforme.
+  RETURN jsonb_build_object(
+    'ok', true, 'op_id', v_op_id,
+    'target_user_id', v_target_user,
+    'target_email', v_target_email::text,
+    'previous_op_id', v_previous_op_id
+  );
 END
 $$;
 
