@@ -477,8 +477,14 @@ CREATE TABLE IF NOT EXISTS public.user_op_attempts (
   op_kind TEXT NOT NULL CHECK (op_kind IN (
     'invite','disable','reactivate','password_reset','access_link','reconcile')),
   parent_op_id UUID NOT NULL,
-  parent_table TEXT NOT NULL CHECK (parent_table IN (
-    'user_invitation_requests','user_status_change_ops',
+  -- r3-b.3.4.5 item 2: `user_status_change_ops` retirado da whitelist do
+  -- contrato de attempts. O CHECK passa a ter nome estável
+  -- `user_op_attempts_parent_table_check` (recriado de forma dinâmica
+  -- adiante, em §C.5.1 r3-b.3.4.5) para permitir reidentificação por
+  -- catálogo mesmo em bases onde o CHECK foi criado com nome auto-gerado.
+  parent_table TEXT NOT NULL,
+  CONSTRAINT user_op_attempts_parent_table_check CHECK (parent_table IN (
+    'user_invitation_requests',
     'user_auth_pending_ops','user_access_link_ops',
     'invitation_reconcile_ops')),
   attempt_no INT NOT NULL,
@@ -509,8 +515,132 @@ BEGIN
       CHECK (op_kind IN ('invite','disable','reactivate','password_reset','access_link','reconcile'));
   END IF;
 END $mig$;
+
+-- =============================================================================
+-- r3-b.3.4.5 §2.1 — Preflight de linhas legadas com user_status_change_ops
+-- =============================================================================
+-- Antes de tocar a constraint, exigir base limpa: nenhuma linha em
+-- user_op_attempts pode referenciar 'user_status_change_ops' como parent_table.
+-- Havendo linhas, aborta com RAISE EXCEPTION listando os IDs. Não há DELETE,
+-- correção automática ou migração de dados nesta fatia; a regularização é
+-- inteiramente manual e auditada.
+DO $iv$
+DECLARE v_ids TEXT; v_cnt INT;
+BEGIN
+  SELECT count(*)::int, string_agg(id::text, ',' ORDER BY id) INTO v_cnt, v_ids
+    FROM public.user_op_attempts
+   WHERE parent_table = 'user_status_change_ops';
+  IF v_cnt > 0 THEN
+    RAISE EXCEPTION
+      'r3-b.3.4.5: user_op_attempts contém % linha(s) legadas com parent_table=''user_status_change_ops''; regularizar manualmente. IDs: %',
+      v_cnt, v_ids;
+  END IF;
+END $iv$;
+
+-- =============================================================================
+-- r3-b.3.4.5 §2.2 — Identificação dinâmica do CHECK sobre parent_table
+-- =============================================================================
+-- Localiza no catálogo o CHECK sobre public.user_op_attempts cuja definição
+-- (obtida por pg_get_constraintdef(c.oid); nunca pg_constraint.consrc) faça
+-- referência a parent_table. Regras estritas:
+--   0 candidatos                → bloquear;
+--   mais de 1 candidato         → bloquear e listar os conname encontrados;
+--   exatamente 1 candidato      → remover com EXECUTE format(... %I ...) e
+--                                 recriar com nome estável
+--                                 `user_op_attempts_parent_table_check`.
+-- A whitelist final tem quatro tabelas; `user_status_change_ops` está fora.
+DO $iv$
+DECLARE
+  v_conname TEXT;
+  v_names TEXT;
+  v_cnt INT;
+BEGIN
+  SELECT count(*)::int, string_agg(quote_ident(conname), ', ' ORDER BY conname)
+    INTO v_cnt, v_names
+    FROM pg_constraint c
+   WHERE c.conrelid = 'public.user_op_attempts'::regclass
+     AND c.contype = 'c'
+     AND pg_get_constraintdef(c.oid) ILIKE '%parent_table%';
+
+  IF v_cnt = 0 THEN
+    RAISE EXCEPTION
+      'r3-b.3.4.5: nenhum CHECK sobre public.user_op_attempts referenciando parent_table foi encontrado no catálogo';
+  ELSIF v_cnt > 1 THEN
+    RAISE EXCEPTION
+      'r3-b.3.4.5: mais de um CHECK sobre public.user_op_attempts referenciando parent_table (regularizar manualmente). conname encontrados: %',
+      v_names;
+  ELSE
+    SELECT conname INTO v_conname
+      FROM pg_constraint c
+     WHERE c.conrelid = 'public.user_op_attempts'::regclass
+       AND c.contype = 'c'
+       AND pg_get_constraintdef(c.oid) ILIKE '%parent_table%'
+     LIMIT 1;
+    EXECUTE format('ALTER TABLE public.user_op_attempts DROP CONSTRAINT %I', v_conname);
+    ALTER TABLE public.user_op_attempts
+      ADD CONSTRAINT user_op_attempts_parent_table_check
+      CHECK (parent_table IN (
+        'user_invitation_requests',
+        'user_auth_pending_ops','user_access_link_ops',
+        'invitation_reconcile_ops'));
+  END IF;
+END $iv$;
+
 CREATE INDEX IF NOT EXISTS ix_user_op_attempts_parent
   ON public.user_op_attempts(parent_table, parent_op_id);
+
+-- =============================================================================
+-- r3-b.3.4.5 §3 — Endurecimento de uq_user_op_attempts_idem
+-- =============================================================================
+-- Preflight bloqueante antes de CREATE UNIQUE INDEX. `CREATE INDEX IF NOT
+-- EXISTS` aceitaria silenciosamente um índice preexistente com definição
+-- divergente; nesta fatia é obrigatório detectar tanto (a) duplicidade real
+-- de idempotency_key nos dados quanto (b) índice homônimo com definição
+-- divergente do contrato.
+
+-- §3.1 — Chaves duplicadas: bloquear listando pares (chave, IDs).
+DO $iv$
+DECLARE v_dups TEXT; v_cnt INT;
+BEGIN
+  SELECT count(*)::int, string_agg(entry, '; ' ORDER BY entry) INTO v_cnt, v_dups FROM (
+    SELECT idempotency_key || '=[' ||
+           string_agg(id::text, ',' ORDER BY id) || ']' AS entry
+      FROM public.user_op_attempts
+     WHERE idempotency_key IS NOT NULL
+     GROUP BY idempotency_key
+    HAVING count(*) > 1
+  ) d;
+  IF v_cnt > 0 THEN
+    RAISE EXCEPTION
+      'r3-b.3.4.5: duplicidade de idempotency_key em public.user_op_attempts (regularizar manualmente antes de criar uq_user_op_attempts_idem): %',
+      v_dups;
+  END IF;
+END $iv$;
+
+-- §3.2 — Índice homônimo divergente: consultar pg_indexes e exigir
+-- definição literal esperada (single-column idempotency_key, WHERE
+-- idempotency_key IS NOT NULL). Divergência aborta expondo o indexdef.
+DO $iv$
+DECLARE v_def TEXT; v_ok BOOLEAN;
+BEGIN
+  SELECT indexdef INTO v_def
+    FROM pg_indexes
+   WHERE schemaname='public'
+     AND tablename='user_op_attempts'
+     AND indexname='uq_user_op_attempts_idem'
+   LIMIT 1;
+  IF v_def IS NOT NULL THEN
+    v_ok := (v_def ILIKE 'CREATE UNIQUE INDEX%'
+             AND v_def ILIKE '%(idempotency_key)%'
+             AND v_def ILIKE '%WHERE%idempotency_key IS NOT NULL%');
+    IF NOT v_ok THEN
+      RAISE EXCEPTION
+        'r3-b.3.4.5: uq_user_op_attempts_idem já existe com definição divergente do contrato (regularizar manualmente). indexdef atual: %',
+        v_def;
+    END IF;
+  END IF;
+END $iv$;
+
 CREATE UNIQUE INDEX IF NOT EXISTS uq_user_op_attempts_idem
   ON public.user_op_attempts(idempotency_key)
   WHERE idempotency_key IS NOT NULL;
@@ -569,9 +699,12 @@ DECLARE v_exists BOOLEAN;
 BEGIN
   -- r3-b.2.1 item 2: 'user_invitation_requests' incluído na whitelist do guard.
   -- A reserva vive em admin_internal.user_invitation_requests; nunca em public.
+  -- r3-b.3.4.5 §2.3: `user_status_change_ops` retirado da whitelist. Guard
+  -- passa a aceitar exclusivamente as quatro tabelas da whitelist final;
+  -- nenhum branch/CASE/fallback reintroduz `user_status_change_ops`.
   IF NEW.parent_table NOT IN (
     'user_invitation_requests',
-    'user_status_change_ops','user_auth_pending_ops','user_access_link_ops',
+    'user_auth_pending_ops','user_access_link_ops',
     'invitation_reconcile_ops'
   ) THEN
     RAISE EXCEPTION 'user_op_attempts: parent_table % não é whitelisted', NEW.parent_table;
@@ -2529,6 +2662,27 @@ $$;
 --     - última `confirmed` → aborta com `attempt_already_confirmed` quando
 --       a op-pai também está `confirmed` ou com `parent_state_inconsistent`
 --       quando a op-pai continua `started` (drift entre attempt e parent).
+-- r3-b.3.4.5 §1: reordenamento diagnóstico. A ordem obrigatória em
+-- rpc_admin_user_attempt_open passa a ser:
+--   (1) whitelist de _parent_table;
+--   (2) rejeição de tabela inválida antes de qualquer SQL dinâmico, lock ou
+--       INSERT (invalid_parent_table);
+--   (3) resolução de schema/tabela por mapeamento interno;
+--   (4) SELECT ... FOR UPDATE na op-pai;
+--   (5) carga da última attempt relevante;
+--   (6) se última = 'confirmed': attempt_already_confirmed (parent também
+--       confirmed) ou parent_state_inconsistent (parent em estado aberto
+--       permitido);
+--   (7) só então parent_terminal (parent fora do conjunto permitido para
+--       aquele parent_table);
+--   (8) demais validações: attempt_kind_mismatch, replay por chave
+--       idempotente, uma única attempt started, attempt_already_open,
+--       INSERT + tolerância a unique_violation.
+-- Dois marcadores literais e únicos aparecem no corpo:
+--   -- r3-b.3.4.5: attempt-history precedes parent_terminal in attempt_open
+--   -- r3-b.3.4.5: generic parent_terminal after attempt-history
+-- O §R confirma, por strpos(pg_get_functiondef(...)), que a posição do
+-- primeiro marcador é estritamente menor que a do segundo.
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_attempt_open(
   _parent_table TEXT, _parent_op_id UUID, _kind TEXT,
   _idempotency_key TEXT, _snapshot JSONB)
@@ -2538,12 +2692,12 @@ AS $$
 DECLARE
   v_attempt_no INT; v_attempt_id UUID;
   v_schema TEXT; v_parent_state TEXT; v_parent_kind TEXT;
-  v_existing RECORD; v_last RECORD; v_allowed BOOLEAN;
-  v_expected_kind TEXT;
+  v_existing RECORD; v_last RECORD; v_last_found BOOLEAN;
+  v_allowed BOOLEAN; v_expected_kind TEXT;
 BEGIN
-  -- Whitelist + resolução determinística de schema.
-  -- r3-b.3.4.4 item 1: user_status_change_ops retirado da whitelist até
-  -- que exista mapeamento formal de op_kind para attempts sob essa tabela.
+  -- (1)(2) Whitelist + rejeição antecipada de tabela inválida. Nenhum SQL
+  -- dinâmico, lock ou INSERT ocorre até esta etapa passar.
+  -- r3-b.3.4.5 §2: user_status_change_ops NÃO consta da whitelist.
   IF _parent_table IN ('user_invitation_requests','invitation_reconcile_ops') THEN
     v_schema := 'admin_internal';
   ELSIF _parent_table IN ('user_auth_pending_ops','user_access_link_ops') THEN
@@ -2552,9 +2706,8 @@ BEGIN
     RAISE EXCEPTION 'invalid_parent_table: %', _parent_table;
   END IF;
 
-  -- r3-b.3.4.3 item 2: lock da op-pai ANTES de qualquer leitura de
-  -- idempotência ou de attempts existentes. Serializa aberturas
-  -- concorrentes e bloqueia enquanto C1/C3 mantiverem o FOR UPDATE.
+  -- (3)(4) Resolução determinística de schema já feita acima. Lock da
+  -- op-pai antes de qualquer leitura de attempts ou idempotência.
   EXECUTE format(
     'SELECT state FROM %I.%I WHERE id = $1 FOR UPDATE',
     v_schema, _parent_table
@@ -2564,11 +2717,53 @@ BEGIN
       v_schema, _parent_table, _parent_op_id;
   END IF;
 
-  -- r3-b.3.4.4 item 1: validar `_kind` contra a operação-pai. Para
-  -- user_auth_pending_ops, carrega o op_kind literal da op-pai (já sob
-  -- FOR UPDATE) e exige igualdade. Divergência aborta com
-  -- attempt_kind_mismatch antes de qualquer mutação/update de
-  -- current_attempt_id.
+  -- (5) Carga da última attempt relevante (por attempt_no DESC).
+  SELECT id, op_kind, idempotency_key, auth_snapshot, attempt_no, state
+    INTO v_last
+    FROM public.user_op_attempts
+   WHERE parent_table = _parent_table
+     AND parent_op_id = _parent_op_id
+   ORDER BY attempt_no DESC
+   LIMIT 1;
+  v_last_found := FOUND;
+
+  -- r3-b.3.4.5: attempt-history precedes parent_terminal in attempt_open
+  -- (6) Se última attempt = 'confirmed', a rota de diagnóstico é
+  -- attempt_already_confirmed (quando a op-pai também está 'confirmed') ou
+  -- parent_state_inconsistent (quando a op-pai segue em estado aberto
+  -- permitido). Este bloco vem ANTES do parent_terminal genérico para não
+  -- classificar erroneamente esse caminho como fim-de-vida da op-pai.
+  IF v_last_found AND v_last.state = 'confirmed' THEN
+    IF v_parent_state = 'confirmed' THEN
+      RAISE EXCEPTION 'attempt_already_confirmed: attempt_id=% attempt_no=%',
+        v_last.id, v_last.attempt_no;
+    END IF;
+    RAISE EXCEPTION 'parent_state_inconsistent: attempt_id=% attempt_state=confirmed parent_state=%',
+      v_last.id, v_parent_state;
+  END IF;
+
+  -- r3-b.3.4.5: generic parent_terminal after attempt-history
+  -- (7) Estados permitidos por parent_table. Rejeição genérica de op-pai
+  -- fora do conjunto permitido só ocorre depois do bloco de attempt-history
+  -- acima; jamais antes.
+  v_allowed := FALSE;
+  IF _parent_table = 'user_invitation_requests' THEN
+    v_allowed := (v_parent_state = 'reserved');
+  ELSIF _parent_table = 'invitation_reconcile_ops' THEN
+    v_allowed := (v_parent_state IN ('started','in_progress'));
+  ELSE
+    -- user_auth_pending_ops, user_access_link_ops
+    v_allowed := (v_parent_state = 'started');
+  END IF;
+  IF NOT v_allowed THEN
+    RAISE EXCEPTION 'parent_terminal: parent_table=% state=%',
+      _parent_table, v_parent_state;
+  END IF;
+
+  -- (8) Demais validações contratadas.
+  -- (8.a) attempt_kind_mismatch: cross-check formal de `_kind` contra a
+  -- operação-pai. Divergência aborta ANTES de qualquer INSERT/UPDATE;
+  -- nenhuma linha nova é criada e `current_attempt_id` não é atualizado.
   IF _parent_table = 'user_auth_pending_ops' THEN
     SELECT op_kind INTO v_parent_kind
       FROM public.user_auth_pending_ops WHERE id = _parent_op_id;
@@ -2585,71 +2780,31 @@ BEGIN
       _parent_table, v_expected_kind, _kind;
   END IF;
 
-  -- r3-b.3.4.3 item 1: estados permitidos por parent_table (não universal).
-  v_allowed := FALSE;
-  IF _parent_table = 'user_invitation_requests' THEN
-    v_allowed := (v_parent_state = 'reserved');
-  ELSIF _parent_table = 'invitation_reconcile_ops' THEN
-    v_allowed := (v_parent_state IN ('started','in_progress'));
-  ELSE
-    -- user_auth_pending_ops, user_access_link_ops
-    v_allowed := (v_parent_state = 'started');
-  END IF;
-  IF NOT v_allowed THEN
-    RAISE EXCEPTION 'parent_terminal: parent_table=% state=%',
-      _parent_table, v_parent_state;
+  -- (8.b) Última = 'started': replay se o payload casar; caso contrário,
+  -- attempt_already_open (não coexiste segunda linha started).
+  IF v_last_found AND v_last.state = 'started' THEN
+    IF v_last.op_kind = _kind
+       AND v_last.idempotency_key IS NOT DISTINCT FROM _idempotency_key
+       AND v_last.auth_snapshot IS NOT DISTINCT FROM _snapshot THEN
+      RETURN jsonb_build_object('ok', true, 'replayed', true,
+                                'attempt_id', v_last.id,
+                                'attempt_no', v_last.attempt_no,
+                                'attempt_state', v_last.state);
+    END IF;
+    RAISE EXCEPTION 'attempt_already_open: attempt_id=% attempt_no=%',
+      v_last.id, v_last.attempt_no;
   END IF;
 
-  -- r3-b.3.4.4 item 2: serialização global determinística por
-  -- idempotency_key (após o lock da op-pai, antes da leitura do índice).
-  -- Duas ops-pai concorrentes usando a mesma chave são serializadas; a
-  -- perdedora encontra o registro persistido e aborta com
-  -- idempotency_payload_conflict, sem erro bruto de unique index.
+  -- (8.c) Serialização global determinística por idempotency_key. Duas
+  -- ops-pai concorrentes usando a mesma chave são serializadas; a perdedora
+  -- encontra o registro persistido e aborta com idempotency_payload_conflict,
+  -- sem erro bruto de unique index.
   IF _idempotency_key IS NOT NULL THEN
     PERFORM pg_advisory_xact_lock(738002, hashtext(_idempotency_key));
   END IF;
 
-  -- r3-b.3.4.4 item 3: validação do estado da ÚLTIMA attempt.
-  SELECT id, op_kind, idempotency_key, auth_snapshot, attempt_no, state
-    INTO v_last
-    FROM public.user_op_attempts
-   WHERE parent_table = _parent_table
-     AND parent_op_id = _parent_op_id
-   ORDER BY attempt_no DESC
-   LIMIT 1;
-
-  IF FOUND THEN
-    IF v_last.state = 'started' THEN
-      -- r3-b.3.4.3 item 4 + r3-b.3.4.4 item 3: nenhuma segunda linha
-      -- started coexiste. Replay se o payload casar; senão,
-      -- attempt_already_open.
-      IF v_last.op_kind = _kind
-         AND v_last.idempotency_key IS NOT DISTINCT FROM _idempotency_key
-         AND v_last.auth_snapshot IS NOT DISTINCT FROM _snapshot THEN
-        RETURN jsonb_build_object('ok', true, 'replayed', true,
-                                  'attempt_id', v_last.id,
-                                  'attempt_no', v_last.attempt_no,
-                                  'attempt_state', v_last.state);
-      END IF;
-      RAISE EXCEPTION 'attempt_already_open: attempt_id=% attempt_no=%',
-        v_last.id, v_last.attempt_no;
-    ELSIF v_last.state = 'confirmed' THEN
-      -- r3-b.3.4.4 item 3: attempt já confirmada. Se o parent também está
-      -- confirmed, aborta com attempt_already_confirmed. Se o parent
-      -- continua 'started', há drift real (parent_state_inconsistent).
-      IF v_parent_state = 'confirmed' THEN
-        RAISE EXCEPTION 'attempt_already_confirmed: attempt_id=% attempt_no=%',
-          v_last.id, v_last.attempt_no;
-      END IF;
-      RAISE EXCEPTION 'parent_state_inconsistent: attempt_id=% attempt_state=confirmed parent_state=%',
-        v_last.id, v_parent_state;
-    END IF;
-    -- v_last.state IN ('failed','abandoned') → prossegue para nova attempt.
-  END IF;
-
-  -- r3-b.3.4.3 item 2: replay idempotente DEPOIS do lock/advisory. Chave
+  -- (8.d) Replay idempotente por chave (DEPOIS do lock/advisory). Chave
   -- existente deve casar parent_table, parent_op_id, op_kind e snapshot.
-  -- Divergência em qualquer campo dispara idempotency_payload_conflict.
   IF _idempotency_key IS NOT NULL THEN
     SELECT id, parent_table, parent_op_id, op_kind, auth_snapshot, attempt_no, state
       INTO v_existing
@@ -2671,16 +2826,15 @@ BEGIN
     END IF;
   END IF;
 
-  -- Nova attempt: só aqui, quando nenhuma started existe e nenhuma chave
-  -- casou. attempt_no seguinte só é criado quando a anterior está
-  -- failed/abandoned (attempts confirmed encerram a op-pai).
+  -- (8.e) Nova attempt: somente aqui, quando nenhuma started existe e
+  -- nenhuma chave casou. attempt_no seguinte só é criado quando a anterior
+  -- está failed/abandoned (attempts confirmed encerram a op-pai).
   SELECT COALESCE(MAX(attempt_no), 0) + 1 INTO v_attempt_no
     FROM public.user_op_attempts
    WHERE parent_table = _parent_table AND parent_op_id = _parent_op_id;
 
-  -- r3-b.3.4.4 item 2: tolerância a unique_violation da chave
-  -- idempotente. Se ocorrer (dupla corrida), releitura + validação
-  -- retornam idempotency_payload_conflict, jamais o erro bruto.
+  -- Tolerância a unique_violation da chave idempotente: releitura +
+  -- validação retornam idempotency_payload_conflict, jamais o erro bruto.
   BEGIN
     INSERT INTO public.user_op_attempts(
       parent_table, parent_op_id, attempt_no, state, op_kind,
@@ -2711,9 +2865,9 @@ BEGIN
                               'attempt_state', v_existing.state);
   END;
 
-  -- r3-b.3.4.2 item 5: persistir current_attempt_id na op-pai que expõe
-  -- a coluna. `user_status_change_ops` sai da whitelist (item 1); resta
-  -- `user_auth_pending_ops`.
+  -- Persistir current_attempt_id na op-pai que expõe a coluna. Com a
+  -- retirada de user_status_change_ops da whitelist (r3-b.3.4.5 §2), resta
+  -- user_auth_pending_ops.
   IF _parent_table = 'user_auth_pending_ops' THEN
     UPDATE public.user_auth_pending_ops
        SET current_attempt_id = v_attempt_id
@@ -2724,6 +2878,7 @@ BEGIN
                             'attempt_no', v_attempt_no);
 END
 $$;
+
 
 
 
@@ -3661,7 +3816,151 @@ BEGIN
     END LOOP;
   END;
 
-  RAISE NOTICE 'r3-b.3.4.4 verification checks executed (fatia intermediária; r3-c/r3-d pendentes)';
+  -- =========================================================================
+  -- r3-b.3.4.5 §4 — Checks catalogais estruturados
+  -- =========================================================================
+  -- Todas as verificações abaixo consultam catálogos estruturados
+  -- (pg_get_constraintdef, pg_get_functiondef, pg_index, pg_attribute,
+  -- pg_get_expr) — nunca pg_constraint.consrc — e ficam ANTES do
+  -- RAISE EXCEPTION final de pacote parcial.
+
+  -- §4.1 CHECK de parent_table em public.user_op_attempts.
+  DECLARE v_def TEXT;
+  BEGIN
+    SELECT pg_get_constraintdef(c.oid) INTO v_def
+      FROM pg_constraint c
+     WHERE c.conrelid = 'public.user_op_attempts'::regclass
+       AND c.conname = 'user_op_attempts_parent_table_check';
+    IF v_def IS NULL THEN
+      RAISE EXCEPTION
+        'r3-b.3.4.5 §4.1: CHECK user_op_attempts_parent_table_check ausente em public.user_op_attempts';
+    END IF;
+    IF v_def NOT ILIKE '%''user_invitation_requests''%'
+       OR v_def NOT ILIKE '%''user_auth_pending_ops''%'
+       OR v_def NOT ILIKE '%''user_access_link_ops''%'
+       OR v_def NOT ILIKE '%''invitation_reconcile_ops''%' THEN
+      RAISE EXCEPTION
+        'r3-b.3.4.5 §4.1: CHECK user_op_attempts_parent_table_check não contém a whitelist final (definição: %)', v_def;
+    END IF;
+    IF v_def ILIKE '%''user_status_change_ops''%' THEN
+      RAISE EXCEPTION
+        'r3-b.3.4.5 §4.1: CHECK user_op_attempts_parent_table_check ainda referencia user_status_change_ops (definição: %)', v_def;
+    END IF;
+  END;
+
+  -- §4.2 Parent guard: whitelist final e ausência de user_status_change_ops.
+  DECLARE v_src TEXT;
+  BEGIN
+    SELECT pg_get_functiondef(p.oid) INTO v_src
+      FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='admin_internal'
+       AND p.proname='user_op_attempts_parent_guard';
+    IF v_src IS NULL THEN
+      RAISE EXCEPTION
+        'r3-b.3.4.5 §4.2: função admin_internal.user_op_attempts_parent_guard ausente';
+    END IF;
+    IF v_src NOT ILIKE '%''user_invitation_requests''%'
+       OR v_src NOT ILIKE '%''user_auth_pending_ops''%'
+       OR v_src NOT ILIKE '%''user_access_link_ops''%'
+       OR v_src NOT ILIKE '%''invitation_reconcile_ops''%' THEN
+      RAISE EXCEPTION
+        'r3-b.3.4.5 §4.2: user_op_attempts_parent_guard sem a whitelist final das 4 tabelas';
+    END IF;
+    IF v_src ILIKE '%''user_status_change_ops''%' THEN
+      RAISE EXCEPTION
+        'r3-b.3.4.5 §4.2: user_op_attempts_parent_guard ainda referencia user_status_change_ops';
+    END IF;
+  END;
+
+  -- §4.3 Índice uq_user_op_attempts_idem: propriedades estruturais.
+  --   pg_index.indisunique = true; indnkeyatts=1; indnatts=1 (sem INCLUDE);
+  --   única coluna-chave (via pg_attribute) = idempotency_key; predicado
+  --   obtido por pg_get_expr(indpred, indrelid), normalizado, equivalente
+  --   a `idempotency_key IS NOT NULL`.
+  DECLARE
+    v_isuniq BOOLEAN; v_nkey SMALLINT; v_natt SMALLINT;
+    v_keycol TEXT; v_pred TEXT; v_pred_norm TEXT;
+  BEGIN
+    SELECT i.indisunique, i.indnkeyatts, i.indnatts,
+           (SELECT a.attname FROM pg_attribute a
+              WHERE a.attrelid = i.indrelid AND a.attnum = i.indkey[0]),
+           pg_get_expr(i.indpred, i.indrelid)
+      INTO v_isuniq, v_nkey, v_natt, v_keycol, v_pred
+      FROM pg_index i
+      JOIN pg_class c ON c.oid = i.indexrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public'
+       AND c.relname = 'uq_user_op_attempts_idem';
+    IF v_isuniq IS NULL THEN
+      RAISE EXCEPTION 'r3-b.3.4.5 §4.3: uq_user_op_attempts_idem ausente';
+    END IF;
+    IF v_isuniq IS DISTINCT FROM TRUE THEN
+      RAISE EXCEPTION 'r3-b.3.4.5 §4.3: uq_user_op_attempts_idem não é UNIQUE';
+    END IF;
+    IF v_nkey <> 1 OR v_natt <> 1 THEN
+      RAISE EXCEPTION
+        'r3-b.3.4.5 §4.3: uq_user_op_attempts_idem com forma inesperada (indnkeyatts=%, indnatts=%; esperado 1/1 sem INCLUDE)',
+        v_nkey, v_natt;
+    END IF;
+    IF v_keycol IS DISTINCT FROM 'idempotency_key' THEN
+      RAISE EXCEPTION
+        'r3-b.3.4.5 §4.3: uq_user_op_attempts_idem com coluna-chave inesperada (%; esperado idempotency_key)',
+        v_keycol;
+    END IF;
+    IF v_pred IS NULL THEN
+      RAISE EXCEPTION
+        'r3-b.3.4.5 §4.3: uq_user_op_attempts_idem sem predicado parcial (esperado idempotency_key IS NOT NULL)';
+    END IF;
+    -- Normalização: remover parênteses e colapsar espaços.
+    v_pred_norm := regexp_replace(replace(replace(lower(v_pred), '(', ''), ')', ''),
+                                  '\s+', ' ', 'g');
+    v_pred_norm := btrim(v_pred_norm);
+    IF v_pred_norm <> 'idempotency_key is not null' THEN
+      RAISE EXCEPTION
+        'r3-b.3.4.5 §4.3: uq_user_op_attempts_idem com predicado divergente (normalizado: "%"; esperado "idempotency_key is not null")',
+        v_pred_norm;
+    END IF;
+  END;
+
+  -- §4.4 Ordem dos marcadores em rpc_admin_user_attempt_open via
+  -- pg_get_functiondef(...) e strpos. Ambos os marcadores devem existir e a
+  -- posição do primeiro (attempt-history) deve ser estritamente menor que a
+  -- posição do segundo (generic parent_terminal). Nunca usar a primeira
+  -- ocorrência genérica do texto `parent_terminal` — o pareamento é feito
+  -- exclusivamente pelos marcadores literais r3-b.3.4.5.
+  DECLARE
+    v_src TEXT;
+    v_pos_hist INT;
+    v_pos_generic INT;
+  BEGIN
+    SELECT pg_get_functiondef(p.oid) INTO v_src
+      FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='public'
+       AND p.proname='rpc_admin_user_attempt_open';
+    IF v_src IS NULL THEN
+      RAISE EXCEPTION
+        'r3-b.3.4.5 §4.4: função public.rpc_admin_user_attempt_open ausente';
+    END IF;
+    v_pos_hist := strpos(v_src,
+      'r3-b.3.4.5: attempt-history precedes parent_terminal in attempt_open');
+    v_pos_generic := strpos(v_src,
+      'r3-b.3.4.5: generic parent_terminal after attempt-history');
+    IF v_pos_hist = 0 THEN
+      RAISE EXCEPTION
+        'r3-b.3.4.5 §4.4: marcador attempt-history ausente em rpc_admin_user_attempt_open';
+    END IF;
+    IF v_pos_generic = 0 THEN
+      RAISE EXCEPTION
+        'r3-b.3.4.5 §4.4: marcador generic parent_terminal ausente em rpc_admin_user_attempt_open';
+    END IF;
+    IF NOT (v_pos_hist < v_pos_generic) THEN
+      RAISE EXCEPTION
+        'r3-b.3.4.5 §4.4: ordem dos marcadores incorreta em rpc_admin_user_attempt_open (hist=%, generic=%; exigido hist < generic)',
+        v_pos_hist, v_pos_generic;
+    END IF;
+  END;
+
+  RAISE NOTICE 'r3-b.3.4.5 verification checks executed (fatia intermediária; item 6 parcial; r3-c/r3-d pendentes)';
 
 
   -- Bloqueio explícito e intencional de pacote parcial. §R é o ÚLTIMO bloco
@@ -3671,7 +3970,8 @@ BEGIN
 END
 $r$;
 
--- Fim de admin-users-migration-v18.sql (r3-b.3.4.4)
+-- Fim de admin-users-migration-v18.sql (r3-b.3.4.5)
+
 
 
 
