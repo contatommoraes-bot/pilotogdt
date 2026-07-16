@@ -1708,7 +1708,10 @@ BEGIN
 END
 $$;
 
--- C4 (r3-b): falhar reactivate. Substitui rpc_admin_user_unban_fail.
+-- C4 (r3-b.3.4 item 6): falha de attempt do reactivate NÃO encerra a op-pai.
+-- Apenas registra last_error e audita; parent op segue 'started'. Encerramento
+-- terminal só ocorre via rpc_admin_user_reactivate_confirm ou abandono
+-- explícito por watchdog/reconcile.
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_reactivate_fail(_op_id UUID, _error TEXT)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, admin_internal, pg_temp
@@ -1718,10 +1721,12 @@ BEGIN
   SELECT * INTO v_op FROM public.user_auth_pending_ops
     WHERE id=_op_id AND op_kind='reactivate' FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'op_not_found'; END IF;
-  IF v_op.state <> 'started' THEN RAISE EXCEPTION 'op_not_open'; END IF;
+  IF v_op.state <> 'started' THEN
+    RETURN jsonb_build_object('ok', true, 'noop', true, 'state', v_op.state);
+  END IF;
   PERFORM admin_internal.mark_mutation_source();
   UPDATE public.user_auth_pending_ops
-     SET state='failed', finished_at=now(), last_error=_error
+     SET last_error=_error
    WHERE id=_op_id;
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
   VALUES ('user_reactivate_failed', NULL, v_op.actor_profile_id, v_op.target_profile_id,
