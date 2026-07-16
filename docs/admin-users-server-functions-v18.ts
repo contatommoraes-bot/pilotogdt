@@ -387,7 +387,7 @@ export const adminUserReactivateStart = createServerFn({ method: "POST" })
     const attemptRes = await admin.rpc(recordCall("rpc_admin_user_attempt_open"), {
       _parent_table: "user_auth_pending_ops",
       _parent_op_id: op.op_id,
-      _kind: "reactivate_auth",
+      _kind: "reactivate", // r3-b.2 item 1: op_kind canônico
       _idempotency_key: null,
       _snapshot: { started_at: new Date().toISOString() },
     });
