@@ -1256,9 +1256,9 @@ BEGIN
    ORDER BY created_at DESC LIMIT 1;
   -- r3-b.3.3.2 itens 3 e 4: persistir reason + snapshot do e-mail para replay.
   INSERT INTO public.user_access_link_ops(
-    target_profile_id, target_user_id, actor_profile_id, link_kind,
+    target_profile_id, target_user_id, actor_profile_id, actor_user_id, link_kind,
     idempotency_key, supersedes_id, reason, target_email_snapshot
-  ) VALUES (_target_profile_id, v_target_user, v_actor, _kind,
+  ) VALUES (_target_profile_id, v_target_user, v_actor, auth.uid(), _kind,
             _idempotency_key, v_previous_op_id, _reason, v_target_email)
   RETURNING id INTO v_op_id;
   PERFORM admin_internal.mark_mutation_source();
