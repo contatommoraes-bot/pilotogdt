@@ -1778,12 +1778,8 @@ BEGIN
     WHERE id=_op_id AND op_kind='disable' FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'op_not_found'; END IF;
 
-  -- r3-b.3.4.2 item 4: parent terminal → no-op idempotente.
-  IF v_op.state <> 'started' THEN
-    RETURN jsonb_build_object('ok', true, 'noop', true,
-      'reason', 'parent_terminal', 'state', v_op.state);
-  END IF;
-
+  -- r3-b.3.4.3 item 6: validar a attempt (existência + parent_table +
+  -- parent_op_id + op_kind) ANTES de qualquer no-op por parent terminal.
   SELECT * INTO v_att FROM public.user_op_attempts
     WHERE id=_attempt_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'attempt_not_found'; END IF;
@@ -1792,6 +1788,13 @@ BEGIN
      OR v_att.op_kind <> 'disable' THEN
     RAISE EXCEPTION 'attempt_mismatch';
   END IF;
+
+  -- r3-b.3.4.2 item 4: parent terminal → no-op idempotente (sem mutação).
+  IF v_op.state <> 'started' THEN
+    RETURN jsonb_build_object('ok', true, 'noop', true,
+      'reason', 'parent_terminal', 'state', v_op.state);
+  END IF;
+
   IF v_att.state IN ('confirmed','failed','abandoned') THEN
     RETURN jsonb_build_object('ok', true, 'noop', true, 'attempt_state', v_att.state);
   END IF;
@@ -1803,6 +1806,7 @@ BEGIN
   IF v_att.attempt_no <> v_max_att THEN
     RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt');
   END IF;
+
 
   PERFORM admin_internal.mark_mutation_source();
   UPDATE public.user_op_attempts
