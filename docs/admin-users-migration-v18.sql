@@ -3019,7 +3019,29 @@ BEGIN
     RAISE EXCEPTION 'r3-a: user_roles ainda concede DELETE a % roles (S4)', v_count;
   END IF;
 
-  RAISE NOTICE 'r3-b.3.3 verification checks executed (fatia intermediária; r3-c/r3-d pendentes)';
+  -- r3-b.3.4: validar no catálogo a definição literal de uq_access_link_idem.
+  -- CREATE INDEX IF NOT EXISTS não prova que um índice preexistente com o
+  -- mesmo nome tem colunas/predicate corretos. Aqui checamos pg_indexes.
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes
+     WHERE schemaname='public'
+       AND tablename='user_access_link_ops'
+       AND indexname='uq_access_link_idem'
+       AND indexdef ILIKE 'CREATE UNIQUE INDEX%'
+       AND indexdef ILIKE '%(idempotency_key)%'
+       AND indexdef ILIKE '%WHERE%idempotency_key IS NOT NULL%'
+  ) THEN
+    RAISE EXCEPTION 'r3-b.3.4: uq_access_link_idem ausente ou com definição divergente (pg_indexes)';
+  END IF;
+
+  -- r3-b.3.4 item 9: user_access_link_ops deve possuir actor_user_id.
+  IF NOT EXISTS(SELECT 1 FROM information_schema.columns
+                 WHERE table_schema='public' AND table_name='user_access_link_ops'
+                   AND column_name='actor_user_id') THEN
+    RAISE EXCEPTION 'r3-b.3.4: user_access_link_ops sem coluna actor_user_id (item 9)';
+  END IF;
+
+  RAISE NOTICE 'r3-b.3.4 verification checks executed (fatia intermediária; r3-c/r3-d pendentes)';
 
   -- Bloqueio explícito e intencional de pacote parcial. §R é o ÚLTIMO bloco
   -- executável desta migration. Nenhum DDL, função ou correção pode aparecer
@@ -3028,6 +3050,6 @@ BEGIN
 END
 $r$;
 
--- Fim de admin-users-migration-v18.sql (r3-b.3.3)
+-- Fim de admin-users-migration-v18.sql (r3-b.3.4)
 
 
