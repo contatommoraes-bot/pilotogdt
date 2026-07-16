@@ -735,8 +735,10 @@ R3B342-T9. Todos são obrigatórios antes de qualquer conclusão do item 6.
 ### R3B343-T2 — abertura sob convite `reserved`
 - `parent_table='user_invitation_requests'`, op-pai em `state='reserved'`.
 - `attempt_open` é aceito (item 1). Repetir com a mesma op-pai em `state`
-  diferente (`superseded`, `linked`, `expired`) deve abortar com
-  `parent_terminal: parent_table=user_invitation_requests state=…`.
+  diferente (`completed`, `failed`, `superseded`, `expired`) deve abortar
+  com `parent_terminal: parent_table=user_invitation_requests state=…`.
+  Nenhum estado `linked` existe no CHECK de `state`; enumeração real vem
+  do domínio da tabela.
 
 ### R3B343-T3 — reconciliação `in_progress`
 - `parent_table='invitation_reconcile_ops'`, op-pai em
@@ -775,6 +777,76 @@ R3B342-T9. Todos são obrigatórios antes de qualquer conclusão do item 6.
   intacta e no estado original.
 
 Item 6 permanece **parcial** até a execução dos 12 probes r3-b.3.4.1,
-dos 9 probes r3-b.3.4.2 e destes 7 probes r3-b.3.4.3 (R3B342-T1 é
-substituído pelo R3B343-T1). Alinhamento TS ↔ SQL (itens 7 e 15)
-continua pendente.
+dos 9 probes r3-b.3.4.2, dos 7 probes r3-b.3.4.3 e destes 7 probes
+r3-b.3.4.4 (R3B342-T1 é substituído pelo R3B343-T1). Alinhamento
+TS ↔ SQL (itens 7 e 15) continua pendente.
+
+## Probes r3-b.3.4.4 (item 6, endurecimento adicional)
+
+Sete probes bloqueantes adicionais. Complementam R3B343-T1..T7 e são
+obrigatórios antes de qualquer conclusão do item 6.
+
+### R3B344-T1 — parent disable + kind reactivate → attempt_kind_mismatch
+- Op-pai em `user_auth_pending_ops` com `op_kind='disable'`, `state='started'`.
+- Chamar `rpc_admin_user_attempt_open('user_auth_pending_ops', op, 'reactivate', k, s)`.
+- Deve abortar com `attempt_kind_mismatch: parent_table=user_auth_pending_ops expected=disable got=reactivate`.
+- Nenhuma linha em `user_op_attempts` é criada; `user_auth_pending_ops.current_attempt_id`
+  permanece inalterado (item 1 + item 7).
+
+### R3B344-T2 — parent password_reset + kind access_link
+- Op-pai em `user_auth_pending_ops` com `op_kind='password_reset'`.
+- Chamar `attempt_open(..., _kind='access_link', ...)` sob esse parent.
+- Aborta com `attempt_kind_mismatch: … expected=password_reset got=access_link`.
+- `current_attempt_id` da op-pai permanece NULL (item 1 + item 7).
+
+### R3B344-T3 — convite com kind diferente de invite
+- `parent_table='user_invitation_requests'`, `state='reserved'`.
+- Chamar `attempt_open(..., _kind='reconcile', ...)` (ou qualquer valor ≠ 'invite').
+- Aborta com `attempt_kind_mismatch: parent_table=user_invitation_requests expected=invite got=reconcile`.
+- Nenhuma attempt criada. Repetir com `_kind='invite'` cria attempt normalmente
+  (mesma op-pai, mesmo lock).
+
+### R3B344-T4 — duas ops diferentes usando a mesma idempotency_key simultaneamente
+- Op-pais A e B distintas (diferentes `parent_op_id`), ambas válidas para
+  `attempt_open`. Duas transações concorrentes chamam `attempt_open` com a
+  mesma `_idempotency_key='K'`, `_parent_op_id` diferente.
+- A primeira adquire `pg_advisory_xact_lock(738002, hashtext('K'))`,
+  insere a attempt e commita; a segunda espera no advisory lock.
+- Ao liberar, a segunda relê `user_op_attempts` pela chave e aborta com
+  `idempotency_payload_conflict: key=K attempt_id=<A1>` (item 2).
+- Nenhuma delas falha com `unique_violation` bruta; A1 permanece intacta e
+  no estado original.
+
+### R3B344-T5 — tentativa nova após attempt confirmed
+- Op-pai com uma attempt em `state='confirmed'` (por exemplo: C1 fechou
+  attempt+parent atomicamente e op-pai está `confirmed`).
+- Chamar `attempt_open` sobre a mesma op-pai (com qualquer payload).
+- Aborta com `attempt_already_confirmed: attempt_id=<A> attempt_no=<n>`
+  (item 3). Nenhuma nova attempt_no é criada.
+- Se, artificialmente, a op-pai continuar em `state='started'` mas a
+  última attempt for `confirmed`, o retorno é
+  `parent_state_inconsistent: … attempt_state=confirmed parent_state=started`.
+
+### R3B344-T6 — C2/C4 recebendo resultado atrasado de attempt antiga após parent terminal
+- Op-pai `disable` com A1 aberta. A1 é `failed` via `disable_fail(op, A1, err)`
+  → op-pai segue `started`. A2 aberta e depois `confirmed` via
+  `disable_confirm(op, A2, outcome)` → op-pai vira `confirmed`.
+- Resultado tardio: chamar `disable_fail(op, A1, err_atrasado)`.
+- Retorno **não** é `parent_terminal`; é
+  `{ok:true, noop:true, reason:'stale_attempt', attempt_id:A1, current_attempt_id:A2}`
+  (item 4). Nenhuma mutação em `last_error`/auditoria.
+- Idem para C4 sob op-pai `reactivate` confirmada.
+
+### R3B344-T7 — nenhuma atualização de current_attempt_id em attempt_kind_mismatch
+- Antes: `user_auth_pending_ops.current_attempt_id = NULL` (ou = A_prev).
+- Chamada `attempt_open` divergente (kind incompatível com parent.op_kind).
+- Após o `RAISE`, `SELECT current_attempt_id FROM user_auth_pending_ops WHERE id=op`
+  retorna o mesmo valor de antes (NULL ou A_prev).
+- Nenhuma linha em `user_op_attempts` é criada com aquele `_kind`; a
+  transação abortada garante o rollback (item 1 + item 7).
+
+Item 6 permanece **parcial** até a execução dos 12 probes r3-b.3.4.1,
+dos 9 probes r3-b.3.4.2, dos 7 probes r3-b.3.4.3 e dos 7 probes
+r3-b.3.4.4 acima. Alinhamento TS ↔ SQL (itens 7 e 15) continua
+pendente.
+

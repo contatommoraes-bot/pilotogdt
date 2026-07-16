@@ -1789,6 +1789,23 @@ BEGIN
     RAISE EXCEPTION 'attempt_mismatch';
   END IF;
 
+  -- r3-b.3.4.4 item 4: stale_attempt vem ANTES de parent_terminal e do
+  -- estado terminal da attempt corrente. Resultado atrasado de attempt
+  -- antiga (após retomada com nova attempt) precisa ser classificado
+  -- como stale, mesmo que a op-pai já esteja terminal.
+  IF v_op.current_attempt_id IS DISTINCT FROM _attempt_id THEN
+    RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt',
+                              'attempt_id', _attempt_id,
+                              'current_attempt_id', v_op.current_attempt_id);
+  END IF;
+  SELECT MAX(attempt_no) INTO v_max_att FROM public.user_op_attempts
+    WHERE parent_table='user_auth_pending_ops' AND parent_op_id=_op_id;
+  IF v_att.attempt_no <> v_max_att THEN
+    RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt',
+                              'attempt_no', v_att.attempt_no,
+                              'current_attempt_no', v_max_att);
+  END IF;
+
   -- r3-b.3.4.2 item 4: parent terminal → no-op idempotente (sem mutação).
   IF v_op.state <> 'started' THEN
     RETURN jsonb_build_object('ok', true, 'noop', true,
@@ -1798,14 +1815,7 @@ BEGIN
   IF v_att.state IN ('confirmed','failed','abandoned') THEN
     RETURN jsonb_build_object('ok', true, 'noop', true, 'attempt_state', v_att.state);
   END IF;
-  IF v_op.current_attempt_id IS DISTINCT FROM _attempt_id THEN
-    RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt');
-  END IF;
-  SELECT MAX(attempt_no) INTO v_max_att FROM public.user_op_attempts
-    WHERE parent_table='user_auth_pending_ops' AND parent_op_id=_op_id;
-  IF v_att.attempt_no <> v_max_att THEN
-    RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt');
-  END IF;
+
 
 
   PERFORM admin_internal.mark_mutation_source();
@@ -1956,6 +1966,21 @@ BEGIN
     RAISE EXCEPTION 'attempt_mismatch';
   END IF;
 
+  -- r3-b.3.4.4 item 4: stale_attempt tem prioridade sobre parent_terminal
+  -- e sobre estado terminal da attempt corrente.
+  IF v_op.current_attempt_id IS DISTINCT FROM _attempt_id THEN
+    RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt',
+                              'attempt_id', _attempt_id,
+                              'current_attempt_id', v_op.current_attempt_id);
+  END IF;
+  SELECT MAX(attempt_no) INTO v_max_att FROM public.user_op_attempts
+    WHERE parent_table='user_auth_pending_ops' AND parent_op_id=_op_id;
+  IF v_att.attempt_no <> v_max_att THEN
+    RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt',
+                              'attempt_no', v_att.attempt_no,
+                              'current_attempt_no', v_max_att);
+  END IF;
+
   -- r3-b.3.4.2 item 4: parent terminal → no-op idempotente (sem mutação).
   IF v_op.state <> 'started' THEN
     RETURN jsonb_build_object('ok', true, 'noop', true,
@@ -1964,14 +1989,6 @@ BEGIN
 
   IF v_att.state IN ('confirmed','failed','abandoned') THEN
     RETURN jsonb_build_object('ok', true, 'noop', true, 'attempt_state', v_att.state);
-  END IF;
-  IF v_op.current_attempt_id IS DISTINCT FROM _attempt_id THEN
-    RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt');
-  END IF;
-  SELECT MAX(attempt_no) INTO v_max_att FROM public.user_op_attempts
-    WHERE parent_table='user_auth_pending_ops' AND parent_op_id=_op_id;
-  IF v_att.attempt_no <> v_max_att THEN
-    RETURN jsonb_build_object('ok', true, 'noop', true, 'reason', 'stale_attempt');
   END IF;
 
 
@@ -2478,8 +2495,8 @@ $$;
 -- r3-b.3.4.2 item 5: grava current_attempt_id na op-pai que expõe a coluna.
 -- r3-b.3.4.3 item 1: estados permitidos por parent_table (não universal
 --   'started'): user_invitation_requests={reserved};
---   invitation_reconcile_ops={started,in_progress}; user_status_change_ops,
---   user_auth_pending_ops, user_access_link_ops={started}.
+--   invitation_reconcile_ops={started,in_progress}; user_auth_pending_ops,
+--   user_access_link_ops={started}.
 -- r3-b.3.4.3 item 2: replay idempotente vem DEPOIS do lock. Chave existente
 --   deve casar parent_table, parent_op_id, op_kind e snapshot; divergência
 --   dispara `idempotency_payload_conflict`.
@@ -2488,6 +2505,30 @@ $$;
 --   replay; chamada diferente → `attempt_already_open`. Nova attempt_no só
 --   é criada quando a anterior estiver failed/abandoned (o índice parcial
 --   uq_user_op_attempts_one_started reforça isso no catálogo).
+-- r3-b.3.4.4 item 1: cross-check formal de `_kind` contra a operação-pai.
+--   `user_invitation_requests`→'invite'; `invitation_reconcile_ops`→
+--   'reconcile'; `user_access_link_ops`→'access_link';
+--   `user_auth_pending_ops`→ parent.op_kind literal (disable/reactivate/
+--   password_reset). Divergência dispara `attempt_kind_mismatch` ANTES de
+--   qualquer INSERT/UPDATE; nenhuma linha nova é criada e
+--   `current_attempt_id` não é atualizado. `user_status_change_ops` é
+--   retirado da whitelist de attempts nesta fatia (nenhum consumidor real
+--   ainda usa attempts sob essa tabela; adicioná-lo exigiria mapeamento
+--   formal que ainda não existe).
+-- r3-b.3.4.4 item 2: serialização global determinística por
+--   `idempotency_key` via `pg_advisory_xact_lock(738002, hashtext(key))`,
+--   adquirida DEPOIS do lock da op-pai e ANTES da leitura do índice
+--   idempotente. Duas op-pais diferentes usando a mesma chave concorrem
+--   somente uma de cada vez e a perdedora aborta com
+--   `idempotency_payload_conflict`, jamais com unique_violation bruta.
+-- r3-b.3.4.4 item 3: validação do estado da ÚLTIMA attempt (não apenas da
+--   existência de state='started'):
+--     - nenhuma anterior → cria;
+--     - última `failed`/`abandoned` → cria a próxima attempt_no;
+--     - última `started` → replay (mesmo payload) ou `attempt_already_open`;
+--     - última `confirmed` → aborta com `attempt_already_confirmed` quando
+--       a op-pai também está `confirmed` ou com `parent_state_inconsistent`
+--       quando a op-pai continua `started` (drift entre attempt e parent).
 CREATE OR REPLACE FUNCTION public.rpc_admin_user_attempt_open(
   _parent_table TEXT, _parent_op_id UUID, _kind TEXT,
   _idempotency_key TEXT, _snapshot JSONB)
@@ -2496,15 +2537,16 @@ SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
 DECLARE
   v_attempt_no INT; v_attempt_id UUID;
-  v_schema TEXT; v_parent_state TEXT;
-  v_existing RECORD; v_allowed BOOLEAN;
+  v_schema TEXT; v_parent_state TEXT; v_parent_kind TEXT;
+  v_existing RECORD; v_last RECORD; v_allowed BOOLEAN;
+  v_expected_kind TEXT;
 BEGIN
   -- Whitelist + resolução determinística de schema.
+  -- r3-b.3.4.4 item 1: user_status_change_ops retirado da whitelist até
+  -- que exista mapeamento formal de op_kind para attempts sob essa tabela.
   IF _parent_table IN ('user_invitation_requests','invitation_reconcile_ops') THEN
     v_schema := 'admin_internal';
-  ELSIF _parent_table IN (
-    'user_status_change_ops','user_auth_pending_ops','user_access_link_ops'
-  ) THEN
+  ELSIF _parent_table IN ('user_auth_pending_ops','user_access_link_ops') THEN
     v_schema := 'public';
   ELSE
     RAISE EXCEPTION 'invalid_parent_table: %', _parent_table;
@@ -2522,6 +2564,27 @@ BEGIN
       v_schema, _parent_table, _parent_op_id;
   END IF;
 
+  -- r3-b.3.4.4 item 1: validar `_kind` contra a operação-pai. Para
+  -- user_auth_pending_ops, carrega o op_kind literal da op-pai (já sob
+  -- FOR UPDATE) e exige igualdade. Divergência aborta com
+  -- attempt_kind_mismatch antes de qualquer mutação/update de
+  -- current_attempt_id.
+  IF _parent_table = 'user_auth_pending_ops' THEN
+    SELECT op_kind INTO v_parent_kind
+      FROM public.user_auth_pending_ops WHERE id = _parent_op_id;
+    v_expected_kind := v_parent_kind;
+  ELSIF _parent_table = 'user_invitation_requests' THEN
+    v_expected_kind := 'invite';
+  ELSIF _parent_table = 'invitation_reconcile_ops' THEN
+    v_expected_kind := 'reconcile';
+  ELSIF _parent_table = 'user_access_link_ops' THEN
+    v_expected_kind := 'access_link';
+  END IF;
+  IF v_expected_kind IS DISTINCT FROM _kind THEN
+    RAISE EXCEPTION 'attempt_kind_mismatch: parent_table=% expected=% got=%',
+      _parent_table, v_expected_kind, _kind;
+  END IF;
+
   -- r3-b.3.4.3 item 1: estados permitidos por parent_table (não universal).
   v_allowed := FALSE;
   IF _parent_table = 'user_invitation_requests' THEN
@@ -2529,7 +2592,7 @@ BEGIN
   ELSIF _parent_table = 'invitation_reconcile_ops' THEN
     v_allowed := (v_parent_state IN ('started','in_progress'));
   ELSE
-    -- user_status_change_ops, user_auth_pending_ops, user_access_link_ops
+    -- user_auth_pending_ops, user_access_link_ops
     v_allowed := (v_parent_state = 'started');
   END IF;
   IF NOT v_allowed THEN
@@ -2537,33 +2600,56 @@ BEGIN
       _parent_table, v_parent_state;
   END IF;
 
-  -- r3-b.3.4.3 item 4: attempt started existente para a mesma op-pai.
-  -- Se pertencer à mesma chamada, é replay; caso contrário,
-  -- attempt_already_open. Nenhuma segunda linha started pode coexistir
-  -- (o índice parcial uq_user_op_attempts_one_started também bloquearia).
-  SELECT id, op_kind, idempotency_key, auth_snapshot, attempt_no
-    INTO v_existing
+  -- r3-b.3.4.4 item 2: serialização global determinística por
+  -- idempotency_key (após o lock da op-pai, antes da leitura do índice).
+  -- Duas ops-pai concorrentes usando a mesma chave são serializadas; a
+  -- perdedora encontra o registro persistido e aborta com
+  -- idempotency_payload_conflict, sem erro bruto de unique index.
+  IF _idempotency_key IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(738002, hashtext(_idempotency_key));
+  END IF;
+
+  -- r3-b.3.4.4 item 3: validação do estado da ÚLTIMA attempt.
+  SELECT id, op_kind, idempotency_key, auth_snapshot, attempt_no, state
+    INTO v_last
     FROM public.user_op_attempts
    WHERE parent_table = _parent_table
      AND parent_op_id = _parent_op_id
-     AND state = 'started'
    ORDER BY attempt_no DESC
    LIMIT 1;
+
   IF FOUND THEN
-    IF v_existing.op_kind = _kind
-       AND v_existing.idempotency_key IS NOT DISTINCT FROM _idempotency_key
-       AND v_existing.auth_snapshot IS NOT DISTINCT FROM _snapshot THEN
-      RETURN jsonb_build_object('ok', true, 'replayed', true,
-                                'attempt_id', v_existing.id,
-                                'attempt_no', v_existing.attempt_no);
+    IF v_last.state = 'started' THEN
+      -- r3-b.3.4.3 item 4 + r3-b.3.4.4 item 3: nenhuma segunda linha
+      -- started coexiste. Replay se o payload casar; senão,
+      -- attempt_already_open.
+      IF v_last.op_kind = _kind
+         AND v_last.idempotency_key IS NOT DISTINCT FROM _idempotency_key
+         AND v_last.auth_snapshot IS NOT DISTINCT FROM _snapshot THEN
+        RETURN jsonb_build_object('ok', true, 'replayed', true,
+                                  'attempt_id', v_last.id,
+                                  'attempt_no', v_last.attempt_no,
+                                  'attempt_state', v_last.state);
+      END IF;
+      RAISE EXCEPTION 'attempt_already_open: attempt_id=% attempt_no=%',
+        v_last.id, v_last.attempt_no;
+    ELSIF v_last.state = 'confirmed' THEN
+      -- r3-b.3.4.4 item 3: attempt já confirmada. Se o parent também está
+      -- confirmed, aborta com attempt_already_confirmed. Se o parent
+      -- continua 'started', há drift real (parent_state_inconsistent).
+      IF v_parent_state = 'confirmed' THEN
+        RAISE EXCEPTION 'attempt_already_confirmed: attempt_id=% attempt_no=%',
+          v_last.id, v_last.attempt_no;
+      END IF;
+      RAISE EXCEPTION 'parent_state_inconsistent: attempt_id=% attempt_state=confirmed parent_state=%',
+        v_last.id, v_parent_state;
     END IF;
-    RAISE EXCEPTION 'attempt_already_open: attempt_id=% attempt_no=%',
-      v_existing.id, v_existing.attempt_no;
+    -- v_last.state IN ('failed','abandoned') → prossegue para nova attempt.
   END IF;
 
-  -- r3-b.3.4.3 item 2: replay idempotente DEPOIS do lock. Chave existente
-  -- deve casar parent_table, parent_op_id, op_kind e snapshot. Divergência
-  -- em qualquer campo dispara idempotency_payload_conflict.
+  -- r3-b.3.4.3 item 2: replay idempotente DEPOIS do lock/advisory. Chave
+  -- existente deve casar parent_table, parent_op_id, op_kind e snapshot.
+  -- Divergência em qualquer campo dispara idempotency_payload_conflict.
   IF _idempotency_key IS NOT NULL THEN
     SELECT id, parent_table, parent_op_id, op_kind, auth_snapshot, attempt_no, state
       INTO v_existing
@@ -2591,21 +2677,47 @@ BEGIN
   SELECT COALESCE(MAX(attempt_no), 0) + 1 INTO v_attempt_no
     FROM public.user_op_attempts
    WHERE parent_table = _parent_table AND parent_op_id = _parent_op_id;
-  INSERT INTO public.user_op_attempts(
-    parent_table, parent_op_id, attempt_no, state, op_kind,
-    idempotency_key, auth_snapshot
-  ) VALUES (
-    _parent_table, _parent_op_id, v_attempt_no, 'started', _kind,
-    _idempotency_key, _snapshot
-  ) RETURNING id INTO v_attempt_id;
 
-  -- r3-b.3.4.2 item 5: persistir current_attempt_id nas ops-pai que expõem
-  -- a coluna (user_status_change_ops e user_auth_pending_ops).
-  IF _parent_table IN ('user_status_change_ops','user_auth_pending_ops') THEN
-    EXECUTE format(
-      'UPDATE public.%I SET current_attempt_id = $1 WHERE id = $2',
-      _parent_table
-    ) USING v_attempt_id, _parent_op_id;
+  -- r3-b.3.4.4 item 2: tolerância a unique_violation da chave
+  -- idempotente. Se ocorrer (dupla corrida), releitura + validação
+  -- retornam idempotency_payload_conflict, jamais o erro bruto.
+  BEGIN
+    INSERT INTO public.user_op_attempts(
+      parent_table, parent_op_id, attempt_no, state, op_kind,
+      idempotency_key, auth_snapshot
+    ) VALUES (
+      _parent_table, _parent_op_id, v_attempt_no, 'started', _kind,
+      _idempotency_key, _snapshot
+    ) RETURNING id INTO v_attempt_id;
+  EXCEPTION WHEN unique_violation THEN
+    SELECT id, parent_table, parent_op_id, op_kind, auth_snapshot, attempt_no, state
+      INTO v_existing
+      FROM public.user_op_attempts
+     WHERE idempotency_key = _idempotency_key
+     LIMIT 1;
+    IF NOT FOUND THEN
+      RAISE;
+    END IF;
+    IF v_existing.parent_table <> _parent_table
+       OR v_existing.parent_op_id <> _parent_op_id
+       OR v_existing.op_kind <> _kind
+       OR v_existing.auth_snapshot IS DISTINCT FROM _snapshot THEN
+      RAISE EXCEPTION 'idempotency_payload_conflict: key=% attempt_id=%',
+        _idempotency_key, v_existing.id;
+    END IF;
+    RETURN jsonb_build_object('ok', true, 'replayed', true,
+                              'attempt_id', v_existing.id,
+                              'attempt_no', v_existing.attempt_no,
+                              'attempt_state', v_existing.state);
+  END;
+
+  -- r3-b.3.4.2 item 5: persistir current_attempt_id na op-pai que expõe
+  -- a coluna. `user_status_change_ops` sai da whitelist (item 1); resta
+  -- `user_auth_pending_ops`.
+  IF _parent_table = 'user_auth_pending_ops' THEN
+    UPDATE public.user_auth_pending_ops
+       SET current_attempt_id = v_attempt_id
+     WHERE id = _parent_op_id;
   END IF;
 
   RETURN jsonb_build_object('ok', true, 'attempt_id', v_attempt_id,
@@ -3488,7 +3600,69 @@ BEGIN
     RAISE EXCEPTION 'r3-b.3.4.3: rpc_admin_user_attempt_open sem regras de estado por parent_table / replay pós-lock / conflitos (itens 1, 2, 4)';
   END IF;
 
-  RAISE NOTICE 'r3-b.3.4.3 verification checks executed (fatia intermediária; r3-c/r3-d pendentes)';
+  -- r3-b.3.4.4 item 1: rpc_admin_user_attempt_open deve validar op_kind
+  -- contra a operação-pai (attempt_kind_mismatch) e ter removido
+  -- user_status_change_ops da whitelist. Verificação pelo prosrc.
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='public' AND p.proname='rpc_admin_user_attempt_open'
+       AND p.prosrc ILIKE '%attempt_kind_mismatch%'
+       AND p.prosrc ILIKE '%''invite''%'
+       AND p.prosrc ILIKE '%''reconcile''%'
+       AND p.prosrc ILIKE '%''access_link''%'
+       AND p.prosrc NOT ILIKE '%''user_status_change_ops''%'
+  ) THEN
+    RAISE EXCEPTION 'r3-b.3.4.4: rpc_admin_user_attempt_open sem validação de op_kind ou com user_status_change_ops ainda na whitelist (item 1)';
+  END IF;
+
+  -- r3-b.3.4.4 item 2: serialização global por idempotency_key via
+  -- pg_advisory_xact_lock(738002, hashtext(...)) e tolerância a
+  -- unique_violation com releitura → idempotency_payload_conflict.
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='public' AND p.proname='rpc_admin_user_attempt_open'
+       AND p.prosrc ILIKE '%pg_advisory_xact_lock(738002%'
+       AND p.prosrc ILIKE '%hashtext(_idempotency_key)%'
+       AND p.prosrc ILIKE '%unique_violation%'
+  ) THEN
+    RAISE EXCEPTION 'r3-b.3.4.4: rpc_admin_user_attempt_open sem advisory lock global / tolerância a unique_violation (item 2)';
+  END IF;
+
+  -- r3-b.3.4.4 item 3: validação do estado da ÚLTIMA attempt
+  -- (attempt_already_confirmed / parent_state_inconsistent).
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='public' AND p.proname='rpc_admin_user_attempt_open'
+       AND p.prosrc ILIKE '%attempt_already_confirmed%'
+       AND p.prosrc ILIKE '%parent_state_inconsistent%'
+  ) THEN
+    RAISE EXCEPTION 'r3-b.3.4.4: rpc_admin_user_attempt_open sem validação da última attempt confirmed (item 3)';
+  END IF;
+
+  -- r3-b.3.4.4 item 4: C2/C4 devem priorizar stale_attempt sobre
+  -- parent_terminal. Verifica que a comparação por current_attempt_id
+  -- aparece ANTES do bloco parent_terminal no prosrc.
+  DECLARE
+    v_src TEXT;
+    v_pos_stale INT;
+    v_pos_parent INT;
+  BEGIN
+    FOR v_src IN
+      SELECT p.prosrc FROM pg_proc p
+        JOIN pg_namespace n ON n.oid=p.pronamespace
+       WHERE n.nspname='public'
+         AND p.proname IN ('rpc_admin_user_disable_fail','rpc_admin_user_reactivate_fail')
+    LOOP
+      v_pos_stale  := position('current_attempt_id IS DISTINCT FROM _attempt_id' in v_src);
+      v_pos_parent := position('parent_terminal' in v_src);
+      IF v_pos_stale = 0 OR v_pos_parent = 0 OR v_pos_stale > v_pos_parent THEN
+        RAISE EXCEPTION 'r3-b.3.4.4: C2/C4 sem prioridade stale_attempt > parent_terminal (item 4)';
+      END IF;
+    END LOOP;
+  END;
+
+  RAISE NOTICE 'r3-b.3.4.4 verification checks executed (fatia intermediária; r3-c/r3-d pendentes)';
+
 
   -- Bloqueio explícito e intencional de pacote parcial. §R é o ÚLTIMO bloco
   -- executável desta migration. Nenhum DDL, função ou correção pode aparecer
@@ -3497,7 +3671,7 @@ BEGIN
 END
 $r$;
 
--- Fim de admin-users-migration-v18.sql (r3-b.3.4.3)
+-- Fim de admin-users-migration-v18.sql (r3-b.3.4.4)
 
 
 
