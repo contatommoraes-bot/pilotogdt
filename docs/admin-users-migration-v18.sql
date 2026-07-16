@@ -522,7 +522,10 @@ CREATE OR REPLACE FUNCTION admin_internal.user_op_attempts_parent_guard()
 RETURNS TRIGGER LANGUAGE plpgsql AS $$
 DECLARE v_exists BOOLEAN;
 BEGIN
+  -- r3-b.2.1 item 2: 'user_invitation_requests' incluído na whitelist do guard.
+  -- A reserva vive em admin_internal.user_invitation_requests; nunca em public.
   IF NEW.parent_table NOT IN (
+    'user_invitation_requests',
     'user_status_change_ops','user_auth_pending_ops','user_access_link_ops',
     'invitation_reconcile_ops'
   ) THEN
@@ -531,12 +534,25 @@ BEGIN
   IF NEW.parent_op_id IS NULL THEN
     RAISE EXCEPTION 'user_op_attempts: parent_op_id não pode ser NULL';
   END IF;
-  IF NEW.parent_table = 'invitation_reconcile_ops' THEN
-    EXECUTE format('SELECT EXISTS(SELECT 1 FROM admin_internal.%I WHERE id = $1)', NEW.parent_table)
-      INTO v_exists USING NEW.parent_op_id;
+  -- r3-b.2.1: resolução de schema explícita. As tabelas de reserva/reconcile
+  -- ficam em admin_internal; as demais ops-pai em public. Nunca inverter.
+  IF NEW.parent_table IN (
+    'user_invitation_requests',
+    'invitation_reconcile_ops'
+  ) THEN
+    EXECUTE format(
+      'SELECT EXISTS(SELECT 1 FROM admin_internal.%I WHERE id = $1)',
+      NEW.parent_table
+    )
+    INTO v_exists
+    USING NEW.parent_op_id;
   ELSE
-    EXECUTE format('SELECT EXISTS(SELECT 1 FROM public.%I WHERE id = $1)', NEW.parent_table)
-      INTO v_exists USING NEW.parent_op_id;
+    EXECUTE format(
+      'SELECT EXISTS(SELECT 1 FROM public.%I WHERE id = $1)',
+      NEW.parent_table
+    )
+    INTO v_exists
+    USING NEW.parent_op_id;
   END IF;
   IF NOT v_exists THEN
     RAISE EXCEPTION 'user_op_attempts: parent_op_id % ausente em %', NEW.parent_op_id, NEW.parent_table;
