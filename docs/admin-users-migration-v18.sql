@@ -1164,15 +1164,21 @@ SET search_path = pg_catalog, public, admin_internal, pg_temp
 AS $$
 DECLARE
   v_actor UUID; v_target_user UUID; v_target_email CITEXT;
-  v_op_id UUID; v_previous_op_id UUID;
+  v_op_id UUID; v_previous_op_id UUID; v_status TEXT;
 BEGIN
   PERFORM admin_internal.check_admin_active();
   v_actor := admin_internal.current_profile_id();
   IF _reason IS NULL OR btrim(_reason)='' THEN RAISE EXCEPTION 'reason_required'; END IF;
-  -- r3-b.3.3 item 5: email do alvo para retorno padronizado.
-  SELECT auth_user_id, email INTO v_target_user, v_target_email
+  -- r3-b.3.3 item 5 + r3-b.3.4 item 6: valida vínculo, e-mail e status
+  -- corrente. Reactivate é assimétrico — NÃO altera user_profiles.status
+  -- aqui; só a conclusão service_role (C3) flipará para 'active' após
+  -- verificar o unban real em auth.users.
+  SELECT auth_user_id, email, status INTO v_target_user, v_target_email, v_status
     FROM public.user_profiles WHERE id = _target_profile_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'not_found'; END IF;
+  IF v_status <> 'disabled' THEN
+    RAISE EXCEPTION 'reactivate_requires_disabled_status: current=%', v_status;
+  END IF;
 
   -- r3-b.3.3 item 5: op anterior de mesma natureza (nullable).
   SELECT id INTO v_previous_op_id
@@ -1181,14 +1187,14 @@ BEGIN
    ORDER BY created_at DESC LIMIT 1;
 
   INSERT INTO public.user_auth_pending_ops(
-    target_profile_id, target_user_id, actor_profile_id, op_kind
-  ) VALUES (_target_profile_id, v_target_user, v_actor, 'reactivate')
+    target_profile_id, target_user_id, actor_profile_id, actor_user_id, op_kind
+  ) VALUES (_target_profile_id, v_target_user, v_actor, auth.uid(), 'reactivate')
   RETURNING id INTO v_op_id;
   PERFORM admin_internal.mark_mutation_source();
   INSERT INTO public.user_audit_log(action, actor_user_id, actor_profile_id, target_profile_id, envelope)
   VALUES ('user_reactivate_requested', auth.uid(), v_actor, _target_profile_id,
-    jsonb_build_object('reason',_reason,'before',NULL,
-      'after',jsonb_build_object('op_id',v_op_id,'previous_op_id',v_previous_op_id),
+    jsonb_build_object('reason',_reason,'before',jsonb_build_object('status','disabled'),
+      'after',jsonb_build_object('op_id',v_op_id,'previous_op_id',v_previous_op_id,'status','disabled'),
       'changed_fields', ARRAY['auth_pending_ops']::text[]));
   -- r3-b.3.3 item 5: contrato uniforme.
   RETURN jsonb_build_object(
