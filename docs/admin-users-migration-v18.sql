@@ -2746,10 +2746,15 @@ BEGIN
     RAISE EXCEPTION 'r3-a: user_roles ainda concede DELETE a % roles (S4)', v_count;
   END IF;
 
-  RAISE NOTICE 'r3-b verification passed (fatia intermediária; r3-c/r3-d pendentes)';
+  RAISE NOTICE 'r3-b.3.1 verification checks executed (fatia intermediária; r3-c/r3-d pendentes)';
+
+  -- Bloqueio explícito e intencional de pacote parcial. §R é o ÚLTIMO bloco
+  -- executável desta migration. Nenhum DDL, função ou correção pode aparecer
+  -- depois deste RAISE. Só será removido no pacote final candidato (r3-d).
+  RAISE EXCEPTION 'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';
 END
 $r$;
 
--- Fim de admin-users-migration-v18.sql (r3-b)
+-- Fim de admin-users-migration-v18.sql (r3-b.3.1)
 
 
