@@ -3671,7 +3671,7 @@ BEGIN
 END
 $r$;
 
--- Fim de admin-users-migration-v18.sql (r3-b.3.4.3)
+-- Fim de admin-users-migration-v18.sql (r3-b.3.4.4)
 
 
 
