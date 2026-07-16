@@ -3310,7 +3310,54 @@ BEGIN
     RAISE EXCEPTION 'r3-b.3.4: user_access_link_ops sem coluna actor_user_id (item 9)';
   END IF;
 
-  RAISE NOTICE 'r3-b.3.4 verification checks executed (fatia intermediária; r3-c/r3-d pendentes)';
+  -- r3-b.3.4.2 item 5: colunas current_attempt_id presentes nas ops-pai
+  -- que sustentam A6/A7 + C1..C4.
+  IF NOT EXISTS(SELECT 1 FROM information_schema.columns
+                 WHERE table_schema='public' AND table_name='user_auth_pending_ops'
+                   AND column_name='current_attempt_id') THEN
+    RAISE EXCEPTION 'r3-b.3.4.2: user_auth_pending_ops sem coluna current_attempt_id (item 5)';
+  END IF;
+  IF NOT EXISTS(SELECT 1 FROM information_schema.columns
+                 WHERE table_schema='public' AND table_name='user_status_change_ops'
+                   AND column_name='current_attempt_id') THEN
+    RAISE EXCEPTION 'r3-b.3.4.2: user_status_change_ops sem coluna current_attempt_id (item 5)';
+  END IF;
+
+  -- r3-b.3.4.2 itens 1 e 5: corpo de rpc_admin_user_attempt_open deve
+  -- (a) travar a op-pai com FOR UPDATE antes de calcular attempt_no e
+  -- (b) atualizar current_attempt_id nas ops-pai relevantes.
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='public' AND p.proname='rpc_admin_user_attempt_open'
+       AND p.prosrc ILIKE '%FOR UPDATE%'
+       AND p.prosrc ILIKE '%current_attempt_id%'
+       AND p.prosrc ILIKE '%parent_terminal%'
+  ) THEN
+    RAISE EXCEPTION 'r3-b.3.4.2: rpc_admin_user_attempt_open sem serialização/current_attempt_id (itens 1 e 5)';
+  END IF;
+
+  -- r3-b.3.4.2 itens 2, 3 e 5: C1..C4 devem conter tratamento de
+  -- auth_user_not_found (C1/C3), attempt_not_confirmable (C1/C3),
+  -- parent_terminal (C2/C4) e comparação por current_attempt_id.
+  PERFORM 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+   WHERE n.nspname='public'
+     AND p.proname IN ('rpc_admin_user_disable_confirm','rpc_admin_user_reactivate_confirm')
+     AND p.prosrc ILIKE '%auth_user_not_found%'
+     AND p.prosrc ILIKE '%attempt_not_confirmable%'
+     AND p.prosrc ILIKE '%current_attempt_id%';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'r3-b.3.4.2: C1/C3 sem auth_user_not_found/attempt_not_confirmable/current_attempt_id (itens 2, 3, 5)';
+  END IF;
+  PERFORM 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+   WHERE n.nspname='public'
+     AND p.proname IN ('rpc_admin_user_disable_fail','rpc_admin_user_reactivate_fail')
+     AND p.prosrc ILIKE '%parent_terminal%'
+     AND p.prosrc ILIKE '%current_attempt_id%';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'r3-b.3.4.2: C2/C4 sem defesa parent_terminal/current_attempt_id (itens 4, 5)';
+  END IF;
+
+  RAISE NOTICE 'r3-b.3.4.2 verification checks executed (fatia intermediária; r3-c/r3-d pendentes)';
 
   -- Bloqueio explícito e intencional de pacote parcial. §R é o ÚLTIMO bloco
   -- executável desta migration. Nenhum DDL, função ou correção pode aparecer
