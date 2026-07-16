@@ -1,9 +1,37 @@
-# admin-users-test-plan-v18.md (fatia r3-b.2)
+# admin-users-test-plan-v18.md (fatia r3-b.2.1)
 
-Plano de testes reduzido ao escopo r3-a.1 + delta r3-b/r3-b.1/r3-b.2. Os
-testes T1–T13 completos do v18 ficam retidos para r3-d; aqui listamos
+Plano de testes reduzido ao escopo r3-a.1 + delta r3-b/r3-b.1/r3-b.2/r3-b.2.1.
+Os testes T1–T13 completos do v18 ficam retidos para r3-d; aqui listamos
 apenas o que as fatias introduzem ou modificam no comportamento verificável
 do SQL/TS. Nada é executado.
+
+## R3B21-T2 — Parent guard resolve schema por tabela (item 2 do r3-b.2.1)
+
+- `admin_internal.user_op_attempts_parent_guard()` inclui
+  `'user_invitation_requests'` na whitelist. Inserir attempt com esse
+  `parent_table` e um `parent_op_id` existente em
+  `admin_internal.user_invitation_requests` completa com sucesso.
+- Inserir com `parent_table='user_invitation_requests'` e um UUID
+  inexistente em `admin_internal.user_invitation_requests` aborta com
+  `user_op_attempts: parent_op_id % ausente em user_invitation_requests`.
+  A verificação NÃO consulta `public.user_invitation_requests` (essa
+  relação não existe; qualquer referência ao schema `public` para essa
+  tabela é bug de guard).
+- Inserir com `parent_table='invitation_reconcile_ops'` resolve em
+  `admin_internal.%I`; inserir com `parent_table` em
+  `('user_status_change_ops','user_auth_pending_ops','user_access_link_ops')`
+  resolve em `public.%I`. Nenhuma inversão de schema é permitida.
+- Inserir com `parent_table` fora da whitelist (por exemplo
+  `'user_profiles'`) aborta com
+  `user_op_attempts: parent_table % não é whitelisted`.
+- Fluxo de convite: `rpc_admin_user_attempt_open('user_invitation_requests',
+  <reservation_id>, 'invite', ...)` retorna `ok:true, attempt_no=1`, o
+  que permite ao TS prosseguir até o ponto em que
+  `auth.admin.inviteUserByEmail` poderia ser chamado. Regressão do
+  r3-b.2 (a chamada não pode voltar a abortar em
+  `invalid_parent_table`).
+
+
 
 ## R3B2-T1 — Attempt open/close usa colunas reais (item 1 do r3-b.2)
 
