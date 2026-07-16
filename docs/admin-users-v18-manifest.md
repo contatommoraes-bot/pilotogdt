@@ -1,10 +1,11 @@
-# admin-users-v18-manifest.md (revisão r3-b.3.3.1)
+# admin-users-v18-manifest.md (revisão r3-b.3.3.2)
 
-Pacote documental v18-r3-b.3.3.1. **Inerte**. Nenhum arquivo fora de
+Pacote documental v18-r3-b.3.3.2. **Inerte**. Nenhum arquivo fora de
 `docs/` foi modificado. Nenhum SQL foi executado. Nenhuma migration
 real foi criada em `supabase/migrations/`. **Não candidata à aprovação
 final**: `§R` termina com `RAISE EXCEPTION 'PACOTE PARCIAL: execução
 proibida até conclusão de r3-c/r3-d'` como último statement executável.
+
 
 ## Aviso — versão única da verdade
 
@@ -30,9 +31,11 @@ para essas seções.
 | r3-b.3.1 | 4: `migration-v18.sql`, `server-functions-v18.ts`, `v18-manifest.md`, `v18-manifest.sha256` | 15 | Remoção do §S3B3; ordem final; deduplicação TS `adminUserAccessLinkReissue`. |
 | r3-b.3.2 | **3**: `server-functions-v18.ts`, `v18-manifest.md`, `v18-manifest.sha256` | 16 | Correção: `admin-users-migration-v18.sql` permaneceu **byte a byte** idêntico ao r3-b.3.1. Itens 3 e 4 aplicados no TS. |
 | r3-b.3.3 | 3: `migration-v18.sql`, `v18-manifest.md`, `v18-manifest.sha256` | 16 | Item 5 (retornos padronizados) aplicado in-place nas RPCs A1/A2/A3/A6/A7/A8/A16/A18; limpeza do manifesto para versão única da verdade; TS inalterado. |
-| r3-b.3.3.1 (esta) | 3: `migration-v18.sql`, `v18-manifest.md`, `v18-manifest.sha256` | 16 | Item 5 — correção mínima do replay idempotente em A1/A8/A16: carrega row persistida completa, valida identidade do payload, deriva retorno exclusivamente do persistido (incluindo `previous_op_id` via nova coluna `supersedes_id` em `user_access_link_ops`/`user_auth_pending_ops`), rejeita com `idempotency_payload_conflict` se a chave existir com payload diferente ou (A16) em outro `op_kind`. TS inalterado. |
+| r3-b.3.3.1 | 3: `migration-v18.sql`, `v18-manifest.md`, `v18-manifest.sha256` | 16 | Item 5 — correção mínima do replay idempotente em A1/A8/A16: carrega row persistida completa, valida identidade do payload, deriva retorno exclusivamente do persistido (incluindo `previous_op_id` via nova coluna `supersedes_id` em `user_access_link_ops`/`user_auth_pending_ops`), rejeita com `idempotency_payload_conflict` se a chave existir com payload diferente ou (A16) em outro `op_kind`. TS inalterado. |
+| r3-b.3.3.2 (esta) | 4: `migration-v18.sql`, `test-plan-v18.md`, `v18-manifest.md`, `v18-manifest.sha256` | 15 | Item 5 — correções mínimas obrigatórias: (1) preflight bloqueante + `UNIQUE INDEX uq_access_link_idem` em `public.user_access_link_ops(idempotency_key)`; (2) `pg_advisory_xact_lock` determinístico por chave em A1/A8/A16 antes do primeiro `SELECT` — replay concorrente converge para o mesmo ID e envelope, sem `unique_violation`; (3) comparação estendida do payload no replay (A1: `reason`, `requested_by_user_id`, `requested_by`; A8/A16: `reason`, `actor_profile_id`, `actor_user_id`, `link_kind`/`op_kind`); (4) colunas `reason TEXT` e `target_email_snapshot CITEXT` em `user_access_link_ops` e `user_auth_pending_ops`, persistidas na criação e devolvidas no replay — nunca reconsulta e-mail atual; (5) validação `user_profiles.auth_user_id = op.target_user_id` no replay de A8/A16, com `target_auth_binding_changed` em caso de divergência; (6) testes bloqueantes de item 5 registrados no `admin-users-test-plan-v18.md`. TS **inalterado**. |
 
-## Tabela autoritativa de status (r3-b.3.3.1)
+## Tabela autoritativa de status (r3-b.3.3.2)
+
 
 Fonte da verdade. Substitui todas as afirmações em seções históricas.
 
@@ -40,7 +43,7 @@ Fonte da verdade. Substitui todas as afirmações em seções históricas.
 |---|---|---|---|
 | 3 | `assign/unassign_technician` usam `_target_profile_id` | **concluído** (r3-b.3) | `admin-users-server-functions-v18.ts`: handlers `adminUserAssignTechnician`/`adminUserUnassignTechnician` + linha `RPC_CONTRACT_MATRIX`. |
 | 4 | `rpc_admin_user_ambiguous_metadata_flag` usa `_invitation_id`, `_auth_user_id`, `_raw_metadata`, `_kind` | **concluído** (r3-b.3.2) | `admin-users-server-functions-v18.ts`: catch do handler de password_reset + linha `RPC_CONTRACT_MATRIX`. |
-| 5 | Retornos padronizados (`invitation_id`, `target_user_id`, `target_email`, `previous_op_id`) + replay idempotente exato | **parcial — caminhos novos padronizados; replay idempotente pendente** (r3-b.3.3.1 corrigiu A1/A8/A16, mas restam confirmar A18 e demais consumidoras TS; item 15 alinha `target_email` vs `email` esperado pela consumidora de A18) | `admin-users-migration-v18.sql`: §F.A1 `rpc_admin_user_invite_reserve` (replay valida `email`/`full_name`/`requested_role`/`confirm_admin_change`, retorna `v_existing.supersedes_id`); §F.A8 `rpc_admin_user_access_link_start` (replay valida `target_profile_id`/`link_kind`, persiste `supersedes_id` no INSERT); §F.A16 `rpc_admin_user_password_reset_start` (replay exige `op_kind='password_reset'` e mesmo alvo, persiste `supersedes_id`); §C.6/§C.8 nova coluna `supersedes_id` em `user_auth_pending_ops` e `user_access_link_ops`; demais RPCs A2/A3/A6/A7/A18 mantêm retorno padronizado do r3-b.3.3. |
+| 5 | Retornos padronizados (`invitation_id`, `target_user_id`, `target_email`, `previous_op_id`) + replay idempotente exato | **parcial — SQL endurecido em r3-b.3.3.2 (unicidade real; advisory lock; payload estendido: reason/ator/tipo; `target_email_snapshot`; validação profile × Auth). Conclusão só após: (a) execução dos probes listados em `admin-users-test-plan-v18.md` §Item 5; (b) alinhamento TS ↔ envelope, incluindo A18 (`target_email` vs `email`) — reservado ao item 15.** | `admin-users-migration-v18.sql`: §C.6/§C.8 colunas `supersedes_id`, `reason`, `target_email_snapshot` + preflight/`uq_access_link_idem`; §F.A1/A8/A16 replay com `pg_advisory_xact_lock`, comparação estendida e binding-check. |
 | 6 | Assimetria disable/reactivate real dentro de A6/A7 (banco→disabled na RPC; Auth ban depois; Auth unban primeiro no reactivate; banco→active só na conclusão) | **aberto** | §F A6/A7 + §G C1..C4. |
 | 7 | Conclusão transacional como RPC C pública (substitui `post_invite_start` no inventário sem alterar o total 38) | **aberto** | §G nova RPC C + §Q dicionários service_role + §R lista de 38. |
 | 8 | Retry via `attempt_open` reabrindo attempt na mesma op-pai quando último em `failed/abandoned`, preservando `attempt_no`; sem coluna `reason`, sem estado `timeout` | **aberto** | §C.13 corpo real. |
@@ -132,9 +135,62 @@ Correções mínimas aplicadas in-place no SQL, sem tocar o TypeScript:
 A6/A7 (disable/reactivate) não expõem `_idempotency_key` no r3-b.3.3
 e portanto não têm caminho de replay a corrigir nesta fatia.
 
-Testes formais do item 5 (contrato de replay idempotente) permanecem
-reservados ao arquivo `admin-users-test-plan-v18.md` em fatia posterior;
-esta correção mínima não os adicionou.
+Testes formais do item 5 (contrato de replay idempotente) foram
+introduzidos em r3-b.3.3.2 no `admin-users-test-plan-v18.md`; ver
+seção "Item 5 — probes bloqueantes (r3-b.3.3.2)".
+
+## Item 5 — correção r3-b.3.3.2 (esta fatia)
+
+Endurecimento mínimo aplicado in-place no SQL, **sem** tocar o TypeScript
+e **sem** apêndice após o §R.
+
+1. **Unicidade real da chave em access-link (item 1)**. Preflight
+   bloqueante lista IDs duplicados de `idempotency_key` em
+   `public.user_access_link_ops`; se houver duplicidade, aborta com
+   `RAISE EXCEPTION` listando os IDs. Somente em base limpa é criado
+   `CREATE UNIQUE INDEX IF NOT EXISTS uq_access_link_idem …
+   WHERE idempotency_key IS NOT NULL`. Nenhuma linha é escolhida
+   arbitrariamente.
+2. **Concorrência idempotente (item 2)**. A1/A8/A16 executam
+   `pg_advisory_xact_lock(hashtextextended('<rpc>:' || _idempotency_key, 0))`
+   **antes** do primeiro `SELECT` do bloco de replay. Duas chamadas
+   concorrentes com a mesma chave e mesmo payload convergem para o
+   mesmo `invitation_id`/`op_id` e o mesmo envelope. Uma chamada
+   jamais termina apenas em `unique_violation` — a segunda espera o
+   lock, encontra a op persistida e retorna via replay.
+3. **Payload estendido (item 3)**. A1 compara adicionalmente
+   `reason`, `requested_by_user_id` (`auth.uid()`) e `requested_by`
+   (perfil ator). A8/A16 persistem e comparam `reason`,
+   `actor_profile_id`, `actor_user_id`, `target_profile_id`,
+   `target_user_id` e o tipo (`link_kind`/`op_kind`). Divergência em
+   qualquer campo → `idempotency_payload_conflict`.
+4. **Snapshot inequívoco do e-mail (item 4)**. Colunas
+   `target_email_snapshot CITEXT` em `public.user_access_link_ops` e
+   `public.user_auth_pending_ops` são preenchidas na criação (A8/A16)
+   a partir de `user_profiles.email`. O replay retorna
+   `target_email_snapshot`; **não** reconsulta o e-mail atual. Para
+   linhas legadas sem snapshot, o replay bloqueia com
+   `target_email_snapshot_missing` (backfill inequívoco só quando o
+   par `(target_profile_id, target_user_id)` for único; do contrário,
+   intervenção manual auditada).
+5. **Validação profile × Auth (item 5)**. No replay de A8/A16,
+   confirma `user_profiles.auth_user_id = op.target_user_id`;
+   divergência → `target_auth_binding_changed`. Nunca devolve
+   `target_user_id` antigo junto a informações atuais de outro
+   vínculo.
+6. **Testes bloqueantes (item 6)**. Registrados no
+   `admin-users-test-plan-v18.md` §Item 5 — cobrem replay idêntico,
+   payload divergente, reason divergente, ator divergente, alvo
+   divergente, `op_kind` divergente, concorrência simultânea,
+   alteração posterior de e-mail (snapshot preservado), alteração
+   do vínculo Auth (rejeitado) e preservação exata de
+   `previous_op_id` e `target_email_snapshot`.
+
+Item 5 permanece **parcial** até esses probes passarem e o
+alinhamento TS ↔ envelope (item 15) fechar a diferença
+`target_email` vs `email` esperada pela consumidora de A18.
+
+
 
 ## Bloqueio §R
 
@@ -145,15 +201,15 @@ RAISE EXCEPTION
   'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';
 ```
 
-## Arquivos do ZIP r3-b.3.3.1 (19 arquivos)
+## Arquivos do ZIP r3-b.3.3.2 (19 arquivos)
 
-| Arquivo | Alterado em r3-b.3.3.1? |
+| Arquivo | Alterado em r3-b.3.3.2? |
 |---|---|
 | admin-users-v18-plan.md | não |
-| admin-users-migration-v18.sql | **sim** (replay A1/A8/A16 + coluna `supersedes_id`) |
+| admin-users-migration-v18.sql | **sim** (unicidade + advisory lock + payload estendido + snapshot + binding check em A1/A8/A16) |
 | admin-users-server-functions-v18.md | não |
 | admin-users-server-functions-v18.ts | não |
-| admin-users-test-plan-v18.md | não |
+| admin-users-test-plan-v18.md | **sim** (probes bloqueantes de item 5) |
 | admin-users-acl-snapshot-v18.md | não |
 | admin-users-policies-snapshot-v18.md | não |
 | admin-users-audit-registry-preview-v18.md | não |
@@ -170,6 +226,7 @@ RAISE EXCEPTION
 | admin-users-unique-index-strategy-v18.md | não |
 
 Total: 19 arquivos.
+
 
 ---
 

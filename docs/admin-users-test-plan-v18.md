@@ -479,3 +479,82 @@ Fim.
   é falha.
 
 Fim r3-b.3.
+
+## Item 5 — probes bloqueantes (r3-b.3.3.2)
+
+Probes obrigatórios para promover o item 5 de "parcial" para "concluído".
+Todos executam contra as RPCs A1 (`rpc_admin_user_invite_reserve`),
+A8 (`rpc_admin_user_access_link_start`) e A16
+(`rpc_admin_user_password_reset_start`). Falha em qualquer probe é
+bloqueante — o item 5 permanece parcial até 100% verde.
+
+### R3B332-T1 — replay idêntico
+- Duas chamadas seriais com a mesma `_idempotency_key` e o mesmo payload
+  retornam o mesmo `invitation_id`/`op_id`, o mesmo `target_email`
+  (do persistido/`target_email_snapshot`) e o mesmo `previous_op_id`.
+- Somente a primeira gera linha nova; a segunda vem marcada `replayed=true`.
+
+### R3B332-T2 — payload divergente
+- Mesma chave, campo qualquer do payload diferente → `idempotency_payload_conflict`.
+- Cobrir: A1 (`email`, `full_name`, `requested_role`, `confirm_admin_change`);
+  A8 (`target_profile_id`, `link_kind`); A16 (`target_profile_id`).
+
+### R3B332-T3 — reason divergente
+- Mesma chave + payload igual + `reason` diferente → `idempotency_payload_conflict`
+  em A1, A8 e A16.
+
+### R3B332-T4 — ator divergente
+- Mesma chave, mesmo payload, executada por outro admin autenticado →
+  `idempotency_payload_conflict`. Cobrir A1 (`requested_by_user_id`/`requested_by`)
+  e A8/A16 (`actor_user_id`/`actor_profile_id`).
+
+### R3B332-T5 — alvo divergente
+- Mesma chave usada para outro `target_profile_id` (A8/A16) →
+  `idempotency_payload_conflict`.
+
+### R3B332-T6 — `op_kind`/`link_kind` divergente
+- A8: mesma chave com outro `link_kind` → `idempotency_payload_conflict`.
+- A16: chave já registrada em `op_kind='disable'` (ou `reactivate`) →
+  `idempotency_payload_conflict`, não silenciosamente aceita.
+
+### R3B332-T7 — concorrência simultânea
+- Duas transações abrem em paralelo com a mesma chave e mesmo payload.
+- Ambas serializam via `pg_advisory_xact_lock`: a primeira insere, a
+  segunda replay-retorna o mesmo ID e envelope.
+- Nenhuma delas termina com `unique_violation`; ambas retornam `ok=true`.
+- Repetir com payloads divergentes: uma insere, a outra recebe
+  `idempotency_payload_conflict`.
+
+### R3B332-T8 — alteração posterior de e-mail do alvo
+- Após A8/A16 iniciais, alterar `user_profiles.email`.
+- Replay com a chave original devolve o `target_email_snapshot` **original**,
+  não o e-mail atualizado.
+
+### R3B332-T9 — alteração do vínculo Auth
+- Após A8/A16 iniciais, alterar `user_profiles.auth_user_id` do alvo (ou
+  substituir por outro perfil com mesmo id).
+- Replay com a chave original rejeita com `target_auth_binding_changed`.
+
+### R3B332-T10 — preservação exata de `previous_op_id` e snapshot
+- Após A8/A16 executarem com op anterior existente (`v_previous_op_id`
+  não nulo), o replay devolve exatamente o mesmo `previous_op_id`
+  persistido em `supersedes_id`, mesmo que novas ops de mesma natureza
+  tenham sido inseridas depois.
+- `target_email_snapshot` retornado é bit-a-bit igual ao persistido.
+
+### R3B332-T11 — unicidade real da chave em access-link
+- Tentativa de `INSERT` direto de duas linhas em
+  `public.user_access_link_ops` com o mesmo `idempotency_key` falha por
+  `uq_access_link_idem` (unique_violation) — evidencia que o índice
+  único existe e bloqueia inserções fora do fluxo A8.
+- Preflight sobre base com duplicidade prévia aborta com mensagem
+  listando os IDs; nenhuma linha é removida pelo pacote.
+
+### R3B332-T12 — snapshot ausente em legado
+- Injetar uma linha simulando op legada com `target_email_snapshot IS NULL`
+  e `idempotency_key` fixo.
+- Replay dessa chave rejeita com `target_email_snapshot_missing`;
+  nunca reconstrói o retorno a partir de `user_profiles.email` atual.
+
+Cobertura completa desses 12 probes é condição necessária para marcar
+o item 5 como "concluído" na Tabela autoritativa do manifesto.
