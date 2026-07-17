@@ -462,15 +462,15 @@ RAISE EXCEPTION
 Continua sendo o último statement executável da migration. Item 6
 permanece **parcial**.
 
-## Arquivos do ZIP r3-b.3.4.5 (19 arquivos)
+## Arquivos do ZIP r3-b.3.4.5.3 (19 arquivos)
 
-| Arquivo | Alterado em r3-b.3.4.5? |
+| Arquivo | Alterado em r3-b.3.4.5.3? |
 |---|---|
 | admin-users-v18-plan.md | não |
-| admin-users-migration-v18.sql | **sim** (§C.5.1 CHECK renomeado + preflight §2.1 + identificação dinâmica §2.2 + preflights §3.1/§3.2 do índice; parent guard sem `user_status_change_ops`; `rpc_admin_user_attempt_open` reordenado com dois marcadores literais; §R com checks catalogais §4.1–§4.4) |
+| admin-users-migration-v18.sql | **sim** (§3.2 unificado em um único bloco `DO $iv$`: resolução por nome via `pg_class`+`pg_namespace` sem filtrar `indrelid`; CREATE inline quando ausente; validação catalogal completa quando presente; `CREATE UNIQUE INDEX IF NOT EXISTS` externo removido; nenhum SQLSTATE de colisão capturado) |
 | admin-users-server-functions-v18.md | não (pendência documental registrada) |
-| admin-users-server-functions-v18.ts | não (TypeScript inalterado) |
-| admin-users-test-plan-v18.md | **sim** (nova seção "Probes r3-b.3.4.5" com R3B345-T1..T3A/T3B, T4, T5, T6; R3B344-T5 atualizado no texto) |
+| admin-users-server-functions-v18.ts | não (TypeScript inalterado; hash preservado) |
+| admin-users-test-plan-v18.md | **sim** (nova subseção "Probes r3-b.3.4.5.3" com `R3B3453-T1` e `R3B3453-T2`; texto de encerramento do item 6 atualizado) |
 | admin-users-acl-snapshot-v18.md | não |
 | admin-users-policies-snapshot-v18.md | não |
 | admin-users-audit-registry-preview-v18.md | não |
