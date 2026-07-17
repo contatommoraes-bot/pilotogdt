@@ -1,12 +1,13 @@
-# Fatia corretiva r3-b.3.4.5.3 — Revisão v18 (Item 6 parcial)
 
-Pacote **exclusivamente documental**. Base = r3-b.3.4.5.2. Nenhuma execução SQL/DDL/DML, nenhuma migration real, nenhuma implementação. Nenhuma alteração em `src/` ou `supabase/migrations/`. TypeScript byte a byte inalterado — SHA-256 obrigatório `23411cdc0dc07faa31450012093c511c2c94883500e44a96a60227129cba7776`. §R permanece como último bloco executável e termina exatamente com:
+# Fatia corretiva r3-b.3.4.5.4 — Revisão v18 (Item 6 parcial)
+
+Pacote **exclusivamente documental**. Base = r3-b.3.4.5.3. Nenhuma execução SQL/DDL/DML, nenhuma migration real, nenhuma implementação. Nenhuma alteração em `src/` ou `supabase/migrations/`. TypeScript byte a byte inalterado — SHA-256 obrigatório de `docs/admin-users-server-functions-v18.ts` = `23411cdc0dc07faa31450012093c511c2c94883500e44a96a60227129cba7776`. §R permanece como último bloco executável e termina exatamente com:
 
 ```sql
 RAISE EXCEPTION 'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';
 ```
 
-Item 6 permanece **parcial**.
+Item 6 permanece **parcial**. Nenhum avanço para r3-c.
 
 ## Escopo autorizado (4 arquivos)
 
@@ -17,70 +18,107 @@ Item 6 permanece **parcial**.
 
 ZIP final = exatamente os 19 arquivos de v18. Os 15 demais permanecem byte a byte inalterados.
 
-## 1. Unificar preflight + CREATE de `uq_user_op_attempts_idem` (§3.2)
+## 1. Concluir retirada estrutural de `user_status_change_ops` do contrato de attempts
 
-Em `docs/admin-users-migration-v18.sql`, colapsar preflight e criação em **um único bloco DO**:
+Em `docs/admin-users-migration-v18.sql`:
 
-1. Localizar `public.uq_user_op_attempts_idem` por nome em `pg_class + pg_namespace` (sem filtrar `indrelid`).
-2. Se **nenhum objeto** existir, executar dentro do mesmo bloco:
-   ```sql
-   CREATE UNIQUE INDEX uq_user_op_attempts_idem
-     ON public.user_op_attempts(idempotency_key)
-     WHERE idempotency_key IS NOT NULL;
-   ```
-   e encerrar o bloco.
-3. Se **um objeto existir**, executar no mesmo bloco todas as validações já implementadas:
-   - é índice (aborta se não for, exibindo o tipo encontrado);
-   - `indrelid = 'public.user_op_attempts'::regclass` (aborta com `indexdef` se diferente);
-   - `indisunique=true`, `indnkeyatts=1`, `indnatts=1`, sem `INCLUDE`;
-   - única coluna-chave = `idempotency_key`;
-   - predicado normalizado exclusivamente equivalente a `idempotency_key IS NOT NULL`.
-   Índice válido pré-existente é preservado, sem tentativa de recriação.
+- Remover integralmente o bloco `ALTER TABLE public.user_status_change_ops ADD COLUMN IF NOT EXISTS current_attempt_id ... retries ... abandoned ...`.
+- Remover qualquer FK entre `user_status_change_ops` e `user_op_attempts`, e qualquer índice ou constraint exclusivo desse vínculo.
+- Remover qualquer comentário que classifique `user_status_change_ops` como operação-pai de `user_op_attempts` ou lhe atribua autoridade no ciclo de attempts.
+- Remover no §R o check positivo que exige `user_status_change_ops.current_attempt_id`.
+- Remover qualquer afirmação de que `current_attempt_id`, `retries` ou `abandoned` em `user_status_change_ops` fazem parte do contrato de attempts.
 
-**Remover integralmente** o segundo bloco `DO` que voltava a consultar apenas o nome e criava o índice quando `v_relkind IS NULL`. Nenhuma segunda consulta name-only pode restar.
+Não adicionar DROP COLUMN, DROP CONSTRAINT ou migração corretiva — o pacote é um documento substitutivo inerte e nenhuma versão parcial foi autorizada para execução.
 
-**Regra de concorrência** — Não pode existir janela de aceite silencioso entre a validação e o CREATE. Uma colisão concorrente deve produzir erro bloqueante, nunca ser capturada ou ignorada:
+Não remover:
 
-- resolução, validação e decisão de CREATE ficam no mesmo bloco DO;
-- não pode existir uma segunda consulta name-only;
-- se nenhum objeto existir na consulta inicial, executar o CREATE diretamente;
-- se um objeto homônimo surgir concorrentemente antes do CREATE, o CREATE deve falhar naturalmente;
-- não capturar nem ignorar `duplicate_table`, `duplicate_object`, `duplicate_relation` ou erro equivalente para continuar silenciosamente;
-- nunca considerar a operação aprovada sem que o índice correto exista e seja posteriormente validado pelo §R.
+- a tabela public.user_status_change_ops;
+- suas colunas próprias e independentes;
+- suas funções;
+- suas policies;
+- seus índices próprios;
+- estruturas independentes utilizadas pelo fluxo de disable/reactivate.
 
-## 2. Comentários e manifesto
+Após a correção, user_status_change_ops pode aparecer somente em contextos legítimos:
 
-- Corrigir comentários no SQL para refletirem que **um único bloco** resolve, valida e (quando necessário) cria o índice; não há segundo bloco name-only; nenhum aceite silencioso; colisão concorrente é erro bloqueante.
-- No manifesto (`admin-users-v18-manifest.md`) adicionar seção **r3-b.3.4.5.3** registrando: unificação preflight+CREATE em um único bloco DO; remoção efetiva do segundo bloco; regra de concorrência (erro bloqueante, sem captura de `duplicate_*`); inclusão de R3B3453-T1 e R3B3453-T2; TypeScript inalterado; item 6 parcial; nenhum avanço para r3-c.
-- Revisar a seção r3-b.3.4.5.2 para não declarar já unificada a decisão de criação — r3-b.3.4.5.3 substitui aquela nota.
+- seu fluxo próprio;
+- policies e auditoria próprias;
+- preflight de linhas legadas em user_op_attempts;
+- testes de parent_table inválida;
+- verificações de que não pertence à whitelist de attempts.
 
-## 3. Plano de testes
+user_status_change_ops nunca pode permanecer como parent de attempts nem possuir current_attempt_id, foreign key, índice ou vínculo estrutural com public.user_op_attempts.
 
-Em `admin-users-test-plan-v18.md`, seção "Probes r3-b.3.4.5.3":
+Preservar integralmente o bloco único §3.2 entregue em r3-b.3.4.5.3. **Não** reintroduzir segundo bloco name-only nem `CREATE UNIQUE INDEX IF NOT EXISTS` para `uq_user_op_attempts_idem`.
 
-- **R3B3453-T1** — sem qualquer objeto `public.uq_user_op_attempts_idem`, em transação isolada / banco descartável, executar o bloco único de §3.2. Esperado: índice criado exatamente conforme especificação (tabela correta, `indisunique=true`, `indnkeyatts=1`, `indnatts=1`, sem `INCLUDE`, coluna-chave `idempotency_key`, predicado `idempotency_key IS NOT NULL`). Rollback integral.
-- **R3B3453-T2** — criar previamente o índice correto e executar o bloco único novamente. Esperado: validado e preservado; nenhuma tentativa de recriação; sem erros. Rollback integral.
+## 2. Corrigir contagem e casos dos probes r3-b.3.4.5
 
-## 4. Hashes e empacotamento
+Em `admin-users-test-plan-v18.md`, substituir "Seis probes bloqueantes adicionais" por "Oito probes bloqueantes adicionais". Lista correta:
 
-- Recalcular hashes dos 4 arquivos alterados; manter os 15 restantes inalterados.
-- `admin-users-v18-manifest.sha256` mantém exatamente 19 linhas, preservando a convenção autorreferente determinística já validada (64 zeros → SHA-256 do arquivo normalizado → registro do valor).
-- Gerar `/mnt/documents/admin-users-v18-review-r3-b.3.4.5.3.zip` com os 19 arquivos. Somente os quatro autorizados diferem da r3-b.3.4.5.2.
+```text
+R3B345-T1
+R3B345-T2
+R3B345-T3A
+R3B345-T3B
+R3B345-T4
+R3B345-T5A
+R3B345-T5B
+R3B345-T6
+```
 
-## 5. Relatório final
+Remover o caso genérico `R3B345-T5` e substituí-lo por:
 
-- caminho e SHA-256 externo do ZIP;
-- 19 arquivos, 4 alterados listados, 15 byte a byte inalterados;
-- SHA-256 do TypeScript = `23411cdc0dc07faa31450012093c511c2c94883500e44a96a60227129cba7776`;
-- ausência de alterações em `src/` e `supabase/migrations/`;
-- nenhuma execução SQL/DDL/DML;
-- §R como último bloco executável, terminando exatamente com:
+- **R3B345-T5A — índice homônimo com INCLUDE**: em transação isolada / banco descartável, criar `CREATE UNIQUE INDEX uq_user_op_attempts_idem ON public.user_op_attempts(idempotency_key) INCLUDE (state) WHERE idempotency_key IS NOT NULL;` e executar somente o bloco §3.2. Esperado: aborto antes de qualquer aceite, mensagem com `indexdef` atual, identificação de `indnatts <> indnkeyatts`, rollback integral.
+- **R3B345-T5B — índice com predicado adicional**: em transação isolada / banco descartável, criar `CREATE UNIQUE INDEX uq_user_op_attempts_idem ON public.user_op_attempts(idempotency_key) WHERE idempotency_key IS NOT NULL AND state = 'started';` e executar somente o bloco §3.2. Esperado: aborto, mensagem com `indexdef` atual, rejeição do predicado adicional, rollback integral.
 
-  ```sql
-  RAISE EXCEPTION 'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';
-  ```
+Atualizar todos os totais e textos de encerramento que mencionem seis ou sete probes para **oito**.
 
-- item 6 ainda parcial; nenhum avanço para r3-c.
+## 3. Incorporar probes r3-b.3.4.5.2 omitidos
+
+Adicionar seção "Probes r3-b.3.4.5.2" com:
+
+- **R3B3452-T1 — índice homônimo associado a outra tabela**: em ambiente isolado, garantir ausência do índice correto, criar tabela descartável e nela um índice chamado `uq_user_op_attempts_idem`, executar somente o bloco §3.2. Esperado: aborto antes do CREATE correto, mensagem indicando associação a tabela diferente, exibição do `indexdef` atual, rollback integral.
+- **R3B3452-T2 — objeto não índice homônimo**: em ambiente isolado, garantir ausência do índice correto, criar em `public` um objeto não índice chamado `uq_user_op_attempts_idem`, executar somente o bloco §3.2. Esperado: aborto, mensagem indicando que o objeto homônimo não é índice, rollback integral.
+
+Ambos declaram explicitamente: ambiente isolado ou banco descartável; execução somente do trecho correspondente; comprovação da mensagem esperada; rollback integral; nenhuma adulteração do ambiente real.
+
+Preservar R3B3453-T1 e R3B3453-T2.
+
+## 4. Endurecer verificação independente do índice no §R (§4.3)
+
+Além das verificações existentes, carregar explicitamente `i.indrelid` e exigir `i.indrelid = 'public.user_op_attempts'::regclass`. Resolver o objeto pelo nome em `public` e confirmar cumulativamente:
+
+- objeto é efetivamente índice;
+- associado a `public.user_op_attempts`;
+- `indisunique = true`, `indnkeyatts = 1`, `indnatts = 1`, sem `INCLUDE`;
+- única coluna-chave = `idempotency_key`;
+- predicado exclusivamente equivalente a `idempotency_key IS NOT NULL`.
+
+Se o índice existir associado a outra tabela, §R aborta com mensagem explícita indicando a tabela incorreta — não tratar como "índice ausente". §R permanece como último bloco executável.
+
+## 5. Manifesto
+
+Adicionar seção **r3-b.3.4.5.4** registrando: conclusão efetiva da retirada estrutural de `user_status_change_ops` do contrato de attempts; remoção documental de `current_attempt_id`, FK, `retries` e `abandoned` vinculados a attempts; remoção do check positivo de `current_attempt_id` no §R; correção de seis para oito probes; substituição de `R3B345-T5` por `T5A`/`T5B`; incorporação de `R3B3452-T1`/`T2`; preservação de `R3B3453-T1`/`T2`; inclusão explícita de `indrelid` no §R; preservação do bloco único §3.2 da r3-b.3.4.5.3; TypeScript byte a byte inalterado; item 6 parcial; nenhuma autorização de execução; nenhum avanço para r3-c.
+
+Corrigir seções históricas sem atribuir retroativamente às fatias anteriores algo que elas não entregaram. A seção r3-b.3.4.5 deve registrar que a retirada do CHECK e da whitelist ocorreu naquela fatia, mas a excisão mecânica das colunas e FK só foi concluída em r3-b.3.4.5.4. Remover declaração de que `R3B3452-T1`/`T2` foram deliberadamente omitidos. Corrigir qualquer referência a `R3B345-T5` singular.
+
+## 6. Hashes
+
+`admin-users-v18-manifest.sha256` mantém 19 linhas. As 18 não autorreferentes usam SHA-256 convencional. A linha autorreferente mantém a convenção determinística (64 zeros → SHA-256 do arquivo normalizado → registro), documentando o comando de validação e não alegando compatibilidade direta com `sha256sum -c`.
+
+## 7. Empacotamento
+
+Gerar `/mnt/documents/admin-users-v18-review-r3-b.3.4.5.4.zip` com exatamente 19 arquivos; somente os 4 autorizados diferem da r3-b.3.4.5.3.
+
+## 8. Relatório final
+
+Reportar: caminho do ZIP; SHA-256 externo; 19 arquivos; 4 alterados listados; 15 byte a byte inalterados; SHA-256 do TypeScript = `23411cdc0dc07faa31450012093c511c2c94883500e44a96a60227129cba7776`; nenhuma alteração em `src/` ou `supabase/migrations/`; nenhuma execução SQL/DDL/DML; bloco único §3.2 preservado; §R como último bloco executável terminando exatamente com:
+
+```sql
+RAISE EXCEPTION 'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';
+```
+
+Item 6 parcial; nenhum avanço para r3-c.
 
 Aguardar análise do usuário após entrega do ZIP.
 
