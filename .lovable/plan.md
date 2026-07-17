@@ -1,127 +1,99 @@
+# Fatia corretiva r3-b.3.4.5.5 — Revisão v18 (Item 6 parcial)
 
-# Fatia corretiva r3-b.3.4.5.4 — Revisão v18 (Item 6 parcial)
+Pacote **exclusivamente documental**. Base = r3-b.3.4.5.4. Nenhuma execução SQL/DDL/DML, nenhuma migration real, nenhuma implementação. Nenhuma alteração em `src/`, `supabase/migrations/`, no SQL ou no TypeScript.
 
-Pacote **exclusivamente documental**. Base = r3-b.3.4.5.3. Nenhuma execução SQL/DDL/DML, nenhuma migration real, nenhuma implementação. Nenhuma alteração em `src/` ou `supabase/migrations/`. TypeScript byte a byte inalterado — SHA-256 obrigatório de `docs/admin-users-server-functions-v18.ts` = `23411cdc0dc07faa31450012093c511c2c94883500e44a96a60227129cba7776`. §R permanece como último bloco executável e termina exatamente com:
+Invariâncias obrigatórias:
+- `docs/admin-users-migration-v18.sql` byte a byte inalterado — SHA-256 = `b7e463729ec4c68af19683c8384b77b5d2bf9f74f9a5bc979facff6dcf5fba86`.
+- `docs/admin-users-server-functions-v18.ts` byte a byte inalterado — SHA-256 = `23411cdc0dc07faa31450012093c511c2c94883500e44a96a60227129cba7776`.
+- §R permanece intacto como último bloco executável.
+- Item 6 permanece **parcial**. Nenhum avanço para r3-c.
 
-```sql
-RAISE EXCEPTION 'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';
-```
+## Escopo autorizado (3 arquivos)
 
-Item 6 permanece **parcial**. Nenhum avanço para r3-c.
-
-## Escopo autorizado (4 arquivos)
-
-- `docs/admin-users-migration-v18.sql`
 - `docs/admin-users-test-plan-v18.md`
 - `docs/admin-users-v18-manifest.md`
 - `docs/admin-users-v18-manifest.sha256`
 
-ZIP final = exatamente os 19 arquivos de v18. Os 15 demais permanecem byte a byte inalterados.
+ZIP final = exatamente os 19 arquivos de v18. Os 16 demais permanecem byte a byte inalterados.
 
-## 1. Concluir retirada estrutural de `user_status_change_ops` do contrato de attempts
+## 1. Correção de R3B21-T2 (plano de testes)
 
-Em `docs/admin-users-migration-v18.sql`:
+No teste "R3B21-T2 — Parent guard resolve schema por tabela", substituir a lista atual `('user_status_change_ops','user_auth_pending_ops','user_access_link_ops')` que resolve em `public.%I` pela regra coerente com a whitelist final:
 
-- Remover integralmente o bloco `ALTER TABLE public.user_status_change_ops ADD COLUMN IF NOT EXISTS current_attempt_id ... retries ... abandoned ...`.
-- Remover qualquer FK entre `user_status_change_ops` e `user_op_attempts`, e qualquer índice ou constraint exclusivo desse vínculo.
-- Remover qualquer comentário que classifique `user_status_change_ops` como operação-pai de `user_op_attempts` ou lhe atribua autoridade no ciclo de attempts.
-- Remover no §R o check positivo que exige `user_status_change_ops.current_attempt_id`.
-- Remover qualquer afirmação de que `current_attempt_id`, `retries` ou `abandoned` em `user_status_change_ops` fazem parte do contrato de attempts.
+- `user_auth_pending_ops` e `user_access_link_ops` → resolvem em `public.%I`;
+- `user_invitation_requests` e `invitation_reconcile_ops` → resolvem em `admin_internal`;
+- `user_status_change_ops` **fora da whitelist**;
+- `parent_table='user_status_change_ops'` deve abortar com `invalid_parent_table` (ou erro equivalente contratado) **antes** de SQL dinâmico, lock ou INSERT.
 
-Não adicionar DROP COLUMN, DROP CONSTRAINT ou migração corretiva — o pacote é um documento substitutivo inerte e nenhuma versão parcial foi autorizada para execução.
-
-Não remover:
-
-- a tabela public.user_status_change_ops;
-- suas colunas próprias e independentes;
-- suas funções;
-- suas policies;
-- seus índices próprios;
-- estruturas independentes utilizadas pelo fluxo de disable/reactivate.
-
-Após a correção, user_status_change_ops pode aparecer somente em contextos legítimos:
-
-- seu fluxo próprio;
-- policies e auditoria próprias;
-- preflight de linhas legadas em user_op_attempts;
-- testes de parent_table inválida;
-- verificações de que não pertence à whitelist de attempts.
-
-user_status_change_ops nunca pode permanecer como parent de attempts nem possuir current_attempt_id, foreign key, índice ou vínculo estrutural com public.user_op_attempts.
-
-Preservar integralmente o bloco único §3.2 entregue em r3-b.3.4.5.3. **Não** reintroduzir segundo bloco name-only nem `CREATE UNIQUE INDEX IF NOT EXISTS` para `uq_user_op_attempts_idem`.
-
-## 2. Corrigir contagem e casos dos probes r3-b.3.4.5
-
-Em `admin-users-test-plan-v18.md`, substituir "Seis probes bloqueantes adicionais" por "Oito probes bloqueantes adicionais". Lista correta:
-
+Whitelist final dos quatro parents (não alterar):
 ```text
-R3B345-T1
-R3B345-T2
-R3B345-T3A
-R3B345-T3B
-R3B345-T4
-R3B345-T5A
-R3B345-T5B
-R3B345-T6
+user_invitation_requests
+user_auth_pending_ops
+user_access_link_ops
+invitation_reconcile_ops
 ```
 
-Remover o caso genérico `R3B345-T5` e substituí-lo por:
+## 2. Correção de R3A-T5 (plano de testes)
 
-- **R3B345-T5A — índice homônimo com INCLUDE**: em transação isolada / banco descartável, criar `CREATE UNIQUE INDEX uq_user_op_attempts_idem ON public.user_op_attempts(idempotency_key) INCLUDE (state) WHERE idempotency_key IS NOT NULL;` e executar somente o bloco §3.2. Esperado: aborto antes de qualquer aceite, mensagem com `indexdef` atual, identificação de `indnatts <> indnkeyatts`, rollback integral.
-- **R3B345-T5B — índice com predicado adicional**: em transação isolada / banco descartável, criar `CREATE UNIQUE INDEX uq_user_op_attempts_idem ON public.user_op_attempts(idempotency_key) WHERE idempotency_key IS NOT NULL AND state = 'started';` e executar somente o bloco §3.2. Esperado: aborto, mensagem com `indexdef` atual, rejeição do predicado adicional, rollback integral.
+Em "R3A-T5 — Attempts multi-linha (S12 parcial)", remover a afirmação de que `user_status_change_ops` recebe `current_attempt_id`, `retries`, `abandoned`. Reescrever para registrar:
 
-Atualizar todos os totais e textos de encerramento que mencionem seis ou sete probes para **oito**.
+- `public.user_auth_pending_ops` recebe `current_attempt_id` (referencia `user_op_attempts.id`), `retries`, `abandoned`;
+- `public.user_status_change_ops` permanece independente do contrato de attempts;
+- `user_status_change_ops` não possui `current_attempt_id`, FK ou vínculo estrutural com `user_op_attempts`;
+- A autoridade multi-attempt permanece em `public.user_op_attempts` para os quatro parents da whitelist final.
 
-## 3. Incorporar probes r3-b.3.4.5.2 omitidos
+Preservar o restante do teste.
 
-Adicionar seção "Probes r3-b.3.4.5.2" com:
+## 3. Revisão de consistência no plano de testes
 
-- **R3B3452-T1 — índice homônimo associado a outra tabela**: em ambiente isolado, garantir ausência do índice correto, criar tabela descartável e nela um índice chamado `uq_user_op_attempts_idem`, executar somente o bloco §3.2. Esperado: aborto antes do CREATE correto, mensagem indicando associação a tabela diferente, exibição do `indexdef` atual, rollback integral.
-- **R3B3452-T2 — objeto não índice homônimo**: em ambiente isolado, garantir ausência do índice correto, criar em `public` um objeto não índice chamado `uq_user_op_attempts_idem`, executar somente o bloco §3.2. Esperado: aborto, mensagem indicando que o objeto homônimo não é índice, rollback integral.
+Varrer o arquivo inteiro em busca de afirmações autoritativas ou resultados esperados incompatíveis com a arquitetura final:
 
-Ambos declaram explicitamente: ambiente isolado ou banco descartável; execução somente do trecho correspondente; comprovação da mensagem esperada; rollback integral; nenhuma adulteração do ambiente real.
+- `user_status_change_ops` pertence à whitelist de attempts;
+- `user_status_change_ops` é operação-pai de attempts;
+- `user_status_change_ops` possui `current_attempt_id` ligado a `user_op_attempts`;
+- `user_status_change_ops` recebe `retries`/`abandoned` pelo contrato de attempts.
 
-Preservar R3B3453-T1 e R3B3453-T2.
+Corrigir **somente** essas afirmações. **Preservar** referências legítimas em: testes de `parent_table` inválida, preflight de linhas legadas, verificação de ausência na whitelist, fluxo próprio de disable/reactivate, policies e auditoria próprias.
 
-## 4. Endurecer verificação independente do índice no §R (§4.3)
+## 4. Manifesto
 
-Além das verificações existentes, carregar explicitamente `i.indrelid` e exigir `i.indrelid = 'public.user_op_attempts'::regclass`. Resolver o objeto pelo nome em `public` e confirmar cumulativamente:
+Adicionar seção **r3-b.3.4.5.5** registrando:
 
-- objeto é efetivamente índice;
-- associado a `public.user_op_attempts`;
-- `indisunique = true`, `indnkeyatts = 1`, `indnatts = 1`, sem `INCLUDE`;
-- única coluna-chave = `idempotency_key`;
-- predicado exclusivamente equivalente a `idempotency_key IS NOT NULL`.
+- correção de R3B21-T2 para a whitelist final de quatro parents;
+- correção de R3A-T5 removendo `user_status_change_ops` do contrato de attempts;
+- revisão de consistência das referências históricas no plano de testes;
+- SQL byte a byte inalterado (`b7e46372…`);
+- TypeScript byte a byte inalterado (`23411cdc…`);
+- item 6 permanecendo parcial;
+- nenhuma autorização de execução;
+- nenhum avanço para r3-c.
 
-Se o índice existir associado a outra tabela, §R aborta com mensagem explícita indicando a tabela incorreta — não tratar como "índice ausente". §R permanece como último bloco executável.
+Não reescrever o histórico das fatias anteriores; registrar claramente que esta fatia corrige expectativas de testes herdadas.
 
-## 5. Manifesto
+## 5. Hashes e empacotamento
 
-Adicionar seção **r3-b.3.4.5.4** registrando: conclusão efetiva da retirada estrutural de `user_status_change_ops` do contrato de attempts; remoção documental de `current_attempt_id`, FK, `retries` e `abandoned` vinculados a attempts; remoção do check positivo de `current_attempt_id` no §R; correção de seis para oito probes; substituição de `R3B345-T5` por `T5A`/`T5B`; incorporação de `R3B3452-T1`/`T2`; preservação de `R3B3453-T1`/`T2`; inclusão explícita de `indrelid` no §R; preservação do bloco único §3.2 da r3-b.3.4.5.3; TypeScript byte a byte inalterado; item 6 parcial; nenhuma autorização de execução; nenhum avanço para r3-c.
+- `admin-users-v18-manifest.sha256` mantém exatamente 19 linhas.
+- Preservar a convenção autorreferente determinística (64 zeros → SHA-256 do arquivo normalizado → registro).
+- Somente as 3 linhas dos arquivos alterados mudam; as demais 16 permanecem idênticas à r3-b.3.4.5.4.
+- Gerar `/mnt/documents/admin-users-v18-review-r3-b.3.4.5.5.zip` com exatamente 19 arquivos.
 
-Corrigir seções históricas sem atribuir retroativamente às fatias anteriores algo que elas não entregaram. A seção r3-b.3.4.5 deve registrar que a retirada do CHECK e da whitelist ocorreu naquela fatia, mas a excisão mecânica das colunas e FK só foi concluída em r3-b.3.4.5.4. Remover declaração de que `R3B3452-T1`/`T2` foram deliberadamente omitidos. Corrigir qualquer referência a `R3B345-T5` singular.
+## 6. Relatório final
 
-## 6. Hashes
+Reportar:
 
-`admin-users-v18-manifest.sha256` mantém 19 linhas. As 18 não autorreferentes usam SHA-256 convencional. A linha autorreferente mantém a convenção determinística (64 zeros → SHA-256 do arquivo normalizado → registro), documentando o comando de validação e não alegando compatibilidade direta com `sha256sum -c`.
-
-## 7. Empacotamento
-
-Gerar `/mnt/documents/admin-users-v18-review-r3-b.3.4.5.4.zip` com exatamente 19 arquivos; somente os 4 autorizados diferem da r3-b.3.4.5.3.
-
-## 8. Relatório final
-
-Reportar: caminho do ZIP; SHA-256 externo; 19 arquivos; 4 alterados listados; 15 byte a byte inalterados; SHA-256 do TypeScript = `23411cdc0dc07faa31450012093c511c2c94883500e44a96a60227129cba7776`; nenhuma alteração em `src/` ou `supabase/migrations/`; nenhuma execução SQL/DDL/DML; bloco único §3.2 preservado; §R como último bloco executável terminando exatamente com:
-
-```sql
-RAISE EXCEPTION 'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';
-```
-
-Item 6 parcial; nenhum avanço para r3-c.
+- caminho do ZIP e SHA-256 externo completo;
+- total de 19 arquivos;
+- 3 arquivos alterados listados;
+- 16 arquivos byte a byte inalterados;
+- SQL SHA-256 = `b7e463729ec4c68af19683c8384b77b5d2bf9f74f9a5bc979facff6dcf5fba86`;
+- TypeScript SHA-256 = `23411cdc0dc07faa31450012093c511c2c94883500e44a96a60227129cba7776`;
+- nenhuma execução SQL/DDL/DML;
+- §R intacto como último bloco executável;
+- item 6 ainda parcial;
+- nenhum avanço para r3-c.
 
 Aguardar análise do usuário após entrega do ZIP.
 
 ## Fora do escopo
 
-Nada em `src/`. Nada em TypeScript. Nenhuma migration real. Nenhuma execução SQL. Nenhum DML. Nenhum outro arquivo de `docs/`. Nenhum avanço para r3-c. Nenhuma autorização de implementação.
+Nada em `src/`. Nada em TypeScript. Nada em SQL (`admin-users-migration-v18.sql` inalterado). Nenhuma migration real. Nenhuma execução. Nenhum outro arquivo de `docs/`. Nenhum avanço para r3-c.
