@@ -1,136 +1,95 @@
-# Geração do pacote documental r3-b.3.4.5.1 — Revisão v18 (Item 6 parcial)
+# Fatia corretiva r3-b.3.4.5.2 — Revisão v18 (Item 6 parcial)
 
-Aprovado exclusivamente para gerar `/mnt/documents/admin-users-v18-review-r3-b.3.4.5.1.zip`. Nenhuma execução SQL/DDL/DML, nenhuma migration real, nenhuma implementação. Nenhuma alteração em `src/` ou `supabase/migrations/`. TypeScript byte a byte inalterado. §R permanece como último bloco executável e termina exatamente com:
+Pacote **exclusivamente documental**. Nenhuma execução SQL/DDL/DML, nenhuma migration real, nenhuma implementação. Nenhuma alteração em `src/` ou `supabase/migrations/`. TypeScript byte a byte inalterado (SHA-256 obrigatório `23411cdc0dc07faa31450012093c511c2c94883500e44a96a60227129cba7776`). §R permanece como último bloco executável e termina exatamente com:
 
 ```sql
 RAISE EXCEPTION 'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';
 ```
 
-Item 6 permanece **parcial** após a entrega.
+Item 6 permanece **parcial**.
 
-## Escopo autorizado (4 arquivos)
+## Escopo autorizado (4 arquivos, base = r3-b.3.4.5.1)
 
 - `docs/admin-users-migration-v18.sql`
 - `docs/admin-users-test-plan-v18.md`
 - `docs/admin-users-v18-manifest.md`
 - `docs/admin-users-v18-manifest.sha256`
 
-ZIP mantém exatamente os 19 arquivos da revisão v18. Nenhum outro arquivo de `docs/` pode ser alterado.
+ZIP final = exatamente os 19 arquivos de v18. Nenhum outro arquivo pode mudar.
 
-## 1. Preflight de `uq_user_op_attempts_idem` — validação catalogal estruturada
+## 1. Conclusão da retirada estrutural de `user_status_change_ops` do contrato de attempts
 
-Substituir integralmente a checagem textual (`ILIKE` sobre `indexdef`) por validação catalogal estruturada usando `pg_class`, `pg_namespace`, `pg_index`, `pg_attribute`. `pg_indexes` só para diagnóstico legível.
+Remover de `docs/admin-users-migration-v18.sql`: `ALTER TABLE public.user_status_change_ops` adicionando `current_attempt_id`; FK `current_attempt_id` → `public.user_op_attempts`; `retries` e `abandoned` vinculados a attempts; índices/constraints exclusivos desse vínculo; verificação em §R que exige `user_status_change_ops.current_attempt_id`; comentários que a incluam entre operações-pai de `user_op_attempts` ou lhe atribuam autoridade no ciclo de vida de attempts; a nota transitória da r3-b.3.4.5.1 que adiava a retirada.
 
-Antes de qualquer `CREATE UNIQUE INDEX`, existindo índice homônimo `public.uq_user_op_attempts_idem`, exigir cumulativamente:
+**Não adicionar `DROP COLUMN`** — pacote é documento substitutivo inerte.
 
-- schema = `public`;
-- nome = `uq_user_op_attempts_idem`;
-- `i.indrelid = 'public.user_op_attempts'::regclass`;
-- `i.indisunique = true`;
-- `i.indnkeyatts = 1`;
-- `i.indnatts = 1`;
-- nenhuma coluna `INCLUDE`;
-- uma única coluna-chave;
-- coluna-chave, via `pg_attribute`, exatamente `idempotency_key`;
-- predicado por `pg_get_expr(i.indpred, i.indrelid)`, normalizado, equivalente exclusivamente a `idempotency_key IS NOT NULL`.
+**Não remover**: a tabela, campos/estruturas próprios do fluxo de status, funções independentes, policies, índices próprios, nem estruturas de disable/reactivate independentes de `user_op_attempts`.
 
-Qualquer divergência aborta antes do `CREATE`, exibindo `indexdef` atual. `CREATE UNIQUE INDEX IF NOT EXISTS` não é mecanismo de validação. O `CREATE` só ocorre com ausência do índice homônimo e aprovação de todos os preflights.
+`user_status_change_ops` pode continuar aparecendo em contextos legítimos (fluxo próprio, preflight de linhas legadas, teste de `parent_table` inválida, exclusão da whitelist de attempts, policies/auditoria próprias). Nunca como parent de attempts, nunca com FK/`current_attempt_id` ligados a `user_op_attempts`.
 
-## 2. §R — validação catalogal do índice
+## 2. Preflight de `uq_user_op_attempts_idem` — resolução por nome
 
-Incluir explicitamente `i.indrelid = 'public.user_op_attempts'::regclass`. Preservar `indisunique=true`, `indnkeyatts=1`, `indnatts=1`, sem `INCLUDE`, coluna-chave única via `pg_attribute` = `idempotency_key`, predicado normalizado equivalente exclusivamente a `idempotency_key IS NOT NULL`. §R permanece como último bloco executável; `RAISE EXCEPTION` final preservado exatamente.
+Substituir o preflight atual (eliminar o segundo bloco que só verifica nome e pula o `CREATE`):
 
-## 3. Retirada estrutural completa de `user_status_change_ops` do contrato de attempts
+1. Localizar em `pg_class + pg_namespace` qualquer objeto `public.uq_user_op_attempts_idem` (sem filtrar `indrelid` na busca inicial).
+2. Nenhum objeto: nome disponível; `CREATE` só após todos os demais preflights.
+3. Objeto não índice: abortar antes do `CREATE`, informando o tipo encontrado.
+4. Índice encontrado: carregar `pg_index` por `indexrelid` e exigir `i.indrelid = 'public.user_op_attempts'::regclass`; tabela diferente aborta imediatamente; exibir `indexdef` via `pg_indexes`/`pg_get_indexdef`.
+5. Só após confirmar a tabela correta, validar cumulativamente: `indisunique=true`, `indnkeyatts=1`, `indnatts=1`, sem `INCLUDE`, única coluna-chave = `idempotency_key`, predicado normalizado equivalente exclusivamente a `idempotency_key IS NOT NULL`.
 
-Remover do corpo documental da migration:
+Não usar `CREATE UNIQUE INDEX IF NOT EXISTS` como validação. Índice válido pré-existente não é recriado. Ausência total de homônimo → criar exatamente:
 
-- adição de `current_attempt_id` em `user_status_change_ops` apontando para `user_op_attempts`;
-- FK correspondente;
-- índices exclusivos desse vínculo;
-- campos `retries`, `abandoned` ou equivalentes exclusivos ao contrato de attempts;
-- verificações em §R que exijam `user_status_change_ops.current_attempt_id`;
-- comentários autoritativos classificando `user_status_change_ops` como parent de attempts;
-- referências estruturais que a incluam na autoridade/ciclo de vida de `user_op_attempts`.
-
-**Não remover** a tabela, suas funções próprias, nem estruturas independentes de disable/reactivate. Nenhum DROP/DELETE/UPDATE/INSERT no ambiente real.
-
-## 4. Plano de testes — oito probes
-
-Corrigir contagem para **oito/8**: R3B345-T1, T2, T3A, T3B, T4, T5A, T5B, T6.
-
-- **R3B345-T5A** — índice com `INCLUDE (state)` divergente: só preflight; aborto antes do `CREATE`; exibir `indexdef`; identificar `indnatts <> indnkeyatts`; rollback integral.
-- **R3B345-T5B** — índice com predicado adicional `state='started'` divergente: só preflight; aborto antes do `CREATE`; exibir `indexdef`; rejeitar predicado adicional; rollback integral.
-
-Probes pré-migração **T3B, T4, T5A, T5B, T6**: estado legado apenas em transação isolada/banco descartável; executar somente preflight; comprovar bloqueio e mensagem; rollback integral; nunca adulterar ambiente real.
-
-## 5. Invariância do TypeScript
-
-`docs/admin-users-server-functions-v18.ts` permanece byte a byte inalterado. SHA-256 esperado:
-
-```
-23411cdc0dc07faa31450012093c511c2c94883500e44a96a60227129cba7776
+```sql
+CREATE UNIQUE INDEX uq_user_op_attempts_idem
+  ON public.user_op_attempts(idempotency_key)
+  WHERE idempotency_key IS NOT NULL;
 ```
 
-Qualquer valor diferente bloqueia a entrega.
+## 3. §R
 
-## 6. Manifesto — seção r3-b.3.4.5.1
+Preservar todas as verificações catalogais. Manter `i.indrelid = 'public.user_op_attempts'::regclass`. Adicionar verificação de que `public.uq_user_op_attempts_idem` é efetivamente índice associado à tabela correta — não apenas relação homônima. §R continua como último bloco executável e mantém o `RAISE EXCEPTION` final exato.
 
-Em `admin-users-v18-manifest.md`, registrar:
+## 4. Plano de testes
 
-- substituição da checagem textual por validação catalogal estruturada;
-- inclusão explícita de `indrelid` no §R;
-- rejeição de `INCLUDE`;
-- rejeição de predicado adicional;
-- retirada estrutural completa de `user_status_change_ops` do contrato de attempts;
-- contagem corrigida para oito probes;
-- divisão em R3B345-T5A e R3B345-T5B;
-- invariância do TypeScript e SHA-256 esperado;
-- manutenção do item 6 como parcial;
-- manutenção da proibição de execução;
-- pendências documentais fora do escopo.
+Corrigir "Seis probes bloqueantes adicionais" → **"Oito probes bloqueantes adicionais"**. Manter T1, T2, T3A, T3B, T4, T5A, T5B, T6.
 
-Não declarar o item 6 concluído.
+Nova seção **"Probes r3-b.3.4.5.2"**:
 
-## 7. `admin-users-v18-manifest.sha256` — convenção determinística
+- **R3B3452-T1** — índice homônimo em outra tabela: sem o índice real, criar tabela descartável e nela um índice `uq_user_op_attempts_idem`; executar só o preflight. Esperado: aborto antes do `CREATE`, mensagem indicando associação a tabela diferente, `indexdef` exibido, rollback integral.
+- **R3B3452-T2** — objeto não índice homônimo: sem o índice real, criar objeto não índice em `public` com nome `uq_user_op_attempts_idem`; executar só o preflight. Esperado: aborto antes do `CREATE`, mensagem indicando que o homônimo não é índice, rollback integral.
 
-18 linhas não autorreferentes: SHA-256 convencional, verificáveis com `sha256sum -c` após excluir a linha autorreferente.
+Ambos: estado montado apenas em transação isolada/banco descartável; só preflight; comprovar bloqueio e mensagem; rollback integral; nenhuma adulteração do ambiente real.
 
-Linha autorreferente (determinística):
+## 5. Manifesto
 
-1. gerar arquivo com 19 linhas;
-2. substituir temporariamente o hash autorreferente por 64 caracteres `0`;
-3. calcular SHA-256 do arquivo completo normalizado;
-4. registrar o resultado no campo autorreferente;
-5. documentar no manifesto o comando/script exato para reproduzir;
-6. não alegar compatibilidade direta com `sha256sum -c` para a linha autorreferente.
+Nova seção **r3-b.3.4.5.2** registrando: conclusão efetiva da retirada estrutural de `user_status_change_ops`; remoção de `current_attempt_id`, FK, `retries`, `abandoned`; remoção do check em §R; correção dos comentários autoritativos; "seis probes" → "oito probes"; preflight detectando índice homônimo em tabela diferente; detecção de objeto homônimo não índice; inclusão de R3B3452-T1 e R3B3452-T2; TypeScript byte a byte inalterado; item 6 parcial; nenhuma autorização de execução; nenhum avanço para r3-c.
 
-Manifesto documenta separadamente: comando de validação das 18 linhas convencionais; comando/script da linha autorreferente; normalização por 64 zeros; determinismo. Recalcular e reescrever com exatamente 19 linhas.
+Revisar a seção r3-b.3.4.5.1 para **não** declarar retirada estrutural concluída naquela fatia. Registrar que r3-b.3.4.5.2 substitui a nota transitória da r3-b.3.4.5.1.
 
-## 8. Empacotamento
+## 6. `admin-users-v18-manifest.sha256`
 
-Gerar `/mnt/documents/admin-users-v18-review-r3-b.3.4.5.1.zip` com exatamente os 19 arquivos de v18. Apenas os quatro autorizados podem diferir em relação a r3-b.3.4.5.
+Exatamente 19 linhas. 18 convencionais (verificáveis com `sha256sum -c` após excluir a autorreferente). Linha autorreferente mantém convenção determinística (64 zeros → SHA-256 do arquivo normalizado → registro do valor → documentação do comando; sem alegar compatibilidade direta com `sha256sum -c`).
 
-## 9. Relatório final
+## 7. Empacotamento
+
+Gerar `/mnt/documents/admin-users-v18-review-r3-b.3.4.5.2.zip` com exatamente 19 arquivos. Apenas os quatro autorizados podem diferir da r3-b.3.4.5.1.
+
+## 8. Relatório final
 
 - caminho completo do ZIP;
 - SHA-256 externo do ZIP;
-- total de arquivos no ZIP: 19;
-- lista dos quatro arquivos alterados;
-- confirmação de que nenhum outro arquivo mudou;
-- SHA-256 de `docs/admin-users-server-functions-v18.ts` e confirmação de `23411cdc0dc07faa31450012093c511c2c94883500e44a96a60227129cba7776`;
-- TypeScript byte a byte inalterado;
+- total de 19 arquivos;
+- 4 arquivos alterados listados;
+- confirmação dos 15 arquivos byte a byte inalterados;
+- SHA-256 do TypeScript = `23411cdc0dc07faa31450012093c511c2c94883500e44a96a60227129cba7776`;
 - ausência de alterações em `src/` e `supabase/migrations/`;
 - nenhuma execução SQL/DDL/DML;
-- §R permanece como último bloco executável;
-- §R termina exatamente com:
+- §R como último bloco executável;
+- `RAISE EXCEPTION 'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';` preservado;
+- item 6 ainda parcial;
+- nenhum avanço para r3-c.
 
-  ```sql
-  RAISE EXCEPTION 'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';
-  ```
-
-- item 6 permanece parcial.
-
-Após entrega do ZIP, aguardar análise do usuário antes de qualquer avanço.
+Aguardar análise do usuário após a entrega do ZIP.
 
 ## Fora do escopo
 
