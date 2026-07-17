@@ -372,6 +372,83 @@ alteradas nesta fatia — ficam registradas como pendência documental
 para uma fatia posterior. O escopo autorizado desta fatia é
 rigorosamente restrito aos quatro arquivos abaixo.
 
+## Item 6 — correção r3-b.3.4.5.3 (esta fatia)
+
+Aplicado in-place no SQL, **sem** tocar o TypeScript e **sem** apêndice
+após o §R. Nenhuma execução SQL, DDL, DML ou migration real foi
+autorizada nesta fatia; a alteração é exclusivamente documental.
+Escopo rigorosamente restrito ao ponto §3.2 de `uq_user_op_attempts_idem`
+e aos probes correspondentes.
+
+### 1. Unificação preflight + CREATE de `uq_user_op_attempts_idem`
+
+O antigo par (bloco DO com `pg_indexes`/ILIKE + `CREATE UNIQUE INDEX IF
+NOT EXISTS` fora do bloco) foi **substituído** por um único bloco `DO
+$iv$` em §3.2. O bloco:
+
+1. Resolve o nome `public.uq_user_op_attempts_idem` via `pg_class` +
+   `pg_namespace` **sem** filtrar por `indrelid`. Isso detecta
+   qualquer homônimo — índice associado a outra tabela ou objeto de
+   `relkind` diferente de `i`.
+2. Se `v_relkind IS NULL` (nenhum objeto homônimo), executa
+   `EXECUTE 'CREATE UNIQUE INDEX uq_user_op_attempts_idem ON
+   public.user_op_attempts(idempotency_key) WHERE idempotency_key IS
+   NOT NULL'` **dentro** do próprio bloco e retorna. Não há mais um
+   `CREATE UNIQUE INDEX IF NOT EXISTS` fora do bloco.
+3. Se o objeto existir, validação catalogal completa: `relkind='i'`,
+   `indrelid = 'public.user_op_attempts'::regclass`, `indisunique =
+   true`, `indnkeyatts = 1`, `indnatts = 1` (sem `INCLUDE`), única
+   coluna-chave `idempotency_key` via `pg_attribute` a partir de
+   `indkey[0]`, e predicado obtido via `pg_get_expr(indpred, indrelid)`
+   e normalizado (lowercase + remoção de parênteses/espaços) para
+   `idempotency_keyisnotnull`.
+
+O segundo bloco DO que reconsultava por nome e criava o índice quando
+`v_relkind IS NULL` **não existe mais** — a criação ficou incorporada
+ao bloco único. `CREATE UNIQUE INDEX IF NOT EXISTS` deixa de aparecer
+no arquivo.
+
+### 2. Colisão concorrente é erro bloqueante
+
+O bloco unificado **não** possui `EXCEPTION WHEN duplicate_table`,
+`WHEN duplicate_object` ou `WHEN duplicate_relation`. Se uma sessão
+concorrente criar `uq_user_op_attempts_idem` entre a resolução
+inicial e o `CREATE`, o `CREATE UNIQUE INDEX` falha e a exceção
+propaga, abortando a migration. Nenhum SQLSTATE de colisão é
+capturado ou ignorado — é regra explícita do plano r3-b.3.4.5.3.
+
+### 3. §3.1 e §R preservados
+
+- §3.1 (preflight de duplicidade real de `idempotency_key`) permanece
+  como bloco separado antes de §3.2.
+- §R **não é alterado**. Os mesmos checks catalogais introduzidos em
+  r3-b.3.4.5 (`pg_index.indisunique`, `indnkeyatts=1`, `indnatts=1`,
+  coluna-chave via `pg_attribute`, predicado via `pg_get_expr`)
+  continuam validando o índice final independentemente de qual dos
+  dois caminhos (CREATE novo ou preservação de índice pré-existente)
+  o bloco §3.2 tenha percorrido.
+
+### 4. Probes
+
+Adicionados dois probes em `admin-users-test-plan-v18.md`:
+
+- `R3B3453-T1` — bloco único cria o índice quando ausente.
+- `R3B3453-T2` — bloco único valida e preserva índice pré-existente
+  correto (nenhum CREATE emitido; nenhum erro).
+
+Ambos são probes pré-migração em fixture controlada, com rollback
+integral. `R3B3452-T1..T2` mencionados no plano original não foram
+incorporados na base porque o próprio bloco unificado desta fatia
+substitui a estratégia validada por eles.
+
+### 5. Pendências documentais
+
+`admin-users-unique-index-strategy-v18.md`,
+`admin-users-server-functions-v18.md` e demais docs que referenciam
+o antigo par preflight+CREATE **não** foram alterados nesta fatia —
+pendência documental registrada para fatia posterior. Escopo desta
+fatia restrito aos quatro arquivos do ZIP abaixo.
+
 ## Bloqueio §R
 
 Preservado exatamente como r3-b.3.1/r3-b.3.2/r3-b.3.3/r3-b.3.3.2/
