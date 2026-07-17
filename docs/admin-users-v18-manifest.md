@@ -1,12 +1,12 @@
-# admin-users-v18-manifest.md (revisão r3-b.3.4.5)
+# admin-users-v18-manifest.md (revisão r3-b.3.4.5.3)
 
-Pacote documental v18-r3-b.3.4.5. **Inerte**. Nenhum arquivo fora de
+Pacote documental v18-r3-b.3.4.5.3. **Inerte**. Nenhum arquivo fora de
 `docs/` foi modificado. Nenhum SQL, DDL ou DML foi executado. Nenhuma
 migration real foi criada em `supabase/migrations/`. TypeScript
-**inalterado** nesta fatia. **Não candidata à aprovação final**: `§R`
-termina com `RAISE EXCEPTION 'PACOTE PARCIAL: execução proibida até
-conclusão de r3-c/r3-d'` como último statement executável. **Item 6
-permanece parcial**.
+**inalterado** nesta fatia (permanece byte a byte igual a r3-b.3.4.5).
+**Não candidata à aprovação final**: `§R` termina com `RAISE EXCEPTION
+'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d'` como
+último statement executável. **Item 6 permanece parcial**.
 
 
 
@@ -42,7 +42,8 @@ para essas seções.
 | r3-b.3.4.2 | 4: `migration-v18.sql`, `test-plan-v18.md`, `v18-manifest.md`, `v18-manifest.sha256` | 15 | Item 6 — endurecimento adicional in-place no SQL, sem tocar TS: (1) `rpc_admin_user_attempt_open` serializa com a op-pai via `FOR UPDATE`; (2) Auth user ausente em C1/C3 → `auth_user_not_found`; (3) estado explícito da attempt em C1/C3; (4) C2/C4 respondem `parent_terminal` como no-op; (5) `current_attempt_id` gravado por `attempt_open` e comparado em C1..C4; (6) §R com novos checks; (7) 9 probes adicionais em `admin-users-test-plan-v18.md`. |
 | r3-b.3.4.3 | 4: `migration-v18.sql`, `test-plan-v18.md`, `v18-manifest.md`, `v18-manifest.sha256` | 15 | Item 6 — endurecimento adicional in-place no SQL, sem tocar TS: (1) **`rpc_admin_user_attempt_open` valida estados por `parent_table`**; (2) replay idempotente movido para depois do lock; (3) `CREATE UNIQUE INDEX uq_user_op_attempts_one_started` + preflight; (4) `attempt_already_open` enquanto a corrente estiver `started`; (5) R3B343-T1 substitui R3B342-T1; (6) C2/C4 validam attempt antes do no-op terminal; (7) §R endurecido. TS **inalterado**. Bloqueio do §R preservado. |
 | r3-b.3.4.4 | 4: `migration-v18.sql`, `test-plan-v18.md`, `v18-manifest.md`, `v18-manifest.sha256` | 15 | Item 6 — endurecimento adicional in-place no SQL, sem tocar TS: (1) **`rpc_admin_user_attempt_open` valida `_kind` contra a op-pai (attempt_kind_mismatch)**: `user_invitation_requests`→`invite`; `invitation_reconcile_ops`→`reconcile`; `user_access_link_ops`→`access_link`; `user_auth_pending_ops`→`parent.op_kind` literal (`disable`/`reactivate`/`password_reset`). Divergência aborta ANTES de qualquer INSERT e sem tocar `current_attempt_id`. **`user_status_change_ops` retirado da whitelist de attempts** até que exista mapeamento formal de op_kind. (2) **Serialização global determinística por `idempotency_key`** via `pg_advisory_xact_lock(738002, hashtext(_idempotency_key))`, adquirida DEPOIS do lock da op-pai e ANTES da leitura do índice; tolerância a `unique_violation` com releitura → `idempotency_payload_conflict`. Duas op-pai diferentes usando a mesma chave concorrentemente terminam em conflito estruturado, jamais em erro bruto de índice. (3) **Validação do estado da ÚLTIMA attempt**: nenhuma → cria; `failed`/`abandoned` → cria próxima; `started` → replay ou `attempt_already_open`; `confirmed` → aborta com `attempt_already_confirmed` (parent também `confirmed`) ou `parent_state_inconsistent` (parent ainda `started`). (4) **C2/C4 priorizam `stale_attempt`** sobre `parent_terminal`. (5) **R3B343-T2 corrigido**. (6) **Sete probes adicionais R3B344-T1..T7**. (7) **§R endurecido**. TS **inalterado**. Bloqueio do §R preservado. |
-| r3-b.3.4.5 (esta) | 4: `migration-v18.sql`, `test-plan-v18.md`, `v18-manifest.md`, `v18-manifest.sha256` | 15 | Item 6 — reordenamento diagnóstico + remoção estrutural in-place no SQL, sem tocar TS: (1) **Reordenamento em `rpc_admin_user_attempt_open`**: whitelist → `invalid_parent_table` → `SELECT FOR UPDATE` na op-pai → carga da última attempt → **attempt-history** (marcador literal `-- r3-b.3.4.5: attempt-history precedes parent_terminal in attempt_open`) resolve `attempt_already_confirmed`/`parent_state_inconsistent` ANTES do parent_terminal → **generic parent_terminal** (marcador literal `-- r3-b.3.4.5: generic parent_terminal after attempt-history`) → demais validações (`attempt_kind_mismatch`, replay por chave, `attempt_already_open`, INSERT com tolerância a `unique_violation`). C2/C4 mantêm a ordem r3-b.3.4.4; `R3B344-T5` atualizado para `rpc_admin_user_attempt_open` e para cobrir os dois caminhos (`attempt_already_confirmed`/`parent_state_inconsistent`). (2) **Remoção estrutural de `user_status_change_ops`** do contrato de attempts: 2.1 preflight `DO $iv$` sobre `public.user_op_attempts` bloqueia com IDs; 2.2 identificação dinâmica do CHECK por `pg_get_constraintdef(c.oid)` referenciando `parent_table` — 0 candidatos → bloquear; mais de 1 candidato → bloquear listando os `conname`; exatamente 1 candidato → `EXECUTE format('ALTER TABLE public.user_op_attempts DROP CONSTRAINT %I', v_conname)` e recriação com nome estável `user_op_attempts_parent_table_check`; whitelist final de 4 tabelas; 2.3 `user_op_attempts_parent_guard` sem `user_status_change_ops`. (3) **Endurecimento de `uq_user_op_attempts_idem`**: 3.1 preflight bloqueante detecta duplicidades por `GROUP BY idempotency_key HAVING count(*) > 1`; 3.2 índice homônimo divergente é bloqueado por consulta a `pg_indexes` exibindo o `indexdef` atual, sem aceitação silenciosa via `IF NOT EXISTS`. (4) **§R com checks catalogais estruturados**: §4.1 CHECK via `pg_get_constraintdef(c.oid)` (nunca `consrc`), sem `user_status_change_ops`; §4.2 parent guard via `pg_get_functiondef(...)`, sem `user_status_change_ops`; §4.3 `pg_index.indisunique=true`, `indnkeyatts=1`, `indnatts=1` (sem INCLUDE), coluna-chave resolvida por `pg_attribute` a partir de `indkey[0]` = `idempotency_key`, predicado via `pg_get_expr` normalizado equivalente a `idempotency_key IS NOT NULL`; §4.4 ordem dos dois marcadores literais em `rpc_admin_user_attempt_open` via `pg_get_functiondef(...)` e `strpos` — o marcador `attempt-history` aparece em posição estritamente menor que o marcador `generic parent_terminal`. (5) **Probes r3-b.3.4.5**: `R3B345-T1..T3A/T3B, T4, T5, T6` (com T3B/T4/T5/T6 explicitamente marcados como probes pré-migração em fixture controlada, com rollback integral). TS **inalterado**. Bloqueio do §R preservado. Item 6 permanece **parcial**. |
+| r3-b.3.4.5 | 4: `migration-v18.sql`, `test-plan-v18.md`, `v18-manifest.md`, `v18-manifest.sha256` | 15 | Item 6 — reordenamento diagnóstico + remoção estrutural in-place no SQL, sem tocar TS: (1) **Reordenamento em `rpc_admin_user_attempt_open`** com marcadores literais `attempt-history` e `generic parent_terminal`; (2) **Remoção estrutural de `user_status_change_ops`** do contrato de attempts (preflight, CHECK renomeado, parent guard); (3) **Endurecimento de `uq_user_op_attempts_idem`** (§3.1 duplicidade, §3.2 divergência); (4) **§R com checks catalogais** (`pg_get_constraintdef`, `pg_get_functiondef`, `pg_index`, `pg_attribute`, `pg_get_expr`, marcadores por `strpos`); (5) Probes `R3B345-T1..T3A/T3B, T4, T5, T6`. TS **inalterado**. Bloqueio do §R preservado. Item 6 permanece **parcial**. |
+| r3-b.3.4.5.3 (esta) | 4: `migration-v18.sql`, `test-plan-v18.md`, `v18-manifest.md`, `v18-manifest.sha256` | 15 | Item 6 — fatia corretiva mínima sobre `uq_user_op_attempts_idem`, sem tocar TS. (1) **Unificação preflight+CREATE em um único bloco DO §3.2**: resolução do nome via `pg_class` + `pg_namespace` **sem** filtrar `indrelid`; se nenhum objeto homônimo existir, o `CREATE UNIQUE INDEX uq_user_op_attempts_idem ... WHERE idempotency_key IS NOT NULL` é executado **dentro** do mesmo bloco; se existir, a validação catalogal roda no mesmo bloco (`relkind='i'`, `indrelid='public.user_op_attempts'::regclass`, `indisunique=true`, `indnkeyatts=1`, `indnatts=1`, coluna-chave `idempotency_key` via `pg_attribute`, predicado via `pg_get_expr` normalizado equivalente a `idempotency_key IS NOT NULL`). O segundo bloco DO que reconsultava por nome e criava condicionalmente **não existe mais**. Também **não existe mais** `CREATE UNIQUE INDEX IF NOT EXISTS` fora do bloco. (2) **Colisão concorrente é erro bloqueante**: nenhum SQLSTATE (`duplicate_table` / `duplicate_object` / `duplicate_relation`) é capturado por `EXCEPTION WHEN` no bloco unificado — o CREATE propaga qualquer falha de colisão. §3.1 (duplicidade de `idempotency_key`) preservado. §R inalterado (os mesmos checks catalogais r3-b.3.4.5 continuam confirmando o índice final). (3) Probes `R3B3453-T1` (bloco cria índice quando ausente) e `R3B3453-T2` (bloco valida e preserva índice pré-existente correto) adicionados em `admin-users-test-plan-v18.md`. TS **inalterado**. Bloqueio do §R preservado. Item 6 permanece **parcial**. |
 
 
 ## Tabela autoritativa de status (r3-b.3.4.1)
@@ -371,6 +372,83 @@ alteradas nesta fatia — ficam registradas como pendência documental
 para uma fatia posterior. O escopo autorizado desta fatia é
 rigorosamente restrito aos quatro arquivos abaixo.
 
+## Item 6 — correção r3-b.3.4.5.3 (esta fatia)
+
+Aplicado in-place no SQL, **sem** tocar o TypeScript e **sem** apêndice
+após o §R. Nenhuma execução SQL, DDL, DML ou migration real foi
+autorizada nesta fatia; a alteração é exclusivamente documental.
+Escopo rigorosamente restrito ao ponto §3.2 de `uq_user_op_attempts_idem`
+e aos probes correspondentes.
+
+### 1. Unificação preflight + CREATE de `uq_user_op_attempts_idem`
+
+O antigo par (bloco DO com `pg_indexes`/ILIKE + `CREATE UNIQUE INDEX IF
+NOT EXISTS` fora do bloco) foi **substituído** por um único bloco `DO
+$iv$` em §3.2. O bloco:
+
+1. Resolve o nome `public.uq_user_op_attempts_idem` via `pg_class` +
+   `pg_namespace` **sem** filtrar por `indrelid`. Isso detecta
+   qualquer homônimo — índice associado a outra tabela ou objeto de
+   `relkind` diferente de `i`.
+2. Se `v_relkind IS NULL` (nenhum objeto homônimo), executa
+   `EXECUTE 'CREATE UNIQUE INDEX uq_user_op_attempts_idem ON
+   public.user_op_attempts(idempotency_key) WHERE idempotency_key IS
+   NOT NULL'` **dentro** do próprio bloco e retorna. Não há mais um
+   `CREATE UNIQUE INDEX IF NOT EXISTS` fora do bloco.
+3. Se o objeto existir, validação catalogal completa: `relkind='i'`,
+   `indrelid = 'public.user_op_attempts'::regclass`, `indisunique =
+   true`, `indnkeyatts = 1`, `indnatts = 1` (sem `INCLUDE`), única
+   coluna-chave `idempotency_key` via `pg_attribute` a partir de
+   `indkey[0]`, e predicado obtido via `pg_get_expr(indpred, indrelid)`
+   e normalizado (lowercase + remoção de parênteses/espaços) para
+   `idempotency_keyisnotnull`.
+
+O segundo bloco DO que reconsultava por nome e criava o índice quando
+`v_relkind IS NULL` **não existe mais** — a criação ficou incorporada
+ao bloco único. `CREATE UNIQUE INDEX IF NOT EXISTS` deixa de aparecer
+no arquivo.
+
+### 2. Colisão concorrente é erro bloqueante
+
+O bloco unificado **não** possui `EXCEPTION WHEN duplicate_table`,
+`WHEN duplicate_object` ou `WHEN duplicate_relation`. Se uma sessão
+concorrente criar `uq_user_op_attempts_idem` entre a resolução
+inicial e o `CREATE`, o `CREATE UNIQUE INDEX` falha e a exceção
+propaga, abortando a migration. Nenhum SQLSTATE de colisão é
+capturado ou ignorado — é regra explícita do plano r3-b.3.4.5.3.
+
+### 3. §3.1 e §R preservados
+
+- §3.1 (preflight de duplicidade real de `idempotency_key`) permanece
+  como bloco separado antes de §3.2.
+- §R **não é alterado**. Os mesmos checks catalogais introduzidos em
+  r3-b.3.4.5 (`pg_index.indisunique`, `indnkeyatts=1`, `indnatts=1`,
+  coluna-chave via `pg_attribute`, predicado via `pg_get_expr`)
+  continuam validando o índice final independentemente de qual dos
+  dois caminhos (CREATE novo ou preservação de índice pré-existente)
+  o bloco §3.2 tenha percorrido.
+
+### 4. Probes
+
+Adicionados dois probes em `admin-users-test-plan-v18.md`:
+
+- `R3B3453-T1` — bloco único cria o índice quando ausente.
+- `R3B3453-T2` — bloco único valida e preserva índice pré-existente
+  correto (nenhum CREATE emitido; nenhum erro).
+
+Ambos são probes pré-migração em fixture controlada, com rollback
+integral. `R3B3452-T1..T2` mencionados no plano original não foram
+incorporados na base porque o próprio bloco unificado desta fatia
+substitui a estratégia validada por eles.
+
+### 5. Pendências documentais
+
+`admin-users-unique-index-strategy-v18.md`,
+`admin-users-server-functions-v18.md` e demais docs que referenciam
+o antigo par preflight+CREATE **não** foram alterados nesta fatia —
+pendência documental registrada para fatia posterior. Escopo desta
+fatia restrito aos quatro arquivos do ZIP abaixo.
+
 ## Bloqueio §R
 
 Preservado exatamente como r3-b.3.1/r3-b.3.2/r3-b.3.3/r3-b.3.3.2/
@@ -384,15 +462,15 @@ RAISE EXCEPTION
 Continua sendo o último statement executável da migration. Item 6
 permanece **parcial**.
 
-## Arquivos do ZIP r3-b.3.4.5 (19 arquivos)
+## Arquivos do ZIP r3-b.3.4.5.3 (19 arquivos)
 
-| Arquivo | Alterado em r3-b.3.4.5? |
+| Arquivo | Alterado em r3-b.3.4.5.3? |
 |---|---|
 | admin-users-v18-plan.md | não |
-| admin-users-migration-v18.sql | **sim** (§C.5.1 CHECK renomeado + preflight §2.1 + identificação dinâmica §2.2 + preflights §3.1/§3.2 do índice; parent guard sem `user_status_change_ops`; `rpc_admin_user_attempt_open` reordenado com dois marcadores literais; §R com checks catalogais §4.1–§4.4) |
+| admin-users-migration-v18.sql | **sim** (§3.2 unificado em um único bloco `DO $iv$`: resolução por nome via `pg_class`+`pg_namespace` sem filtrar `indrelid`; CREATE inline quando ausente; validação catalogal completa quando presente; `CREATE UNIQUE INDEX IF NOT EXISTS` externo removido; nenhum SQLSTATE de colisão capturado) |
 | admin-users-server-functions-v18.md | não (pendência documental registrada) |
-| admin-users-server-functions-v18.ts | não (TypeScript inalterado) |
-| admin-users-test-plan-v18.md | **sim** (nova seção "Probes r3-b.3.4.5" com R3B345-T1..T3A/T3B, T4, T5, T6; R3B344-T5 atualizado no texto) |
+| admin-users-server-functions-v18.ts | não (TypeScript inalterado; hash preservado) |
+| admin-users-test-plan-v18.md | **sim** (nova subseção "Probes r3-b.3.4.5.3" com `R3B3453-T1` e `R3B3453-T2`; texto de encerramento do item 6 atualizado) |
 | admin-users-acl-snapshot-v18.md | não |
 | admin-users-policies-snapshot-v18.md | não |
 | admin-users-audit-registry-preview-v18.md | não |

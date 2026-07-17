@@ -592,11 +592,15 @@ CREATE INDEX IF NOT EXISTS ix_user_op_attempts_parent
 -- =============================================================================
 -- r3-b.3.4.5 §3 — Endurecimento de uq_user_op_attempts_idem
 -- =============================================================================
--- Preflight bloqueante antes de CREATE UNIQUE INDEX. `CREATE INDEX IF NOT
--- EXISTS` aceitaria silenciosamente um índice preexistente com definição
--- divergente; nesta fatia é obrigatório detectar tanto (a) duplicidade real
--- de idempotency_key nos dados quanto (b) índice homônimo com definição
--- divergente do contrato.
+-- r3-b.3.4.5.3: um único bloco DO em §3.2 resolve, valida e (quando o objeto
+-- estiver ausente na consulta inicial) cria o índice. Não existe segundo
+-- bloco name-only. Não há aceite silencioso entre validação e CREATE: uma
+-- colisão concorrente (duplicate_table / duplicate_object / duplicate_relation)
+-- deve produzir erro bloqueante — nenhum SQLSTATE é capturado. `CREATE UNIQUE
+-- INDEX IF NOT EXISTS` não é usado, pois aceitaria silenciosamente um índice
+-- preexistente com definição divergente. §3.1 mantém a detecção de duplicidade
+-- real de idempotency_key. §R confirma catalogalmente que o índice final
+-- corresponde ao contrato.
 
 -- §3.1 — Chaves duplicadas: bloquear listando pares (chave, IDs).
 DO $iv$
@@ -617,33 +621,111 @@ BEGIN
   END IF;
 END $iv$;
 
--- §3.2 — Índice homônimo divergente: consultar pg_indexes e exigir
--- definição literal esperada (single-column idempotency_key, WHERE
--- idempotency_key IS NOT NULL). Divergência aborta expondo o indexdef.
+-- §3.2 (r3-b.3.4.5.3) — Um único bloco DO resolve, valida e, quando
+-- necessário, cria uq_user_op_attempts_idem. Não existe segundo bloco
+-- name-only e não há aceite silencioso: colisão concorrente entre a
+-- resolução por nome e o CREATE deve produzir erro bloqueante, nunca
+-- ser capturada ou ignorada (duplicate_table / duplicate_object /
+-- duplicate_relation não são tratados). A operação só é aprovada quando
+-- o índice correto existir e for posteriormente confirmado pelo §R.
 DO $iv$
-DECLARE v_def TEXT; v_ok BOOLEAN;
+DECLARE
+  v_relkind      "char";
+  v_indexrelid   oid;
+  v_indrelid     oid;
+  v_indisunique  boolean;
+  v_indnkeyatts  smallint;
+  v_indnatts     smallint;
+  v_attname      text;
+  v_indexdef     text;
+  v_pred_norm    text;
 BEGIN
-  SELECT indexdef INTO v_def
-    FROM pg_indexes
-   WHERE schemaname='public'
-     AND tablename='user_op_attempts'
-     AND indexname='uq_user_op_attempts_idem'
+  -- Resolução por nome (sem filtrar indrelid): abrange qualquer objeto
+  -- homônimo em public, seja índice associado a outra tabela ou não índice.
+  SELECT c.relkind, c.oid
+    INTO v_relkind, v_indexrelid
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'public'
+     AND c.relname = 'uq_user_op_attempts_idem'
    LIMIT 1;
-  IF v_def IS NOT NULL THEN
-    v_ok := (v_def ILIKE 'CREATE UNIQUE INDEX%'
-             AND v_def ILIKE '%(idempotency_key)%'
-             AND v_def ILIKE '%WHERE%idempotency_key IS NOT NULL%');
-    IF NOT v_ok THEN
-      RAISE EXCEPTION
-        'r3-b.3.4.5: uq_user_op_attempts_idem já existe com definição divergente do contrato (regularizar manualmente). indexdef atual: %',
-        v_def;
-    END IF;
-  END IF;
-END $iv$;
 
-CREATE UNIQUE INDEX IF NOT EXISTS uq_user_op_attempts_idem
-  ON public.user_op_attempts(idempotency_key)
-  WHERE idempotency_key IS NOT NULL;
+  IF v_relkind IS NULL THEN
+    -- Nenhum objeto homônimo na consulta inicial: CREATE direto.
+    -- Se uma sessão concorrente criar objeto de mesmo nome antes deste
+    -- CREATE, a criação falha naturalmente (erro bloqueante). Nenhum
+    -- SQLSTATE é capturado aqui — a falha propaga.
+    EXECUTE 'CREATE UNIQUE INDEX uq_user_op_attempts_idem '
+         || 'ON public.user_op_attempts(idempotency_key) '
+         || 'WHERE idempotency_key IS NOT NULL';
+    RETURN;
+  END IF;
+
+  -- Objeto homônimo encontrado: precisa ser índice.
+  IF v_relkind <> 'i' THEN
+    RAISE EXCEPTION
+      'r3-b.3.4.5.3 §3.2: public.uq_user_op_attempts_idem existe mas não é índice (relkind=%). Regularizar manualmente.',
+      v_relkind;
+  END IF;
+
+  -- Carregar pg_index pelo indexrelid resolvido.
+  SELECT i.indrelid, i.indisunique, i.indnkeyatts, i.indnatts
+    INTO v_indrelid, v_indisunique, v_indnkeyatts, v_indnatts
+    FROM pg_index i
+   WHERE i.indexrelid = v_indexrelid;
+
+  SELECT pg_get_indexdef(v_indexrelid) INTO v_indexdef;
+
+  -- indrelid deve ser exatamente public.user_op_attempts.
+  IF v_indrelid <> 'public.user_op_attempts'::regclass THEN
+    RAISE EXCEPTION
+      'r3-b.3.4.5.3 §3.2: índice uq_user_op_attempts_idem associado a tabela diferente de public.user_op_attempts. indexdef atual: %',
+      v_indexdef;
+  END IF;
+
+  -- Propriedades estruturais.
+  IF NOT v_indisunique THEN
+    RAISE EXCEPTION
+      'r3-b.3.4.5.3 §3.2: uq_user_op_attempts_idem não é UNIQUE. indexdef atual: %',
+      v_indexdef;
+  END IF;
+  IF v_indnkeyatts <> 1 OR v_indnatts <> 1 THEN
+    RAISE EXCEPTION
+      'r3-b.3.4.5.3 §3.2: uq_user_op_attempts_idem com forma inesperada (indnkeyatts=%, indnatts=%; esperado 1/1 sem INCLUDE). indexdef atual: %',
+      v_indnkeyatts, v_indnatts, v_indexdef;
+  END IF;
+
+  -- Única coluna-chave deve ser idempotency_key.
+  SELECT a.attname
+    INTO v_attname
+    FROM pg_attribute a
+   WHERE a.attrelid = v_indrelid
+     AND a.attnum = (SELECT indkey[0] FROM pg_index WHERE indexrelid = v_indexrelid);
+  IF v_attname IS DISTINCT FROM 'idempotency_key' THEN
+    RAISE EXCEPTION
+      'r3-b.3.4.5.3 §3.2: uq_user_op_attempts_idem com coluna-chave inesperada (%; esperado idempotency_key). indexdef atual: %',
+      v_attname, v_indexdef;
+  END IF;
+
+  -- Predicado parcial exclusivamente equivalente a idempotency_key IS NOT NULL.
+  SELECT pg_get_expr(i.indpred, i.indrelid)
+    INTO v_pred_norm
+    FROM pg_index i
+   WHERE i.indexrelid = v_indexrelid;
+  IF v_pred_norm IS NULL THEN
+    RAISE EXCEPTION
+      'r3-b.3.4.5.3 §3.2: uq_user_op_attempts_idem sem predicado parcial (esperado idempotency_key IS NOT NULL). indexdef atual: %',
+      v_indexdef;
+  END IF;
+  IF lower(regexp_replace(v_pred_norm, '[()\s]+', '', 'g'))
+     <> 'idempotency_keyisnotnull' THEN
+    RAISE EXCEPTION
+      'r3-b.3.4.5.3 §3.2: uq_user_op_attempts_idem com predicado divergente (normalizado: "%"; esperado "idempotency_key is not null"). indexdef atual: %',
+      v_pred_norm, v_indexdef;
+  END IF;
+
+  -- Índice pré-existente é válido: preservar. Não recriar.
+END $iv$;
 -- r3-b.3.4.3 item 3: no máximo uma attempt em state='started' por op-pai.
 -- Preflight bloqueante: se já houver mais de uma linha started para o mesmo
 -- (parent_table, parent_op_id), abortar o pacote e listar os IDs. Nenhuma
