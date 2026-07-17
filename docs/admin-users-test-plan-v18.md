@@ -936,5 +936,38 @@ fixture controlada. As regras são estritas:
 
 Item 6 permanece **parcial** até a execução dos 12 probes r3-b.3.4.1,
 dos 9 probes r3-b.3.4.2, dos 7 probes r3-b.3.4.3, dos 7 probes
-r3-b.3.4.4 (com `R3B344-T5` atualizado nesta fatia) e destes 6 probes
-r3-b.3.4.5. Alinhamento TS ↔ SQL (itens 7 e 15) continua pendente.
+r3-b.3.4.4 (com `R3B344-T5` atualizado nesta fatia), dos 6 probes
+r3-b.3.4.5 e dos 2 probes r3-b.3.4.5.3 abaixo. Alinhamento TS ↔ SQL
+(itens 7 e 15) continua pendente.
+
+## Probes r3-b.3.4.5.3 (item 6, unificação preflight+CREATE de uq_user_op_attempts_idem)
+
+### R3B3453-T1 — bloco único cria o índice quando ausente
+- Probe **pré-migração** em transação isolada ou banco descartável.
+- Garantir que **nenhum** objeto `public.uq_user_op_attempts_idem` exista
+  (nem índice, nem qualquer outra relação homônima).
+- Executar apenas o bloco único de §3.2 da migration.
+- Esperado: o `CREATE UNIQUE INDEX uq_user_op_attempts_idem` é executado
+  dentro do próprio bloco. Após a execução, o índice existe com:
+  - `indrelid = 'public.user_op_attempts'::regclass`;
+  - `indisunique = true`;
+  - `indnkeyatts = 1` e `indnatts = 1` (sem `INCLUDE`);
+  - única coluna-chave = `idempotency_key`;
+  - predicado normalizado = `idempotency_key IS NOT NULL`.
+- Nenhum SQLSTATE de colisão (`duplicate_table` / `duplicate_object` /
+  `duplicate_relation`) é capturado — se uma sessão concorrente criasse
+  objeto homônimo, o CREATE falharia bloqueando o pacote.
+- Rollback integral ao término.
+
+### R3B3453-T2 — bloco único valida e preserva índice pré-existente correto
+- Probe **pré-migração** em transação isolada ou banco descartável.
+- Criar previamente `public.uq_user_op_attempts_idem` exatamente conforme
+  o contrato (`UNIQUE`, coluna-chave `idempotency_key`, `WHERE idempotency_key
+  IS NOT NULL`, sem `INCLUDE`, single-column).
+- Executar novamente o bloco único de §3.2 da migration.
+- Esperado: todas as validações catalogais passam (índice, `indrelid`
+  correto, `indisunique`, `indnkeyatts=1`, `indnatts=1`, coluna-chave e
+  predicado normalizado); nenhum `CREATE` é emitido; nenhuma tentativa
+  de recriação; nenhum erro. O índice pré-existente é preservado.
+- Rollback integral ao término.
+
