@@ -592,11 +592,15 @@ CREATE INDEX IF NOT EXISTS ix_user_op_attempts_parent
 -- =============================================================================
 -- r3-b.3.4.5 §3 — Endurecimento de uq_user_op_attempts_idem
 -- =============================================================================
--- Preflight bloqueante antes de CREATE UNIQUE INDEX. `CREATE INDEX IF NOT
--- EXISTS` aceitaria silenciosamente um índice preexistente com definição
--- divergente; nesta fatia é obrigatório detectar tanto (a) duplicidade real
--- de idempotency_key nos dados quanto (b) índice homônimo com definição
--- divergente do contrato.
+-- r3-b.3.4.5.3: um único bloco DO em §3.2 resolve, valida e (quando o objeto
+-- estiver ausente na consulta inicial) cria o índice. Não existe segundo
+-- bloco name-only. Não há aceite silencioso entre validação e CREATE: uma
+-- colisão concorrente (duplicate_table / duplicate_object / duplicate_relation)
+-- deve produzir erro bloqueante — nenhum SQLSTATE é capturado. `CREATE UNIQUE
+-- INDEX IF NOT EXISTS` não é usado, pois aceitaria silenciosamente um índice
+-- preexistente com definição divergente. §3.1 mantém a detecção de duplicidade
+-- real de idempotency_key. §R confirma catalogalmente que o índice final
+-- corresponde ao contrato.
 
 -- §3.1 — Chaves duplicadas: bloquear listando pares (chave, IDs).
 DO $iv$
