@@ -1,187 +1,137 @@
-# Fatia r3-b.3.4.5 — Revisão v18 (Item 6 parcial, versão final corrigida)
+# Geração do pacote documental r3-b.3.4.5.1 — Revisão v18 (Item 6 parcial)
 
-Aprovado apenas para geração documental do ZIP `/mnt/documents/admin-users-v18-review-r3-b.3.4.5.zip`. Nenhuma execução SQL, DDL, DML, migration real ou implementação está autorizada. TypeScript intacto. §R permanece como último bloco executável e termina com:
+Aprovado exclusivamente para gerar `/mnt/documents/admin-users-v18-review-r3-b.3.4.5.1.zip`. Nenhuma execução SQL/DDL/DML, nenhuma migration real, nenhuma implementação. Nenhuma alteração em `src/` ou `supabase/migrations/`. TypeScript byte a byte inalterado. §R permanece como último bloco executável e termina exatamente com:
 
 ```sql
 RAISE EXCEPTION 'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';
 ```
 
-Item 6 permanece parcial após esta entrega.
+Item 6 permanece **parcial** após a entrega.
 
-## Escopo autorizado — rigoroso
+## Escopo autorizado (4 arquivos)
 
-Alterar somente:
 - `docs/admin-users-migration-v18.sql`
 - `docs/admin-users-test-plan-v18.md`
 - `docs/admin-users-v18-manifest.md`
 - `docs/admin-users-v18-manifest.sha256`
 
-Referências desatualizadas em `admin-users-unique-index-strategy-v18.md`, `admin-users-server-functions-v18.md` e demais docs permanecem intactas e são registradas como pendência documental no manifesto para fatia posterior.
+ZIP mantém exatamente os 19 arquivos da revisão v18. Nenhum outro arquivo de `docs/` pode ser alterado.
 
-Entrega: `/mnt/documents/admin-users-v18-review-r3-b.3.4.5.zip`, contendo os mesmos 19 arquivos de `docs/` da revisão v18.
+## 1. Preflight de `uq_user_op_attempts_idem` — validação catalogal estruturada
 
-## 1. Reordenar diagnóstico em `rpc_admin_user_attempt_open`
+Substituir integralmente a checagem textual (`ILIKE` sobre `indexdef`) por validação catalogal estruturada usando `pg_class`, `pg_namespace`, `pg_index`, `pg_attribute`. `pg_indexes` só para diagnóstico legível.
 
-Exclusivo a `public.rpc_admin_user_attempt_open`. Nomes inexistentes (`rpc_admin_user_attempt_confirm`, `rpc_admin_user_attempt_fail`) não aparecem. C2/C4 mantêm a ordem de r3-b.3.4.4 e não são alterados.
+Antes de qualquer `CREATE UNIQUE INDEX`, existindo índice homônimo `public.uq_user_op_attempts_idem`, exigir cumulativamente:
 
-Ordem obrigatória em `attempt_open`:
-1. Validar `_parent_table` contra a whitelist fechada.
-2. Fora da whitelist → `invalid_parent_table` antes de qualquer SQL dinâmico, lock ou INSERT.
-3. Resolver schema/tabela exclusivamente por mapeamento interno.
-4. `SELECT ... FOR UPDATE` na operação-pai.
-5. Carregar última attempt relevante.
-6. Se última = `confirmed`:
-   - parent `confirmed` → `attempt_already_confirmed`;
-   - parent em estado aberto permitido → `parent_state_inconsistent`.
-7. Se não houver attempt `confirmed` relevante e parent terminal → `parent_terminal`.
-8. Demais validações contratadas: `attempt_kind_mismatch`, uma única `started`, replay idempotente, `attempt_already_open`, invariantes existentes.
+- schema = `public`;
+- nome = `uq_user_op_attempts_idem`;
+- `i.indrelid = 'public.user_op_attempts'::regclass`;
+- `i.indisunique = true`;
+- `i.indnkeyatts = 1`;
+- `i.indnatts = 1`;
+- nenhuma coluna `INCLUDE`;
+- uma única coluna-chave;
+- coluna-chave, via `pg_attribute`, exatamente `idempotency_key`;
+- predicado por `pg_get_expr(i.indpred, i.indrelid)`, normalizado, equivalente exclusivamente a `idempotency_key IS NOT NULL`.
 
-Dois marcadores únicos, literais, inseridos no corpo da função:
+Qualquer divergência aborta antes do `CREATE`, exibindo `indexdef` atual. `CREATE UNIQUE INDEX IF NOT EXISTS` não é mecanismo de validação. O `CREATE` só ocorre com ausência do índice homônimo e aprovação de todos os preflights.
 
-```sql
--- r3-b.3.4.5: attempt-history precedes parent_terminal in attempt_open
+## 2. §R — validação catalogal do índice
+
+Incluir explicitamente `i.indrelid = 'public.user_op_attempts'::regclass`. Preservar `indisunique=true`, `indnkeyatts=1`, `indnatts=1`, sem `INCLUDE`, coluna-chave única via `pg_attribute` = `idempotency_key`, predicado normalizado equivalente exclusivamente a `idempotency_key IS NOT NULL`. §R permanece como último bloco executável; `RAISE EXCEPTION` final preservado exatamente.
+
+## 3. Retirada estrutural completa de `user_status_change_ops` do contrato de attempts
+
+Remover do corpo documental da migration:
+
+- adição de `current_attempt_id` em `user_status_change_ops` apontando para `user_op_attempts`;
+- FK correspondente;
+- índices exclusivos desse vínculo;
+- campos `retries`, `abandoned` ou equivalentes exclusivos ao contrato de attempts;
+- verificações em §R que exijam `user_status_change_ops.current_attempt_id`;
+- comentários autoritativos classificando `user_status_change_ops` como parent de attempts;
+- referências estruturais que a incluam na autoridade/ciclo de vida de `user_op_attempts`.
+
+**Não remover** a tabela, suas funções próprias, nem estruturas independentes de disable/reactivate. Nenhum DROP/DELETE/UPDATE/INSERT no ambiente real.
+
+## 4. Plano de testes — oito probes
+
+Corrigir contagem para **oito/8**: R3B345-T1, T2, T3A, T3B, T4, T5A, T5B, T6.
+
+- **R3B345-T5A** — índice com `INCLUDE (state)` divergente: só preflight; aborto antes do `CREATE`; exibir `indexdef`; identificar `indnatts <> indnkeyatts`; rollback integral.
+- **R3B345-T5B** — índice com predicado adicional `state='started'` divergente: só preflight; aborto antes do `CREATE`; exibir `indexdef`; rejeitar predicado adicional; rollback integral.
+
+Probes pré-migração **T3B, T4, T5A, T5B, T6**: estado legado apenas em transação isolada/banco descartável; executar somente preflight; comprovar bloqueio e mensagem; rollback integral; nunca adulterar ambiente real.
+
+## 5. Invariância do TypeScript
+
+`docs/admin-users-server-functions-v18.ts` permanece byte a byte inalterado. SHA-256 esperado:
+
+```
+23411cdc0dc07faa31450012093c511c2c94883500e44a96a60227129cba7776
 ```
 
-E, imediatamente antes do branch genérico:
+Qualquer valor diferente bloqueia a entrega.
 
-```sql
--- r3-b.3.4.5: generic parent_terminal after attempt-history
-```
+## 6. Manifesto — seção r3-b.3.4.5.1
 
-Atualizar probe `R3B344-T5` para apontar `rpc_admin_user_attempt_open` e cobrir os dois caminhos (`attempt_already_confirmed` e `parent_state_inconsistent`).
+Em `admin-users-v18-manifest.md`, registrar:
 
-## 2. Remover `user_status_change_ops` do contrato de attempts
+- substituição da checagem textual por validação catalogal estruturada;
+- inclusão explícita de `indrelid` no §R;
+- rejeição de `INCLUDE`;
+- rejeição de predicado adicional;
+- retirada estrutural completa de `user_status_change_ops` do contrato de attempts;
+- contagem corrigida para oito probes;
+- divisão em R3B345-T5A e R3B345-T5B;
+- invariância do TypeScript e SHA-256 esperado;
+- manutenção do item 6 como parcial;
+- manutenção da proibição de execução;
+- pendências documentais fora do escopo.
 
-### 2.1 Preflight de linhas legadas
+Não declarar o item 6 concluído.
 
-Antes de alterar a constraint, bloco `DO $iv$` documental:
+## 7. `admin-users-v18-manifest.sha256` — convenção determinística
 
-```sql
-SELECT id FROM public.user_op_attempts
-WHERE parent_table = 'user_status_change_ops';
-```
+18 linhas não autorreferentes: SHA-256 convencional, verificáveis com `sha256sum -c` após excluir a linha autorreferente.
 
-Havendo linhas, `RAISE EXCEPTION` listando IDs. Sem DELETE, sem correção automática, sem migração.
+Linha autorreferente (determinística):
 
-### 2.2 Identificação dinâmica do CHECK
+1. gerar arquivo com 19 linhas;
+2. substituir temporariamente o hash autorreferente por 64 caracteres `0`;
+3. calcular SHA-256 do arquivo completo normalizado;
+4. registrar o resultado no campo autorreferente;
+5. documentar no manifesto o comando/script exato para reproduzir;
+6. não alegar compatibilidade direta com `sha256sum -c` para a linha autorreferente.
 
-Localizar em `pg_constraint` o CHECK sobre `public.user_op_attempts` cuja definição, obtida por `pg_get_constraintdef(c.oid)`, referencie `parent_table`. Regras:
-- 0 candidatos → bloquear;
-- mais de 1 candidato → bloquear e listar os `conname` encontrados;
-- exatamente 1 candidato → remover com `EXECUTE format('ALTER TABLE public.user_op_attempts DROP CONSTRAINT %I', v_conname)`.
+Manifesto documenta separadamente: comando de validação das 18 linhas convencionais; comando/script da linha autorreferente; normalização por 64 zeros; determinismo. Recalcular e reescrever com exatamente 19 linhas.
 
-Recriar com nome explícito e estável `user_op_attempts_parent_table_check`. Whitelist final:
-- `user_invitation_requests`
-- `user_auth_pending_ops`
-- `user_access_link_ops`
-- `invitation_reconcile_ops`
+## 8. Empacotamento
 
-### 2.3 Parent guard
+Gerar `/mnt/documents/admin-users-v18-review-r3-b.3.4.5.1.zip` com exatamente os 19 arquivos de v18. Apenas os quatro autorizados podem diferir em relação a r3-b.3.4.5.
 
-`user_op_attempts_parent_guard` aceita somente as quatro tabelas da whitelist final. Nenhum branch, CASE ou fallback com `user_status_change_ops`.
+## 9. Relatório final
 
-## 3. Endurecer `uq_user_op_attempts_idem`
+- caminho completo do ZIP;
+- SHA-256 externo do ZIP;
+- total de arquivos no ZIP: 19;
+- lista dos quatro arquivos alterados;
+- confirmação de que nenhum outro arquivo mudou;
+- SHA-256 de `docs/admin-users-server-functions-v18.ts` e confirmação de `23411cdc0dc07faa31450012093c511c2c94883500e44a96a60227129cba7776`;
+- TypeScript byte a byte inalterado;
+- ausência de alterações em `src/` e `supabase/migrations/`;
+- nenhuma execução SQL/DDL/DML;
+- §R permanece como último bloco executável;
+- §R termina exatamente com:
 
-Preflight bloqueante antes de `CREATE UNIQUE INDEX`.
+  ```sql
+  RAISE EXCEPTION 'PACOTE PARCIAL: execução proibida até conclusão de r3-c/r3-d';
+  ```
 
-### 3.1 Chaves duplicadas
+- item 6 permanece parcial.
 
-```sql
-SELECT idempotency_key, array_agg(id ORDER BY id)
-FROM public.user_op_attempts
-WHERE idempotency_key IS NOT NULL
-GROUP BY idempotency_key
-HAVING count(*) > 1;
-```
-
-Duplicidades → bloquear listando chaves e IDs. Sem correção automática.
-
-### 3.2 Índice homônimo divergente
-
-Se existir índice `uq_user_op_attempts_idem`, consultar `pg_indexes` para diagnóstico legível. Definição divergente do contrato → bloquear exibindo `indexdef` atual. Não aceitar silenciosamente via `IF NOT EXISTS`.
-
-## 4. §R — checks catalogais estruturados
-
-Manter §R como último bloco executável, preservando o `RAISE EXCEPTION` final de pacote parcial.
-
-### 4.1 CHECK de `parent_table`
-
-Via `pg_get_constraintdef(c.oid)` (nunca `pg_constraint.consrc`):
-- `conname = 'user_op_attempts_parent_table_check'`;
-- contém as quatro tabelas da whitelist final;
-- não contém `user_status_change_ops`.
-
-### 4.2 Parent guard
-
-Via `pg_get_functiondef(...)`, `user_op_attempts_parent_guard`:
-- contém as quatro tabelas permitidas;
-- não contém `user_status_change_ops`.
-
-### 4.3 Índice `uq_user_op_attempts_idem`
-
-Via catálogos estruturados:
-- `pg_index.indisunique = true`;
-- `indrelid = 'public.user_op_attempts'::regclass`;
-- `pg_index.indnkeyatts = 1`;
-- `pg_index.indnatts = 1`;
-- sem colunas `INCLUDE`;
-- única coluna-chave resolvida por `pg_attribute` = `idempotency_key`;
-- predicado obtido por `pg_get_expr(i.indpred, i.indrelid)`, normalizado (espaços e parênteses), equivalente a `idempotency_key IS NOT NULL`.
-
-### 4.4 Ordem em `attempt_open`
-
-Via `pg_get_functiondef(...)` e `strpos`:
-- ambos os marcadores existem;
-- `strpos(marker_history) > 0`;
-- `strpos(marker_generic) > 0`;
-- `strpos(marker_history) < strpos(marker_generic)`.
-
-Nunca usar a primeira ocorrência genérica do texto `parent_terminal`.
-
-## 5. Probes em `admin-users-test-plan-v18.md`
-
-Atualizar `R3B344-T5` conforme §1.
-
-Adicionar:
-- **R3B345-T1** — `attempt_open`: parent `confirmed` + última attempt `confirmed` → `attempt_already_confirmed`.
-- **R3B345-T2** — `attempt_open`: parent aberto + última attempt `confirmed` → `parent_state_inconsistent`.
-- **R3B345-T3A** — `rpc_admin_user_attempt_open` com `parent_table='user_status_change_ops'` → `invalid_parent_table`; rejeição antes de SQL dinâmico, lock ou INSERT.
-- **R3B345-T3B** — INSERT direto em `public.user_op_attempts` com `parent_table='user_status_change_ops'`, em fixture transacional controlada, rejeitado pelo CHECK e/ou pelo `user_op_attempts_parent_guard`.
-- **R3B345-T4** — linha legada com `parent_table='user_status_change_ops'` faz o preflight de §2.1 abortar o ALTER, listando IDs.
-- **R3B345-T5** — índice homônimo `uq_user_op_attempts_idem` com definição divergente faz o preflight de §3.2 abortar exibindo `indexdef` atual.
-- **R3B345-T6** — duplicidade existente de `idempotency_key` faz o preflight de §3.1 abortar antes da criação do índice, listando chaves e IDs.
-
-Regras dos probes pré-migração (T3B, T4, T5, T6), declaradas explicitamente no plano de testes:
-1. montar o estado legado somente em transação isolada ou banco descartável;
-2. executar apenas o trecho de preflight correspondente;
-3. comprovar o bloqueio e a mensagem esperada;
-4. executar rollback integral;
-5. nunca adulterar o ambiente real para produzir o cenário.
-
-## 6. Manifesto, hashes e empacotamento
-
-`admin-users-v18-manifest.md` recebe a seção **r3-b.3.4.5** registrando:
-- correção da ordem de `attempt_open`;
-- retirada estrutural de `user_status_change_ops`;
-- identificação dinâmica da constraint (0 / mais de 1 / exatamente 1);
-- endurecimento de `uq_user_op_attempts_idem`;
-- checks catalogais do §R;
-- atualização do `R3B344-T5`;
-- inclusão de `R3B345-T1` a `R3B345-T6`, com T3A e T3B separados;
-- pendências documentais em `admin-users-unique-index-strategy-v18.md`, `admin-users-server-functions-v18.md` e demais arquivos fora do escopo.
-
-`admin-users-v18-manifest.sha256`: recalcular SHA-256 dos 19 arquivos de `docs/` e reescrever com 19 linhas.
-
-Empacotar os 19 arquivos em `/mnt/documents/admin-users-v18-review-r3-b.3.4.5.zip` e emitir `<presentation-artifact>` para o ZIP.
-
-Ao concluir, reportar: SHA-256 externo do ZIP; quantidade total de arquivos (19); quatro arquivos alterados; TypeScript inalterado; §R como último bloco executável; item 6 parcial.
+Após entrega do ZIP, aguardar análise do usuário antes de qualquer avanço.
 
 ## Fora do escopo
 
-- Nenhuma alteração em `src/`.
-- Nenhuma alteração no TypeScript.
-- Nenhuma migration real em `supabase/migrations/`.
-- Nenhuma execução SQL.
-- Nenhum DML no ambiente real.
-- Nenhum arquivo adicional de `docs/` alterado.
-- Nenhuma autorização de implementação.
+Nada em `src/`. Nada em TypeScript. Nenhuma migration real. Nenhuma execução SQL. Nenhum DML. Nenhum outro arquivo de `docs/`. Nenhum avanço para r3-c. Nenhuma autorização de implementação.
