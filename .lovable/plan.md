@@ -1,99 +1,203 @@
-# Fatia corretiva r3-b.3.4.5.5 — Revisão v18 (Item 6 parcial)
 
-Pacote **exclusivamente documental**. Base = r3-b.3.4.5.4. Nenhuma execução SQL/DDL/DML, nenhuma migration real, nenhuma implementação. Nenhuma alteração em `src/`, `supabase/migrations/`, no SQL ou no TypeScript.
+# Correção controlada — GEO manual da Base Operacional (revisado)
 
-Invariâncias obrigatórias:
-- `docs/admin-users-migration-v18.sql` byte a byte inalterado — SHA-256 = `b7e463729ec4c68af19683c8384b77b5d2bf9f74f9a5bc979facff6dcf5fba86`.
-- `docs/admin-users-server-functions-v18.ts` byte a byte inalterado — SHA-256 = `23411cdc0dc07faa31450012093c511c2c94883500e44a96a60227129cba7776`.
-- §R permanece intacto como último bloco executável.
-- Item 6 permanece **parcial**. Nenhum avanço para r3-c.
+Escopo mínimo, dois arquivos. Sem migration, sem DDL, sem correção
+massiva de dados.
 
-## Escopo autorizado (3 arquivos)
+## Arquivos afetados
 
-- `docs/admin-users-test-plan-v18.md`
-- `docs/admin-users-v18-manifest.md`
-- `docs/admin-users-v18-manifest.sha256`
+- `src/lib/api/geocoding.functions.ts`
+- `src/pages/TechniciansBase.tsx`
 
-ZIP final = exatamente os 19 arquivos de v18. Os 16 demais permanecem byte a byte inalterados.
+## 1. Backend — `updateAddressGeocoding`
 
-## 1. Correção de R3B21-T2 (plano de testes)
+### Contrato
 
-No teste "R3B21-T2 — Parent guard resolve schema por tabela", substituir a lista atual `('user_status_change_ops','user_auth_pending_ops','user_access_link_ops')` que resolve em `public.%I` pela regra coerente com a whitelist final:
+- `inputValidator` ganha campo opcional
+  `context?: 'technician_base'` (tipado, não boolean genérico).
+- Validação de área via `validateCoordAgainstArea` é dispensada
+  **somente** quando `context === 'technician_base'` e apenas no
+  cenário em que `city`/`state` do endereço estão ausentes. Demais
+  chamadores e demais validações geográficas específicas já existentes
+  seguem o comportamento atual.
+- Validação de coordenadas no backend, obrigatória em todos os
+  contextos:
+  - `Number.isFinite(latitude)` e `Number.isFinite(longitude)`;
+  - `latitude` entre `-90` e `90`;
+  - `longitude` entre `-180` e `180`.
+  - Falha → `{ success:false, reason:"INVALID_COORDS", message:"..." }`,
+    sem tocar em `addresses`, `address_corrections`,
+    `operational_visits` ou RPC.
+  - **Não** introduzir faixas fixas regionais (LAT `-1.7/-1.0`, LNG
+    `-48.8/-48.2`) no backend — elas restringiriam a
+    Belém/Ananindeua e bloqueariam bases válidas em outras áreas
+    operacionais (Castanhal, Paragominas etc.). A faixa restrita
+    permanece apenas na UI atual, sem novo espelhamento no backend.
+- Permissão via `assertCanAct(..., "fix_geo")` preservada.
+- Tratamento de `manual_correction` prévio preservado.
 
-- `user_auth_pending_ops` e `user_access_link_ops` → resolvem em `public.%I`;
-- `user_invitation_requests` e `invitation_reconcile_ops` → resolvem em `admin_internal`;
-- `user_status_change_ops` **fora da whitelist**;
-- `parent_table='user_status_change_ops'` deve abortar com `invalid_parent_table` (ou erro equivalente contratado) **antes** de SQL dinâmico, lock ou INSERT.
+### Ordem de persistência
 
-Whitelist final dos quatro parents (não alterar):
-```text
-user_invitation_requests
-user_auth_pending_ops
-user_access_link_ops
-invitation_reconcile_ops
+1. **UPDATE principal primeiro** em `public.addresses`:
+
+   ```
+   .update({
+     latitude, longitude, lat, lng,
+     geocoding_status: data.isManual ? 'manual' : data.status,
+     manual_correction: data.isManual || current?.manual_correction,
+     last_geocoded_at: now()
+   })
+   .eq("id", data.addressId)
+   .select("id, latitude, longitude, lat, lng, geocoding_status, manual_correction, last_geocoded_at")
+   .maybeSingle()
+   ```
+
+2. Tratamento de erro do UPDATE principal:
+   - Se `error` estiver presente, **não** existe linha válida para
+     seguir. O tratamento atual de conflito de unicidade só é
+     preservado se, além de identificar o conflito, resolver
+     explicitamente e obter a linha realmente persistida (por exemplo,
+     `select().eq("id", data.addressId).maybeSingle()` bem-sucedido
+     apontando para o mesmo `addressId`). Se isso não ocorrer:
+     - não executar `address_corrections`;
+     - não executar RPC de backfill;
+     - não atualizar `operational_visits`;
+     - retornar
+       `{ success:false, reason:"ADDRESS_NOT_UPDATED", message:"..." }`
+       ou propagar o erro original com `throw` (comportamento atual);
+     - nunca continuar para efeitos secundários sem linha confirmada.
+
+3. Confirmar persistência (após UPDATE sem erro):
+   - `row !== null` (exatamente uma linha);
+   - `row.id === data.addressId`;
+   - `Number(row.latitude)` e `Number(row.longitude)` coincidem com o
+     enviado por tolerância numérica (`Math.abs(diff) < 1e-6`);
+     mesma comparação em `lat`/`lng`. Sem igualdade textual/estrita.
+
+4. Se zero linhas ou divergência:
+   - **não** executar `address_corrections`, backfill nem UPDATE em
+     `operational_visits`;
+   - retornar
+     `{ success:false, reason:"ADDRESS_NOT_UPDATED",
+        message:"Nenhum endereço atualizado (id inexistente, bloqueado ou divergência de valores persistidos)." }`.
+
+5. Somente com GEO principal confirmada, executar os efeitos
+   secundários, cada um em `try/catch` isolado, acumulando warnings:
+   - `insert public.address_corrections` (usa `data.reason`, `userId`);
+   - `rpc backfill_address_coords_to_visits`;
+   - `update public.operational_visits set snapshot_latitude,
+     snapshot_longitude, geo_source='manual_correction_v5'
+     where address_id = data.addressId`.
+   Falha aqui **não** derruba a GEO: retorno permanece
+   `success:true` com `warnings: string[]`.
+
+### Envelope de retorno
+
+Sucesso:
+
+```
+{
+  success: true,
+  addressId,
+  latitude,
+  longitude,
+  geocodingStatus,
+  manualCorrection,
+  warnings?: string[]
+}
 ```
 
-## 2. Correção de R3A-T5 (plano de testes)
+Falha:
 
-Em "R3A-T5 — Attempts multi-linha (S12 parcial)", remover a afirmação de que `user_status_change_ops` recebe `current_attempt_id`, `retries`, `abandoned`. Reescrever para registrar:
+```
+{
+  success: false,
+  reason: "INVALID_COORDS" | "NO_AREA" | "ADDRESS_NOT_UPDATED" | ...,
+  message: string
+}
+```
 
-- `public.user_auth_pending_ops` recebe `current_attempt_id` (referencia `user_op_attempts.id`), `retries`, `abandoned`;
-- `public.user_status_change_ops` permanece independente do contrato de attempts;
-- `user_status_change_ops` não possui `current_attempt_id`, FK ou vínculo estrutural com `user_op_attempts`;
-- A autoridade multi-attempt permanece em `public.user_op_attempts` para os quatro parents da whitelist final.
+Compatível com callers existentes: campos adicionados, nenhum removido.
 
-Preservar o restante do teste.
+## 2. Frontend — `handleSaveManualGeo` em `TechniciansBase.tsx`
 
-## 3. Revisão de consistência no plano de testes
+- Passar `context:'technician_base'` para `updateGeocodingFn`.
+- Guardar o retorno em `result`.
+- Considerar a operação concluída somente quando
+  `result?.success === true`.
 
-Varrer o arquivo inteiro em busca de afirmações autoritativas ou resultados esperados incompatíveis com a arquitetura final:
+Quando `result?.success !== true`:
 
-- `user_status_change_ops` pertence à whitelist de attempts;
-- `user_status_change_ops` é operação-pai de attempts;
-- `user_status_change_ops` possui `current_attempt_id` ligado a `user_op_attempts`;
-- `user_status_change_ops` recebe `retries`/`abandoned` pelo contrato de attempts.
+- exibir:
+  `toast.error(result?.message ?? "Não foi possível salvar a GEO manual.")`;
+- manter o painel aberto;
+- manter latitude, longitude e observação preenchidas;
+- não executar `fetchTechnicians`;
+- não limpar `manualCoords`;
+- não exibir "Base OK";
+- encerrar o handler com `return`.
 
-Corrigir **somente** essas afirmações. **Preservar** referências legítimas em: testes de `parent_table` inválida, preflight de linhas legadas, verificação de ausência na whitelist, fluxo próprio de disable/reactivate, policies e auditoria próprias.
+Quando `result?.success === true`:
 
-## 4. Manifesto
+- exibir o toast de sucesso da GEO;
+- se `result.warnings` possuir itens, exibir também `toast.warning`
+  com os avisos;
+- fechar o painel;
+- limpar `manualCoords`;
+- preservar `selectedId`;
+- executar `await fetchTechnicians()` para atualizar badge, mapa e
+  coordenadas do mesmo técnico.
 
-Adicionar seção **r3-b.3.4.5.5** registrando:
+Se o refetch falhar após a GEO ter sido salva:
 
-- correção de R3B21-T2 para a whitelist final de quatro parents;
-- correção de R3A-T5 removendo `user_status_change_ops` do contrato de attempts;
-- revisão de consistência das referências históricas no plano de testes;
-- SQL byte a byte inalterado (`b7e46372…`);
-- TypeScript byte a byte inalterado (`23411cdc…`);
-- item 6 permanecendo parcial;
-- nenhuma autorização de execução;
-- nenhum avanço para r3-c.
+- não informar que o salvamento falhou;
+- exibir aviso de que a GEO foi salva, mas a tela não pôde ser
+  atualizada;
+- orientar o recarregamento da página.
 
-Não reescrever o histórico das fatias anteriores; registrar claramente que esta fatia corrige expectativas de testes herdadas.
+O `try/catch` deve distinguir:
 
-## 5. Hashes e empacotamento
+- falha da chamada de salvamento: toast de erro;
+- falha apenas no refetch após `success:true`: toast de aviso, pois a
+  GEO já foi persistida.
 
-- `admin-users-v18-manifest.sha256` mantém exatamente 19 linhas.
-- Preservar a convenção autorreferente determinística (64 zeros → SHA-256 do arquivo normalizado → registro).
-- Somente as 3 linhas dos arquivos alterados mudam; as demais 16 permanecem idênticas à r3-b.3.4.5.4.
-- Gerar `/mnt/documents/admin-users-v18-review-r3-b.3.4.5.5.zip` com exatamente 19 arquivos.
+## 3. Verificação (manual, contra o preview)
 
-## 6. Relatório final
+1. Address com `city/state` nulos + `context:'technician_base'`
+   → GEO persiste, `manual_correction=true`, status `manual`,
+   badge muda para "Base OK".
+2. Mesmo address, chamada sem contexto → `NO_AREA` preservado.
+3. Backend responde `success:false` → toast de erro; painel aberto;
+   formulário preenchido; sem "Base OK".
+4. `addressId` inexistente → `ADDRESS_NOT_UPDATED`; nenhum efeito
+   secundário executado; sem toast de sucesso.
+5. Alterar GEO já existente → valores substituídos e visíveis após
+   refetch.
+6. Só latitude ou só longitude, NaN, ou fora dos limites globais
+   (`|lat|>90`, `|lng|>180`) → bloqueado no backend com
+   `INVALID_COORDS`. A restrição regional continua sendo apenas do
+   cliente, para não bloquear outras áreas operacionais.
+7. Coordenada válida do caso WELLINGTON PAIXAO DA CUNHA
+   (`927f0b37…`, `city/state` nulos) → badge "Base OK" e mapa com a
+   nova coordenada.
+8. Simular falha em efeito secundário (ex.: RPC indisponível) →
+   retorno `success:true` com `warnings`, GEO persistida, aviso
+   exibido.
 
-Reportar:
+## 4. Fora de escopo
 
-- caminho do ZIP e SHA-256 externo completo;
-- total de 19 arquivos;
-- 3 arquivos alterados listados;
-- 16 arquivos byte a byte inalterados;
-- SQL SHA-256 = `b7e463729ec4c68af19683c8384b77b5d2bf9f74f9a5bc979facff6dcf5fba86`;
-- TypeScript SHA-256 = `23411cdc0dc07faa31450012093c511c2c94883500e44a96a60227129cba7776`;
-- nenhuma execução SQL/DDL/DML;
-- §R intacto como último bloco executável;
-- item 6 ainda parcial;
-- nenhum avanço para r3-c.
+- Nenhuma migration, DDL, alteração de policies/grants.
+- Nenhum backfill de `city/state` em `addresses`.
+- Nenhuma mudança em rotas, deduplicação, `attendance_hash`,
+  `operational_visits` além do UPDATE já existente por `address_id`.
+- Nenhuma alteração em outros consumidores de
+  `updateAddressGeocoding`.
 
-Aguardar análise do usuário após entrega do ZIP.
+## 5. Relatório final
 
-## Fora do escopo
-
-Nada em `src/`. Nada em TypeScript. Nada em SQL (`admin-users-migration-v18.sql` inalterado). Nenhuma migration real. Nenhuma execução. Nenhum outro arquivo de `docs/`. Nenhum avanço para r3-c.
+Causa raiz, arquivos alterados, contrato antes/depois, implementação de
+`context:'technician_base'`, nova ordem de persistência (UPDATE antes,
+efeitos secundários depois), detecção de zero linhas com tolerância
+numérica, tratamento de `success:false` no cliente, casos verificados,
+confirmação explícita de: sem migration, sem alteração estrutural no
+banco, sem impacto em rotas/visitas/dedup.
