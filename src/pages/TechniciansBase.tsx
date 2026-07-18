@@ -280,24 +280,50 @@ export default function TechniciansBasePage() {
       return;
     }
     try {
-      await updateGeocodingFn({
-        data: {
-          addressId: selectedTech.base_address_id,
-          latitude: lat,
-          longitude: lng,
-          status: "manual",
-          isManual: true,
-          reason: manualCoords.reason,
-        },
-      });
+      let result: any;
+      try {
+        result = await updateGeocodingFn({
+          data: {
+            addressId: selectedTech.base_address_id,
+            latitude: lat,
+            longitude: lng,
+            status: "manual",
+            isManual: true,
+            reason: manualCoords.reason,
+            context: "technician_base",
+          },
+        } as any);
+      } catch (err: any) {
+        toast.error("Erro: " + (err?.message ?? String(err)));
+        return;
+      }
+
+      if (!result || result.success !== true) {
+        toast.error(result?.message ?? "Não foi possível salvar a GEO manual.");
+        return;
+      }
+
       toast.success("GEO manual salva. Base OK.");
+      if (Array.isArray(result.warnings) && result.warnings.length > 0) {
+        toast.warning("GEO salva com avisos", {
+          description: result.warnings.join(" • "),
+        });
+      }
       setManualGeoOpen(false);
       setManualCoords({ lat: "", lng: "", reason: "" });
-      await fetchTechnicians();
+
+      try {
+        await fetchTechnicians();
+      } catch (refetchErr: any) {
+        toast.warning("GEO salva, mas a tela não pôde ser atualizada", {
+          description: "Recarregue a página para ver os valores atualizados.",
+        });
+      }
     } catch (err: any) {
-      toast.error("Erro: " + err.message);
+      toast.error("Erro: " + (err?.message ?? String(err)));
     }
   }
+
 
   return (
     <AppShell
