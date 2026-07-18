@@ -546,18 +546,32 @@ export const processPendingGeocoding = createServerFn({ method: "POST" })
  */
 export const updateAddressGeocoding = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((data: { 
-    addressId: string; 
-    latitude: number; 
-    longitude: number; 
+  .inputValidator((data: {
+    addressId: string;
+    latitude: number;
+    longitude: number;
     status: 'completed' | 'failed' | 'manual';
     isManual?: boolean;
     reason?: string;
+    context?: 'technician_base';
   }) => data)
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
     await assertCanAct(supabase, userId, "fix_geo");
 
+    // Validação obrigatória de coordenadas (limites globais)
+    if (
+      !Number.isFinite(data.latitude) ||
+      !Number.isFinite(data.longitude) ||
+      data.latitude < -90 || data.latitude > 90 ||
+      data.longitude < -180 || data.longitude > 180
+    ) {
+      return {
+        success: false,
+        reason: "INVALID_COORDS",
+        message: "Coordenadas inválidas (latitude deve estar entre -90 e 90; longitude entre -180 e 180).",
+      };
+    }
 
     const { data: current } = await supabase
       .from("addresses")
@@ -569,73 +583,152 @@ export const updateAddressGeocoding = createServerFn({ method: "POST" })
       return { success: false, message: "Endereço possui correção manual." };
     }
 
-    // Ajuste MVP: correção manual também respeita a área operacional configurada.
-    // Se a cidade/UF do endereço não tem área ativa cadastrada, OU a coord cai
-    // fora da caixa, rejeitamos com mensagem clara.
+    // Validação de área operacional.
+    // No contexto `technician_base`, quando o endereço não tem city/state,
+    // dispensamos a validação por área (correção administrativa da base do técnico).
     if (data.isManual) {
-      const areaCheck = await validateCoordAgainstArea(
-        supabase,
-        current?.city,
-        current?.state,
-        data.latitude,
-        data.longitude,
-      );
-      if (!areaCheck.ok) {
-        return { success: false, message: areaCheck.message, reason: areaCheck.reason };
+      const isTechnicianBaseWithoutCityState =
+        data.context === 'technician_base' && (!current?.city || !current?.state);
+      if (!isTechnicianBaseWithoutCityState) {
+        const areaCheck = await validateCoordAgainstArea(
+          supabase,
+          current?.city,
+          current?.state,
+          data.latitude,
+          data.longitude,
+        );
+        if (!areaCheck.ok) {
+          return { success: false, message: areaCheck.message, reason: areaCheck.reason };
+        }
       }
     }
 
+    // 1. UPDATE principal em public.addresses ANTES dos efeitos secundários.
+    const geocodingStatus = data.isManual ? 'manual' : data.status;
+    const manualCorrection = data.isManual || current?.manual_correction || false;
 
-    if (data.isManual) {
-      const { data: userData } = await supabase.auth.getUser();
-      await supabase.from("address_corrections").insert({
-        address_id: data.addressId,
-        old_latitude: current?.latitude,
-        old_longitude: current?.longitude,
-        new_latitude: data.latitude,
-        new_longitude: data.longitude,
-        correction_reason: data.reason || "Correção manual de supervisor",
-        corrected_by: userData.user?.id
-      });
-
-      // Executa backfill para operational_visits
-      await supabase.rpc('backfill_address_coords_to_visits', {
-        p_address_id: data.addressId,
-        p_lat: data.latitude,
-        p_lng: data.longitude
-      });
-    }
-
-    const { error } = await supabase
+    const { data: updatedRow, error: updateError } = await supabase
       .from("addresses")
       .update({
         latitude: data.latitude,
         longitude: data.longitude,
         lat: data.latitude,
         lng: data.longitude,
-        geocoding_status: data.isManual ? 'manual' : data.status,
-        manual_correction: data.isManual || current?.manual_correction,
-        last_geocoded_at: new Date().toISOString()
+        geocoding_status: geocodingStatus,
+        manual_correction: manualCorrection,
+        last_geocoded_at: new Date().toISOString(),
       })
-      .eq("id", data.addressId);
+      .eq("id", data.addressId)
+      .select("id, latitude, longitude, lat, lng, geocoding_status, manual_correction, last_geocoded_at")
+      .maybeSingle();
 
-    // Update operational_visits directly as well to ensure it's immediate
-    await supabase.from("operational_visits").update({
-      snapshot_latitude: data.latitude,
-      snapshot_longitude: data.longitude,
-      geo_source: 'manual_correction_v5'
-    }).eq("address_id", data.addressId);
-
-    if (error) {
-      const msg = (error as any)?.message || String(error);
-      if (msg.includes("duplicate key") || msg.includes("addresses_normalized_address_unique")) {
-        console.warn("[updateAddressGeocoding] Ignorando conflito de unicidade em addresses:", msg);
+    // 2. Tratamento de erro no UPDATE principal. Sem linha confirmada, NÃO segue
+    //    para efeitos secundários.
+    let confirmedRow = updatedRow;
+    if (updateError) {
+      const msg = (updateError as any)?.message || String(updateError);
+      const isUniqueConflict =
+        msg.includes("duplicate key") || msg.includes("addresses_normalized_address_unique");
+      if (isUniqueConflict) {
+        console.warn("[updateAddressGeocoding] Conflito de unicidade em addresses:", msg);
+        // Tentar resolver o conflito buscando a linha realmente persistida.
+        const { data: reread } = await supabase
+          .from("addresses")
+          .select("id, latitude, longitude, lat, lng, geocoding_status, manual_correction, last_geocoded_at")
+          .eq("id", data.addressId)
+          .maybeSingle();
+        if (!reread || reread.id !== data.addressId) {
+          return {
+            success: false,
+            reason: "ADDRESS_NOT_UPDATED",
+            message: "Nenhum endereço atualizado (conflito de unicidade não resolvido).",
+          };
+        }
+        confirmedRow = reread;
       } else {
-        throw error;
+        throw updateError;
       }
     }
-    return { success: true };
+
+    // 3. Confirmar persistência: linha existe, id bate, coordenadas coincidem por tolerância.
+    const TOL = 1e-6;
+    const eq = (a: unknown, b: number) =>
+      typeof a === 'number' || typeof a === 'string'
+        ? Number.isFinite(Number(a)) && Math.abs(Number(a) - b) < TOL
+        : false;
+
+    if (
+      !confirmedRow ||
+      confirmedRow.id !== data.addressId ||
+      !eq(confirmedRow.latitude, data.latitude) ||
+      !eq(confirmedRow.longitude, data.longitude) ||
+      !eq((confirmedRow as any).lat, data.latitude) ||
+      !eq((confirmedRow as any).lng, data.longitude)
+    ) {
+      return {
+        success: false,
+        reason: "ADDRESS_NOT_UPDATED",
+        message: "Nenhum endereço atualizado (id inexistente, bloqueado ou divergência de valores persistidos).",
+      };
+    }
+
+    // 4. GEO principal confirmada. Executar efeitos secundários com isolamento.
+    const warnings: string[] = [];
+
+    if (data.isManual) {
+      try {
+        const { data: userData } = await supabase.auth.getUser();
+        const { error: corrErr } = await supabase.from("address_corrections").insert({
+          address_id: data.addressId,
+          old_latitude: current?.latitude,
+          old_longitude: current?.longitude,
+          new_latitude: data.latitude,
+          new_longitude: data.longitude,
+          correction_reason: data.reason || "Correção manual de supervisor",
+          corrected_by: userData.user?.id,
+        });
+        if (corrErr) throw corrErr;
+      } catch (e: any) {
+        console.warn("[updateAddressGeocoding] Falha ao registrar address_corrections:", e?.message || e);
+        warnings.push("Não foi possível registrar o histórico de correção (address_corrections).");
+      }
+
+      try {
+        const { error: rpcErr } = await supabase.rpc('backfill_address_coords_to_visits', {
+          p_address_id: data.addressId,
+          p_lat: data.latitude,
+          p_lng: data.longitude,
+        });
+        if (rpcErr) throw rpcErr;
+      } catch (e: any) {
+        console.warn("[updateAddressGeocoding] Falha no backfill para visits:", e?.message || e);
+        warnings.push("Não foi possível propagar a coordenada para as visitas (backfill).");
+      }
+    }
+
+    try {
+      const { error: opErr } = await supabase.from("operational_visits").update({
+        snapshot_latitude: data.latitude,
+        snapshot_longitude: data.longitude,
+        geo_source: 'manual_correction_v5',
+      }).eq("address_id", data.addressId);
+      if (opErr) throw opErr;
+    } catch (e: any) {
+      console.warn("[updateAddressGeocoding] Falha ao atualizar operational_visits:", e?.message || e);
+      warnings.push("Não foi possível atualizar as visitas operacionais vinculadas.");
+    }
+
+    return {
+      success: true,
+      addressId: data.addressId,
+      latitude: Number(confirmedRow.latitude),
+      longitude: Number(confirmedRow.longitude),
+      geocodingStatus: confirmedRow.geocoding_status as string,
+      manualCorrection: !!confirmedRow.manual_correction,
+      ...(warnings.length > 0 ? { warnings } : {}),
+    };
   });
+
 
 export const setTechnicianBaseAddress = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
