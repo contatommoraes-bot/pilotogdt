@@ -1,38 +1,35 @@
-# Relatório 1 — Sumário de Escopo (Admin Essencial v1)
+# Admin Essencial v1-r2 — Escopo
 
-## Objetivo
-Desbloquear a construção dos módulos Controlador e Supervisor entregando a tela
-**Admin / Usuários — Essencial v1** com listagem, alteração de perfil,
-desativação, reativação e vínculo/desvínculo de técnicos, sem aplicar
-migrations no banco remoto e sem tocar em user_status_change_ops,
-user_op_attempts, convites, Auth ban/unban, retries, watchdog ou reconciliação.
+Objetivo: desbloquear a construção dos módulos Controlador e Supervisor sem
+aplicar (parcial ou integralmente) o pacote documental r3-b.3.14.
 
-## Decisões congeladas
-- **B1 — Autoridade temporária:** `user_profiles.role` + `user_profiles.status`.
-  Encapsulada no adaptador `src/lib/api/admin-essential-users.functions.ts`.
-  Nenhum componente de UI lê `user_profiles` diretamente.
-- **B2 — Migration aditiva:** três RPCs `SECURITY DEFINER` com advisory lock
-  `738001`, gravadas em `docs/migrations/…_admin_essential_v1_rpcs.sql`.
-  **Não aplicadas.**
-- **B3 — Auditoria:** reutiliza `public.user_audit_log` com actions
-  `user_role_changed`, `user_disabled`, `user_enabled` e contrato
-  `{source, reason, before, after}` em `details`.
+## Dentro do escopo
+- Página `/admin-users` (`src/pages/AdminUsersEssential.tsx`) para:
+  - listagem, busca e filtros (perfil / status / legado);
+  - alteração de perfil entre `admin`, `gerencia`, `coordenacao`, `supervisao`;
+  - desativação de usuários (`active|pending → disabled`);
+  - reativação de usuários (`disabled → active`);
+  - migração de perfis legados (`supervisor`, `consulta`) para um dos quatro
+    perfis atribuíveis via ação dedicada "Migrar perfil".
+- Migration documental (não aplicada) com três RPCs SECURITY DEFINER
+  protegidas por advisory lock `738001` e proteção do Admin Pool.
+- Adaptador `src/lib/api/admin-essential-users.functions.ts` que encapsula
+  a autoridade temporária de role/status em `public.user_profiles` e valida
+  estritamente o envelope de retorno das RPCs.
 
-## Roles
-- **Atribuíveis:** admin, gerencia, coordenacao, supervisao.
-- **Legadas (exibir, não oferecer):** supervisor, consulta.
+## Fora do escopo desta versão
+- Convite de novos usuários (`inviteUser`), reenvio de convite e geração
+  de link de acesso (`generateAccessLink`): temporariamente desabilitados
+  e mantidos como stubs que rejeitam com `provisioning_temporarily_disabled`.
+- Vínculo/desvínculo de técnicos por dentro do Admin Essencial: a coluna
+  Técnicos é somente leitura; toda mutação ocorre em `/team`.
+- Convites endurecidos, Auth ban/unban, retries, watchdog, reconciliação
+  ou qualquer item do pacote r3-b.3.14.
+- Migração para `public.user_roles` (substituição futura deve alterar
+  apenas o adaptador, mantendo os tipos e assinaturas exportados).
 
-## Entregas de código
-- `src/lib/api/admin-essential-users.functions.ts` (adaptador + mutações).
-- `src/pages/AdminUsersEssential.tsx` (UI).
-- `src/routes/_authenticated/admin-users.tsx` (rota `/admin-users`).
-
-## Entregas documentais
-- `docs/migrations/20260721120000_admin_essential_v1_rpcs.sql` (não aplicada).
-- Relatórios 1–5 em `docs/implementation-reports/admin-users-essential-v1/`.
-
-## Fora de escopo (explicitamente)
-- Aplicação da migration.
-- Convite / reset de senha (permanecem em `/users`).
-- Supabase Auth ban/unban.
-- Reconciliação, retries, watchdog, current_attempt_id, r3-b.3.14.
+## Autoridade temporária
+- `public.user_profiles.role` e `public.user_profiles.status` continuam
+  sendo a fonte autoritativa até a introdução formal de `user_roles`.
+- Mutações em `role` e `status` ocorrem **exclusivamente** por meio das
+  três RPCs SECURITY DEFINER da migration documental.

@@ -1,71 +1,191 @@
--- Admin Essencial v1-r1 — Probes de pós-aplicação (NÃO executados).
--- Rodar cada bloco isoladamente após aplicar a migration, com um usuário
--- autenticado admin ativo (via app) para os cenários que exigem `auth.uid()`.
+-- Admin Essencial v1-r2 — Probes pós-aplicação (NÃO executar agora).
+--
+-- Estes probes devem ser rodados APÓS a aplicação autorizada da migration
+-- documental `20260721120000_admin_essential_v1_rpcs.sql`. Nesta rodada
+-- NENHUM comando abaixo foi executado.
+--
+-- Convenções:
+--   * "Sessão A" e "Sessão B" = duas conexões distintas ao Postgres,
+--     ambas autenticadas como um admin ativo (a menos que o probe diga
+--     o contrário). Em Supabase, use dois clients com JWT do mesmo
+--     admin (ou dois admins distintos, quando indicado).
+--   * `<A_UUID>`, `<B_UUID>`, `<TARGET_UUID>`, `<PENDING_UUID>` etc.
+--     são `user_profiles.id` reais no ambiente de teste.
+--   * "Verificação final" é uma consulta somente-leitura que confirma o
+--     resultado no estado consolidado.
 
--- P1. Metadados das funções: existência, SECURITY DEFINER, search_path fechado.
-SELECT p.proname,
-       p.prosecdef                                                  AS security_definer,
-       pg_get_function_result(p.oid)                                AS result_type,
-       array_to_string(coalesce(p.proconfig, '{}'::text[]), ' | ')  AS proconfig
-  FROM pg_proc p
-  JOIN pg_namespace n ON n.oid = p.pronamespace
- WHERE n.nspname = 'public'
-   AND p.proname IN (
-     'rpc_admin_essential_change_role',
-     'rpc_admin_essential_disable_user',
-     'rpc_admin_essential_reactivate_user'
-   );
+-- ============================================================================
+-- P1. EXECUTE granted only to authenticated; not to anon/PUBLIC
+-- ============================================================================
+-- Executar como superuser/postgres.
 
--- P2. Privilégios: PUBLIC/anon revogados, authenticated com EXECUTE.
-SELECT r.routine_name, g.grantee, g.privilege_type
-  FROM information_schema.routine_privileges g
-  JOIN information_schema.routines r
-    ON r.specific_name = g.specific_name
- WHERE r.routine_schema = 'public'
-   AND r.routine_name LIKE 'rpc_admin_essential_%'
- ORDER BY r.routine_name, g.grantee;
+SELECT
+  p.proname,
+  r.rolname AS grantee,
+  has_function_privilege(r.oid, p.oid, 'EXECUTE') AS can_execute
+FROM pg_proc p
+JOIN pg_namespace n ON n.oid = p.pronamespace
+CROSS JOIN (
+  SELECT oid, rolname FROM pg_roles
+   WHERE rolname IN ('anon','authenticated','service_role','public')
+) r
+WHERE n.nspname = 'public'
+  AND p.proname IN (
+    'rpc_admin_essential_change_role',
+    'rpc_admin_essential_disable_user',
+    'rpc_admin_essential_reactivate_user'
+  )
+ORDER BY p.proname, r.rolname;
+-- Esperado: authenticated=true; anon=false; public=false.
 
--- P3. Motivo curto/inexistente é rejeitado (esperado: reason_length_invalid).
---     Rodar como admin ativo autenticado.
---   SELECT public.rpc_admin_essential_disable_user('<some-profile>'::uuid, 'ab');
+-- ============================================================================
+-- P2. NO-OP sem auditoria — same_role
+-- ============================================================================
+-- Precondição: <TARGET_UUID> é 'coordenacao' ativo e o ator é admin ativo.
+-- Sessão A:
+--   SELECT public.rpc_admin_essential_change_role(
+--     '<TARGET_UUID>'::uuid, 'coordenacao', 'noop probe'
+--   );
+-- Esperado (JSON): { ok:true, noop:true, reason_code:'same_role',
+--                     target_profile_id:'<TARGET_UUID>', before:null, after:null }
+-- Verificação final:
+SELECT count(*) AS audit_rows
+FROM public.user_audit_log
+WHERE action = 'user_role_changed'
+  AND target_user_profile_id = '<TARGET_UUID>'
+  AND details->>'reason' = 'noop probe';
+-- Esperado: 0 (no-op não gera auditoria).
 
--- P4. Não-admin é rejeitado (esperado: forbidden_actor). Rodar como usuário
---     não-admin ativo.
+-- ============================================================================
+-- P3. NO-OP sem auditoria — already_disabled / already_active
+-- ============================================================================
+-- Precondição: <TARGET_UUID> já está 'disabled'.
+-- Sessão A:
+--   SELECT public.rpc_admin_essential_disable_user('<TARGET_UUID>'::uuid, 'noop disable');
+-- Esperado: noop=true, reason_code='already_disabled'.
+--
+-- Precondição: <TARGET_UUID> já está 'active'.
+-- Sessão A:
+--   SELECT public.rpc_admin_essential_reactivate_user('<TARGET_UUID>'::uuid, 'noop reactivate');
+-- Esperado: noop=true, reason_code='already_active'.
+--
+-- Verificação final (nenhuma auditoria adicional gerada para os no-ops):
+SELECT count(*) FROM public.user_audit_log
+WHERE details->>'reason' IN ('noop disable','noop reactivate');
+-- Esperado: 0.
 
--- P5. Alvo inexistente (esperado: target_not_found).
---   SELECT public.rpc_admin_essential_disable_user(gen_random_uuid(), 'motivo teste');
+-- ============================================================================
+-- P4. pending → active proibido por reactivate
+-- ============================================================================
+-- Precondição: <PENDING_UUID> está com status='pending'.
+-- Sessão A:
+--   SELECT public.rpc_admin_essential_reactivate_user('<PENDING_UUID>'::uuid, 'promover pending');
+-- Esperado: RAISE EXCEPTION 'reactivate_transition_forbidden' (SQLSTATE 22023).
+-- Verificação final:
+SELECT status FROM public.user_profiles WHERE id = '<PENDING_UUID>';
+-- Esperado: 'pending' (inalterado).
 
--- P6. No-op change_role (esperado noop=true, reason_code='same_role'). Nenhum
---     registro adicional em user_audit_log com action='user_role_changed' para
---     o alvo desde o timestamp T0.
---   SELECT count(*) FROM public.user_audit_log
---    WHERE target_user_profile_id = '<alvo>'::uuid
---      AND action = 'user_role_changed'
---      AND created_at >= '<T0>'::timestamptz;
+-- ============================================================================
+-- P5. Último admin ativo — proteção do Admin Pool
+-- ============================================================================
+-- Precondição: exatamente 1 admin ativo no banco; <TARGET_UUID> = esse admin.
+-- Sessão A (change_role):
+--   SELECT public.rpc_admin_essential_change_role('<TARGET_UUID>'::uuid, 'gerencia', 'demote last admin');
+-- Esperado: RAISE EXCEPTION 'admin_pool_would_be_empty' (SQLSTATE P0001).
+-- Sessão A (disable):
+--   SELECT public.rpc_admin_essential_disable_user('<TARGET_UUID>'::uuid, 'disable last admin');
+-- Esperado: RAISE EXCEPTION 'admin_pool_would_be_empty' (SQLSTATE P0001).
+-- Verificação final:
+SELECT role, status FROM public.user_profiles WHERE id = '<TARGET_UUID>';
+-- Esperado: role='admin', status='active' (inalterado).
 
--- P7. No-op disable de já-disabled (esperado noop, reason_code='already_disabled').
+-- ============================================================================
+-- P6. Duas remoções concorrentes de administradores
+-- ============================================================================
+-- Precondição: exatamente 2 admins ativos: <TARGET_A_UUID> e <TARGET_B_UUID>.
+-- Ator: dois admins ativos distintos, cada um em sua sessão.
+-- Sessão A: BEGIN;
+--            SELECT public.rpc_admin_essential_disable_user('<TARGET_A_UUID>'::uuid, 'concurrent A');
+--           -- não commitar imediatamente
+-- Sessão B: BEGIN;
+--            SELECT public.rpc_admin_essential_disable_user('<TARGET_B_UUID>'::uuid, 'concurrent B');
+-- Comportamento esperado:
+--   Uma das sessões obtém o advisory lock primeiro e disable seu alvo;
+--   a outra aguarda; quando prossegue, contagem de admins ativos = 1;
+--   como o alvo dela é o último admin ativo restante, deve abortar com
+--   'admin_pool_would_be_empty'.
+-- Commit da primeira sessão; a segunda transação encerra com erro.
+-- Verificação final:
+SELECT count(*) FROM public.user_profiles
+WHERE role = 'admin' AND status = 'active';
+-- Esperado: 1.
 
--- P8. Reactivate de pending é bloqueado (esperado reactivate_transition_forbidden).
+-- ============================================================================
+-- P7. Ator desativado enquanto aguardava o advisory lock
+-- ============================================================================
+-- Precondição: 3 admins ativos: ATOR_A, ATOR_B, e um TARGET arbitrário.
+-- Sessão A (ATOR_A): BEGIN;
+--   SELECT public.rpc_admin_essential_change_role('<TARGET_UUID>'::uuid, 'coordenacao', 'lock hold');
+--   -- não commitar; segura o advisory lock e o FOR UPDATE do próprio perfil
+-- Sessão B (ATOR_B): BEGIN;
+--   SELECT public.rpc_admin_essential_disable_user('<ATOR_A_UUID>'::uuid, 'disable while A waits');
+--   COMMIT;
+-- Sessão C (ATOR_A, nova transação após liberar o lock de A):
+--   SELECT public.rpc_admin_essential_disable_user('<OUTRO_UUID>'::uuid, 'after being disabled');
+-- Esperado: RAISE EXCEPTION 'forbidden_actor' (SQLSTATE 42501).
+--   A reconfirmação sob o lock (passo 4) detecta status != 'active'.
+-- Verificação final:
+SELECT status FROM public.user_profiles WHERE id = '<ATOR_A_UUID>';
+-- Esperado: 'disabled'.
 
--- P9. Proteção do admin pool — auto-rebaixamento do último admin ativo é
---     bloqueado (esperado admin_pool_would_be_empty). Precondição:
---     SELECT count(*) FROM public.user_profiles
---      WHERE role='admin' AND status='active';  -- retorna 1
+-- ============================================================================
+-- P8. Falha forçada no INSERT da auditoria com rollback do UPDATE
+-- ============================================================================
+-- Este probe simula falha de auditoria e verifica atomicidade.
+-- Precondição: possibilidade de tornar `public.user_audit_log` momentaneamente
+-- indisponível para o autor da transação. Formas seguras (escolher UMA):
+--   (a) BEFORE INSERT trigger temporária que RAISE EXCEPTION;
+--   (b) RENAME temporário da tabela em um schema de teste;
+--   (c) revogar INSERT do papel definidor da função (menos recomendado).
+--
+-- Passos (opção (a)):
+--   BEGIN;
+--   CREATE OR REPLACE FUNCTION _probe_fail() RETURNS trigger
+--     LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'audit_probe_fail'; END $$;
+--   CREATE TRIGGER _probe_fail_trg BEFORE INSERT ON public.user_audit_log
+--     FOR EACH ROW EXECUTE FUNCTION _probe_fail();
+--   SAVEPOINT s;
+--   SELECT public.rpc_admin_essential_change_role('<TARGET_UUID>'::uuid, 'gerencia', 'audit rollback probe');
+--   -- esperado: erro 'audit_probe_fail'; ROLLBACK TO SAVEPOINT s.
+--   DROP TRIGGER _probe_fail_trg ON public.user_audit_log;
+--   DROP FUNCTION _probe_fail();
+--   COMMIT;
+-- Verificação final:
+SELECT role FROM public.user_profiles WHERE id = '<TARGET_UUID>';
+-- Esperado: role inalterada (o UPDATE foi revertido junto com o INSERT).
+SELECT count(*) FROM public.user_audit_log
+WHERE target_user_profile_id = '<TARGET_UUID>'
+  AND details->>'reason' = 'audit rollback probe';
+-- Esperado: 0.
 
--- P10. Sucesso: change_role com transição válida grava linha em audit com
---      details.source='admin_users_essential_v1' e before/after.
---   SELECT details FROM public.user_audit_log
---    WHERE target_user_profile_id = '<alvo>'::uuid
---    ORDER BY created_at DESC LIMIT 1;
-
--- P11. has_role/is_admin/is_management continuam recusando status<>'active'
---      (auditado; nenhuma alteração feita). Confirmar assinatura.
-SELECT p.proname, pg_get_functiondef(p.oid) AS body
-  FROM pg_proc p
-  JOIN pg_namespace n ON n.oid = p.pronamespace
- WHERE n.nspname = 'public'
-   AND p.proname IN ('has_role','is_admin','is_management');
-
--- P12. Concorrência (dois shells simultâneos): duas tentativas de rebaixar o
---      último admin devem serializar via advisory_lock(738001); pelo menos
---      uma deve falhar com admin_pool_would_be_empty.
+-- ============================================================================
+-- P9. anon não consegue chamar as RPCs
+-- ============================================================================
+-- Executar via cliente HTTP usando a chave anon (sem JWT autenticado).
+-- Esperado: PostgREST retorna 403/permission denied para as três RPCs.
+-- Comando SQL equivalente (executado com SET ROLE anon):
+--   SET LOCAL ROLE anon;
+--   SELECT public.rpc_admin_essential_change_role(NULL, 'gerencia', 'x');
+-- Esperado: ERROR: permission denied for function rpc_admin_essential_change_role.
+-- Verificação final (grants):
+SELECT proname,
+       has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_can_execute
+FROM pg_proc p
+JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname='public'
+  AND proname IN (
+    'rpc_admin_essential_change_role',
+    'rpc_admin_essential_disable_user',
+    'rpc_admin_essential_reactivate_user'
+  );
+-- Esperado: anon_can_execute = false para as três.
