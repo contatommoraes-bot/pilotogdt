@@ -225,7 +225,7 @@ export const disableUser = createServerFn({ method: "POST" })
     return { ...d, reason: normalizeReason(d?.reason) };
   })
   .handler(async ({ data, context }): Promise<MutationResult> => {
-    const { data: res, error } = await context.supabase.rpc(
+    const { data: res, error } = await (context.supabase as any).rpc(
       "rpc_admin_essential_disable_user",
       {
         _target_profile_id: data.target_profile_id,
@@ -233,7 +233,7 @@ export const disableUser = createServerFn({ method: "POST" })
       },
     );
     if (error) throw translateRpcError(error);
-    return (res ?? { ok: true, noop: false }) as MutationResult;
+    return (res ?? { ok: true, noop: false }) as unknown as MutationResult;
   });
 
 export const reactivateUser = createServerFn({ method: "POST" })
