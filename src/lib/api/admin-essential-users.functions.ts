@@ -266,7 +266,7 @@ export const changeUserRole = createServerFn({ method: "POST" })
       },
     );
     if (error) throw translateRpcError(error);
-    return normalizeMutation(res);
+    try { return normalizeMutation(res); } catch (e) { throw translateRpcError(e); }
   });
 
 export const disableUser = createServerFn({ method: "POST" })
@@ -284,7 +284,7 @@ export const disableUser = createServerFn({ method: "POST" })
       },
     );
     if (error) throw translateRpcError(error);
-    return normalizeMutation(res);
+    try { return normalizeMutation(res); } catch (e) { throw translateRpcError(e); }
   });
 
 export const reactivateUser = createServerFn({ method: "POST" })
@@ -302,5 +302,5 @@ export const reactivateUser = createServerFn({ method: "POST" })
       },
     );
     if (error) throw translateRpcError(error);
-    return normalizeMutation(res);
+    try { return normalizeMutation(res); } catch (e) { throw translateRpcError(e); }
   });
