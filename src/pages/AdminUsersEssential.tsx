@@ -275,6 +275,11 @@ function EssentialUsersCard() {
         onClose={() => setPending(null)}
         onDone={handleAfterMutation}
       />
+      <MigrateDialog
+        user={migrating}
+        onClose={() => setMigrating(null)}
+        onDone={handleAfterMutation}
+      />
     </>
   );
 }
