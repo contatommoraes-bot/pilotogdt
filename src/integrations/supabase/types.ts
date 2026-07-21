@@ -1309,6 +1309,18 @@ export type Database = {
           neighborhood: string
         }[]
       }
+      rpc_admin_essential_change_role: {
+        Args: { _new_role: string; _reason: string; _target_profile_id: string }
+        Returns: Json
+      }
+      rpc_admin_essential_disable_user: {
+        Args: { _reason: string; _target_profile_id: string }
+        Returns: Json
+      }
+      rpc_admin_essential_reactivate_user: {
+        Args: { _reason: string; _target_profile_id: string }
+        Returns: Json
+      }
       rpc_admin_extra_permission_list: {
         Args: { _target_profile_id: string }
         Returns: {
