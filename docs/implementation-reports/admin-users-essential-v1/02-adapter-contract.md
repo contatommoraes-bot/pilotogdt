@@ -1,47 +1,83 @@
-# Relatório 2 — Contrato do Adaptador
+# Admin Essencial v1-r2 — Contrato do adaptador
 
-Arquivo: `src/lib/api/admin-essential-users.functions.ts`
+Arquivo: `src/lib/api/admin-essential-users.functions.ts`.
 
-## Tipos públicos
-- `AssignableRole = "admin" | "gerencia" | "coordenacao" | "supervisao"`
-- `LegacyRole = "supervisor" | "consulta"`
-- `AnyRole = AssignableRole | LegacyRole`
-- `UserStatus = "active" | "pending" | "disabled"`
-- `EssentialUserRow` (DTO consumida pela UI)
-  - `profile_id`, `auth_user_id`, `email`, `full_name`
-  - `role: AnyRole`, `role_is_legacy: boolean`
-  - `status: UserStatus`
-  - `created_at`, `updated_at`, `last_login_at`
-  - `technicians: EssentialAssignedTechnician[]` (ativos)
-- `MutationResult { ok, noop, reason_code?, target_profile_id?, before?, after? }`
+## Superfície pública
 
-## Server functions
-- `listEssentialUsers()` — leitura; exige admin ativo.
-- `changeUserRole({ target_profile_id, new_role, reason })` → RPC.
-- `disableUser({ target_profile_id, reason })` → RPC.
-- `reactivateUser({ target_profile_id, reason })` → RPC.
+- `listEssentialUsers()` → `EssentialUserRow[]` (leitura de usuários e
+  técnicos vinculados; **somente leitura** dos vínculos).
+- `changeUserRole({ target_profile_id, new_role, reason })`.
+- `disableUser({ target_profile_id, reason })`.
+- `reactivateUser({ target_profile_id, reason })`.
 
-## Reuso homologado
-Vínculo de técnicos usa `team-management.functions.ts` exclusivamente:
-- `listTeamTechnicians`
-- `assignTechniciansBatch`
-- `unassignTechnician`
+`new_role` aceita **apenas** `admin | gerencia | coordenacao | supervisao`.
+Roles legadas (`supervisor`, `consulta`) nunca são oferecidas como destino.
 
-Estas server functions já operam sob `is_management`, gravam
-`user_technician_assignments.assigned_by` e respeitam o unique key
-`(user_profile_id, technician_id)`. Nenhuma escrita direta foi introduzida.
+## Tipos
 
-## Contrato de substituição futura por `user_roles`
-Alterar somente o `handler` de `listEssentialUsers` e das mutações,
-preservando `EssentialUserRow` e as assinaturas. UI e chamadas externas
-permanecem inalteradas.
+```ts
+export type AssignableRole = "admin" | "gerencia" | "coordenacao" | "supervisao";
+export type LegacyRole = "supervisor" | "consulta";
+export type AnyRole = AssignableRole | LegacyRole;
+export type UserStatus = "active" | "pending" | "disabled";
 
-## Tradução de erros do Postgres
-`translateRpcError` normaliza `admin_pool_would_be_empty`, `forbidden_actor`,
-`target_not_found`, `role_not_assignable`, `reason_length_invalid`.
+interface EssentialUserRow {
+  profile_id: string;
+  auth_user_id: string;
+  email: string;
+  full_name: string | null;
+  role: AnyRole;
+  role_is_legacy: boolean;
+  status: UserStatus;
+  created_at: string;
+  updated_at: string;
+  last_login_at: string | null;
+  technicians: EssentialAssignedTechnician[]; // somente leitura
+}
 
-## Cast controlado
-Como a migration não foi aplicada, `Database["public"]["Functions"]` ainda
-não conhece as novas RPCs; usamos `(context.supabase as any).rpc(...)`
-localmente nas 3 mutações. Após aplicação da migration + regeneração de tipos,
-o cast pode ser removido.
+interface MutationResult {
+  ok: true;
+  noop: boolean;
+  reason_code: string | null;
+  target_profile_id: string | null;
+  before: Record<string, string | null> | null;
+  after: Record<string, string | null> | null;
+}
+```
+
+## Validação estrita do envelope das RPCs
+
+`normalizeMutation` **não assume sucesso**. Rejeita como
+`rpc_response_invalid` quando:
+
+- resposta for `null`;
+- resposta não for objeto (ou for array);
+- `ok` não for exatamente `true`;
+- `noop` não for `boolean`;
+- `reason_code` não for `string` ou `null`;
+- `target_profile_id` não for `string` ou `null`;
+- `before` / `after` não forem objeto ou `null`.
+
+`translateRpcError` converte `rpc_response_invalid` em
+`"Não foi possível confirmar o resultado da operação."` e nunca dispara
+toast de sucesso para resposta inválida. Erros brutos são registrados no
+console do servidor e nunca vazam para a UI.
+
+## Tradução de erros das RPCs
+
+| Erro bruto                            | Mensagem exibida ao operador |
+| ------------------------------------- | --------------------------- |
+| `rpc_response_invalid`                | Não foi possível confirmar o resultado da operação. |
+| `admin_pool_would_be_empty`           | Operação bloqueada: deixaria o sistema sem administrador ativo. |
+| `forbidden_actor` / `unauthenticated` | Acesso não autorizado. |
+| `target_not_found`                    | Usuário-alvo não encontrado. |
+| `role_not_assignable`                 | Perfil de destino inválido. |
+| `reason_length_invalid`               | Motivo obrigatório entre 3 e 500 caracteres. |
+| `reactivate_transition_forbidden`     | Usuários com acesso pendente devem concluir o primeiro acesso; não podem ser reativados por esta ação. |
+| `status_transition_invalid`           | Transição de status não permitida. |
+
+## Vínculos de técnicos
+Vínculos são **somente leitura** no Admin Essencial. O gerenciamento
+(inclusão/remoção) permanece em `/team` via `team-management.functions.ts`.
+O adaptador não expõe (e nunca chamou nesta rodada) `assignTechniciansBatch`
+ou `unassignTechnician`.

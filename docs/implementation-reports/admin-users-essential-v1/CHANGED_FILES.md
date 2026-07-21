@@ -1,57 +1,59 @@
-# Admin Essencial v1-r1 — Arquivos alterados
+# Admin Essencial v1-r2 — Arquivos alterados
 
 ## Backend documental (NÃO aplicado)
-- `docs/migrations/20260721120000_admin_essential_v1_rpcs.sql`
-  - `search_path` fechado como `pg_catalog, public, pg_temp`.
-  - Ordem inegociável: validação → `pg_advisory_xact_lock(738001)` → ator
-    `FOR UPDATE` → reconfirmação admin+active → alvo `FOR UPDATE` → máquina de
-    estados → UPDATE + auditoria.
-  - Máquina de estados fechada:
-    - `disable`: `active|pending → disabled`; `disabled → no-op`; demais
-      abortam com `status_transition_invalid`.
-    - `reactivate`: `disabled → active`; `active → no-op`; `pending` gera
-      `reactivate_transition_forbidden`; demais `status_transition_invalid`.
-  - Contrato padronizado de retorno: `{ ok, noop, reason_code,
-    target_profile_id, before, after }`.
+- `docs/migrations/20260721120000_admin_essential_v1_rpcs.sql` — inalterado
+  em relação a r1. `search_path` fechado; advisory lock 738001; máquina de
+  estados; proteção do Admin Pool; contrato padronizado.
 
 ## Adaptador TypeScript
 - `src/lib/api/admin-essential-users.functions.ts`
-  - `MutationResult` alinhado ao contrato SQL (`reason_code`,
-    `target_profile_id`, `before`, `after` sempre presentes).
-  - Erros brutos passam por `translateRpcError`; nunca vazam para a UI.
-  - Novo tratamento de `reactivate_transition_forbidden` e
-    `status_transition_invalid`.
-  - Vínculos de técnicos não são mais mutados aqui — apenas listados.
+  - `normalizeMutation` agora valida estritamente o envelope. Falha vira
+    `rpc_response_invalid` → mensagem "Não foi possível confirmar o
+    resultado da operação.".
+  - `translateRpcError` reconhece `rpc_response_invalid`.
+  - Handlers das três mutações capturam falhas de normalização e as
+    traduzem antes de propagar.
+  - Vínculos de técnicos permanecem somente leitura.
 
 ## Caminhos legados fechados
-- `src/lib/api/user-management.functions.ts` — `updateUserProfile` deixa de
-  aceitar `role` e `status`; ignora esses campos e atualiza apenas
-  `full_name`. Novo comentário JSDoc informa o novo caminho autoritativo.
+- `src/lib/api/user-management.functions.ts`
+  - `inviteUser` → **stub** que rejeita com
+    `provisioning_temporarily_disabled`. Não chama Auth nem banco.
+    Removidos os fallbacks de listUsers/upsert de `user_profiles` com
+    `role`/`status`.
+  - `generateAccessLink` → **stub** que rejeita com
+    `provisioning_temporarily_disabled`. Não retorna `action_link`.
+  - `updateUserProfile` aceita apenas `{ id, full_name? }`. Payload
+    contendo `role` ou `status` é rejeitado explicitamente.
+  - `sendPasswordReset` mantido inalterado (fluxo independente).
+
 - `src/pages/UserManagement.tsx`
-  - Removidos: `Select` de role e botões `Ativar`/`Desativar`.
-  - Adicionado: badge de role com marcador `Legado` para `supervisor`/`consulta`.
-  - Cabeçalho passa a apontar explicitamente para `/admin-users` como caminho
-    de mudanças de perfil/status.
+  - Removidos: `InviteCard`, dropdown "Acessos" (reenviar convite /
+    gerar link), `AccessLinkDialog`, imports de `inviteUser` e
+    `generateAccessLink`, `Select` de perfil, botões de ativação.
+  - Mantidos: visualização, reset de senha por e-mail para quem já
+    acessou, diálogo de permissões extras.
+  - Mensagem obrigatória: "Novas contas são provisionadas temporariamente
+    pelo processo administrativo."
 
 ## UI Admin Essencial
 - `src/pages/AdminUsersEssential.tsx`
-  - `navigate` de acesso não autorizado movido para `useEffect`.
-  - Removidos vinculação/desvinculação de técnicos no diálogo dedicado; a
-    coluna Técnicos permanece somente leitura e a ação `Gerenciar técnicos`
-    redireciona para `/team`.
-  - Após mutação, invalida `["admin-essential-users"]` e
-    `["current-user-profile"]`; se o alvo for o próprio admin (por
-    `auth_user_id`), o `ProfileGate` re-avalia e envia para `/auth` quando
-    aplicável.
-  - Removidos termos técnicos de `user_profiles.role/status` no texto.
+  - Adicionada ação "Migrar perfil" para perfis legados.
+  - Novo `MigrateDialog` com `Select` cujos itens são somente
+    `admin | gerencia | coordenacao | supervisao`, motivo obrigatório
+    3–500 caracteres, chamada a `changeUserRole`.
+  - `Select` de role da linha permanece somente para perfis atribuíveis;
+    perfis legados exibem badge "Legado" e a ação dedicada de migração.
 
 ## Navegação
-- `src/components/AppSidebar.tsx` — adicionado item `/admin-users`
-  (`adminOnly: true`) acima de `Gestão de Usuários`.
+- `src/components/AppSidebar.tsx` — sem novas alterações nesta rodada
+  (item `/admin-users` já introduzido em r1).
 
-## Nenhuma alteração
-- `src/components/ProfileGate.tsx` — já bloqueia `disabled/pending`.
-- `src/lib/api/team-management.functions.ts` — reutilizado apenas via UI de
-  Gestão de Equipe.
-- Funções SQL `has_role`, `is_admin`, `is_management` — já exigem
-  `status='active'` (auditado; nenhum patch necessário).
+## Documentação
+- Relatórios 01–05 reescritos integralmente para refletir r2.
+- `TEST_RESULTS.md` reescrito com comandos reais, códigos de saída e
+  buscas estáticas completas.
+- `POST_APPLY_PROBES.sql` completado com roteiro reproduzível
+  (Sessão A / Sessão B) para os cenários de concorrência e auditoria.
+- `ROLLBACK.md` mantido: como nada foi aplicado, rollback = reverter o
+  arquivo SQL documental.

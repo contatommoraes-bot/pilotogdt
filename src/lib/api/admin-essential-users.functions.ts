@@ -113,10 +113,11 @@ function translateRpcError(err: unknown): Error {
   const raw = (err as { message?: string })?.message ?? String(err);
   // eslint-disable-next-line no-console
   console.error("[admin-essential] rpc error:", raw);
+  if (/rpc_response_invalid/i.test(raw)) {
+    return new Error("Não foi possível confirmar o resultado da operação.");
+  }
   if (/admin_pool_would_be_empty/i.test(raw)) {
-    return new Error(
-      "Operação bloqueada: deixaria o sistema sem administrador ativo.",
-    );
+    return new Error("Operação bloqueada: deixaria o sistema sem administrador ativo.");
   }
   if (/forbidden_actor|unauthenticated/i.test(raw)) {
     return new Error("Acesso não autorizado.");
@@ -137,15 +138,33 @@ function translateRpcError(err: unknown): Error {
   return new Error("Não foi possível concluir a operação.");
 }
 
+/**
+ * Validação estrita do envelope retornado pelas RPCs SECURITY DEFINER.
+ * Não confia em ausência silenciosa: qualquer desvio do contrato produz
+ * `rpc_response_invalid`, traduzido pelo chamador para mensagem segura.
+ */
 function normalizeMutation(res: unknown): MutationResult {
-  const r = (res ?? {}) as Record<string, unknown>;
+  const isNullableStr = (v: unknown) => v === null || typeof v === "string";
+  const isNullableObj = (v: unknown) => v === null || (typeof v === "object" && !Array.isArray(v));
+
+  if (res === null || typeof res !== "object" || Array.isArray(res)) {
+    throw new Error("rpc_response_invalid");
+  }
+  const r = res as Record<string, unknown>;
+  if (r.ok !== true) throw new Error("rpc_response_invalid");
+  if (typeof r.noop !== "boolean") throw new Error("rpc_response_invalid");
+  if (!isNullableStr(r.reason_code)) throw new Error("rpc_response_invalid");
+  if (!isNullableStr(r.target_profile_id)) throw new Error("rpc_response_invalid");
+  if (!isNullableObj(r.before)) throw new Error("rpc_response_invalid");
+  if (!isNullableObj(r.after)) throw new Error("rpc_response_invalid");
+
   return {
-    ok: Boolean(r.ok ?? true),
-    noop: Boolean(r.noop ?? false),
-    reason_code: (r.reason_code as string | null | undefined) ?? null,
-    target_profile_id: (r.target_profile_id as string | null | undefined) ?? null,
-    before: (r.before as Record<string, string | null> | null | undefined) ?? null,
-    after: (r.after as Record<string, string | null> | null | undefined) ?? null,
+    ok: true,
+    noop: r.noop,
+    reason_code: (r.reason_code as string | null) ?? null,
+    target_profile_id: (r.target_profile_id as string | null) ?? null,
+    before: (r.before as Record<string, string | null> | null) ?? null,
+    after: (r.after as Record<string, string | null> | null) ?? null,
   };
 }
 
@@ -190,8 +209,7 @@ export const listEssentialUsers = createServerFn({ method: "GET" })
         const row: EssentialAssignedTechnician = {
           assignment_id: (a as any).id,
           technician_id: (a as any).technician_id,
-          technician_name:
-            (a as any).technicians?.technician_name ?? "(técnico sem nome)",
+          technician_name: (a as any).technicians?.technician_name ?? "(técnico sem nome)",
         };
         const list = assignmentsByProfile.get((a as any).user_profile_id) ?? [];
         list.push(row);
@@ -225,15 +243,13 @@ export const listEssentialUsers = createServerFn({ method: "GET" })
 
 export const changeUserRole = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator(
-    (d: { target_profile_id: string; new_role: AssignableRole; reason: string }) => {
-      if (!d?.target_profile_id) throw new Error("target_profile_id obrigatório.");
-      if (!isAssignableRole(d?.new_role)) {
-        throw new Error("Perfil de destino inválido.");
-      }
-      return { ...d, reason: normalizeReason(d?.reason) };
-    },
-  )
+  .inputValidator((d: { target_profile_id: string; new_role: AssignableRole; reason: string }) => {
+    if (!d?.target_profile_id) throw new Error("target_profile_id obrigatório.");
+    if (!isAssignableRole(d?.new_role)) {
+      throw new Error("Perfil de destino inválido.");
+    }
+    return { ...d, reason: normalizeReason(d?.reason) };
+  })
   .handler(async ({ data, context }): Promise<MutationResult> => {
     const { data: res, error } = await (context.supabase as any).rpc(
       "rpc_admin_essential_change_role",
@@ -244,7 +260,11 @@ export const changeUserRole = createServerFn({ method: "POST" })
       },
     );
     if (error) throw translateRpcError(error);
-    return normalizeMutation(res);
+    try {
+      return normalizeMutation(res);
+    } catch (e) {
+      throw translateRpcError(e);
+    }
   });
 
 export const disableUser = createServerFn({ method: "POST" })
@@ -262,7 +282,11 @@ export const disableUser = createServerFn({ method: "POST" })
       },
     );
     if (error) throw translateRpcError(error);
-    return normalizeMutation(res);
+    try {
+      return normalizeMutation(res);
+    } catch (e) {
+      throw translateRpcError(e);
+    }
   });
 
 export const reactivateUser = createServerFn({ method: "POST" })
@@ -280,5 +304,9 @@ export const reactivateUser = createServerFn({ method: "POST" })
       },
     );
     if (error) throw translateRpcError(error);
-    return normalizeMutation(res);
+    try {
+      return normalizeMutation(res);
+    } catch (e) {
+      throw translateRpcError(e);
+    }
   });

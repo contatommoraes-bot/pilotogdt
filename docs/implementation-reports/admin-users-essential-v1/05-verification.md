@@ -1,58 +1,46 @@
-# Relatório 5 — Verificação (v1-r1)
+# Admin Essencial v1-r2 — Verificação
 
-## Estático
-- `bunx tsgo --noEmit`: OK.
-- Busca `rg "\.update\(" ... role|status`: nenhum caminho residual em
-  `user_profiles` fora do adaptador oficial.
-- `supabaseAdmin` em `user_profiles`: apenas leitura na listagem Admin
-  Essencial e update de `full_name` em `updateUserProfile`.
+## Busca estática (nenhuma escrita direta em role/status)
 
-## Contratos alinhados (SQL ↔ TS)
-Retorno padronizado de cada RPC:
-```
-{ ok: boolean, noop: boolean, reason_code: string|null,
-  target_profile_id: uuid|null, before: object|null, after: object|null }
-```
-- `same_role`, `already_disabled`, `already_active` são no-ops silenciosos
-  (sem auditoria).
-- `reactivate_transition_forbidden` e `status_transition_invalid` são erros
-  bloqueantes e ganharam tradução dedicada no adaptador.
+Nenhum arquivo em `src/` grava `user_profiles.role` ou
+`user_profiles.status` fora das três RPCs SECURITY DEFINER. Ver
+`TEST_RESULTS.md` para os comandos e saídas.
 
-## Concorrência
-Ordem inegociável nas três RPCs:
-1. Valida `auth.uid()` e parâmetros;
-2. `pg_advisory_xact_lock(738001)`;
-3. `SELECT ... FROM user_profiles WHERE auth_user_id = auth.uid() FOR UPDATE`;
-4. Reconfirma `role='admin' AND status='active'`;
-5. `SELECT ... WHERE id = _target_profile_id FOR UPDATE`;
-6. Máquina de estados + admin pool + UPDATE + auditoria (transacional).
+Pontos verificados:
+- `.update(` em `user_profiles`: somente `last_login_at` (touchLastLogin)
+  e `full_name` (updateUserProfile);
+- `.upsert(` em `user_profiles`: **removido** (o único chamador anterior
+  era `inviteUser`, agora um stub sem acesso a banco);
+- `.insert(` em `user_profiles`: nenhum;
+- `supabaseAdmin.from("user_profiles").update(...)`: apenas `full_name`;
+- referências residuais a `role` / `status` em objetos gravados: nenhuma.
 
-`search_path` fechado como `pg_catalog, public, pg_temp` e funções internas
-qualificadas (`pg_catalog.btrim`, `pg_catalog.char_length`,
-`pg_catalog.pg_advisory_xact_lock`, `public.app_role`).
+## Provisionamento
 
-## Máquina de status
-| Ação        | active → | pending →              | disabled → | outros                     |
-|-------------|----------|------------------------|------------|----------------------------|
-| disable     | disabled | disabled               | no-op      | `status_transition_invalid` |
-| reactivate  | no-op    | `reactivate_transition_forbidden` | active | `status_transition_invalid` |
+- `inviteUser` e `generateAccessLink` são stubs que rejeitam antes de
+  qualquer chamada a Auth ou banco. Nenhum `action_link` chega à UI.
+- Nenhuma chamada funcional a `inviteUser` ou `generateAccessLink`
+  permanece em `src/`.
 
-`pending → active` deve ocorrer apenas via fluxo de primeiro acesso
-(convite/onboarding), fora do escopo desta versão.
+## Contrato
 
-## Acesso de disabled
-- `ProfileGate` bloqueia render para `disabled`/`pending` (auditado).
-- `has_role`/`is_admin`/`is_management` exigem `status='active'` (auditado).
-- Após qualquer mutação Admin Essencial, o front invalida
-  `["current-user-profile"]`; auto-desativação leva o próprio ator ao
-  `/auth` no próximo tick do gate.
+- `normalizeMutation` valida estritamente o envelope das RPCs. Falhas de
+  contrato viram `rpc_response_invalid` e a UI exibe "Não foi possível
+  confirmar o resultado da operação.", sem toast de sucesso.
 
-## Técnicos
-UI Admin Essencial mostra apenas a contagem/lista de técnicos vinculados.
-A ação `Gerenciar técnicos` redireciona para `/team`, que continua sendo o
-módulo oficial (`team-management.functions.ts`) — nenhum caminho paralelo é
-criado.
+## UI
 
-## Aplicação
-Nenhum SQL foi executado. A aplicação depende de autorização explícita do
-operador via ferramenta oficial de migrations.
+- `/admin-users` oferece migração de perfis legados via diálogo dedicado
+  com `Select` cujos itens são somente os quatro atribuíveis.
+- `Gestão de Usuários` (legada) exibe a mensagem "Novas contas são
+  provisionadas temporariamente pelo processo administrativo."; contém
+  apenas visualização, reset de senha por e-mail e permissões extras.
+
+## Build & typecheck
+Ver `TEST_RESULTS.md` para comandos executados, códigos de saída e
+resumos de saída.
+
+## Banco
+Nenhuma migration ou SQL foi aplicado nesta rodada. A migration
+documental permanece congelada em
+`docs/migrations/20260721120000_admin_essential_v1_rpcs.sql`.

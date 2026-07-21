@@ -1,48 +1,46 @@
-# Relatório 4 — Gate de acesso e vínculos com técnicos
+# Admin Essencial v1-r2 — Gate e técnicos
 
-## Gate de disabled — status já centralizado
-Componente: `src/components/ProfileGate.tsx` (montado em
-`src/routes/_authenticated/route.tsx` via `<ProfileGate><Outlet/></ProfileGate>`).
-Sempre que `useCurrentProfile()` retorna `status !== 'active'`, o gate
-substitui todo o conteúdo autenticado por uma mensagem &quot;Acesso desativado&quot;
-com botão de logout. Todas as rotas operacionais estão sob
-`_authenticated/`, então nenhuma verificação página a página é necessária.
+## Gate de acesso
+- `has_role`, `is_admin` e `is_management` (SQL) já exigem
+  `user_profiles.status = 'active'`; nenhuma alteração foi necessária nesta
+  rodada (auditado).
+- `src/components/ProfileGate.tsx` bloqueia `disabled` / `pending` no
+  frontend (comportamento existente, sem alteração).
+- Após qualquer mutação em `/admin-users` (perfil, desativação, migração),
+  a UI invalida `["current-user-profile"]` e `["admin-essential-users"]`.
+  Quando o alvo for o próprio admin autenticado, o gate re-avalia e
+  redireciona para `/auth` conforme o novo estado.
 
-Consequência exigida (&quot;sessão já autenticada perde acesso operacional
-após o status mudar para disabled&quot;) já ocorre naturalmente:
-- Ao mudar `status → disabled`, o próximo refetch do
-  `useQuery(['current-user-profile'])` (invalidação por sinal de foco,
-  navegação, ou `invalidateQueries`) devolve `status='disabled'` e o gate
-  aciona a mensagem bloqueada.
-- Para tornar a expulsão determinística no roteiro de teste, basta chamar
-  `queryClient.invalidateQueries({ queryKey: ['current-user-profile'] })`
-  após a mutação de disable ou aguardar o ciclo natural de refetch.
+## Provisionamento (temporariamente desabilitado)
+Nesta rodada, o provisionamento por Auth Admin ficou **fora do escopo**:
+- `inviteUser` e `generateAccessLink` em
+  `src/lib/api/user-management.functions.ts` são stubs que rejeitam com a
+  mensagem "Novas contas são provisionadas temporariamente pelo processo
+  administrativo." Não chamam Auth nem banco.
+- `updateUserProfile` aceita **apenas** `{ id, full_name? }`. Qualquer
+  payload contendo `role` ou `status` é rejeitado explicitamente pela
+  validação de entrada (não é ignorado silenciosamente).
+- A tela `Gestão de Usuários` (`src/pages/UserManagement.tsx`) não
+  contém mais o `InviteCard`, o dropdown "Acessos" (reenviar convite /
+  gerar link) nem o `AccessLinkDialog`. `action_link` nunca é retornado
+  para a UI.
+- Reset de senha por e-mail (`sendPasswordReset`) permanece disponível
+  como fluxo independente, apenas para usuários que já realizaram o
+  primeiro acesso.
 
-Nenhuma alteração foi feita em `ProfileGate.tsx` — o comportamento já atende
-o requisito de gate central.
+## Técnicos
+- Vínculos de técnicos são **somente leitura** no Admin Essencial.
+  A coluna "Técnicos" exibe apenas contagem/tooltip.
+- Toda mutação de vínculo/desvínculo ocorre em `/team` via
+  `src/lib/api/team-management.functions.ts`. O adaptador Admin Essencial
+  não expõe (e nunca chamou) `assignTechniciansBatch` ou
+  `unassignTechnician`.
 
-## Vínculos com técnicos — mecanismo homologado
-Tabela real: `public.user_technician_assignments` (colunas: `id`,
-`user_profile_id`, `technician_id`, `active`, `assigned_by`, `created_at`,
-`updated_at`; unique em `(user_profile_id, technician_id)`).
-
-RLS: `is_management(auth.uid())` para escrita; leitura própria adicional.
-
-Não existem RPCs `rpc_*_assign*` no banco. As operações oficiais em uso hoje
-pelo módulo homologado são as server functions em
-`src/lib/api/team-management.functions.ts`:
-- `listTeamTechnicians` — via RLS.
-- `assignTechnician` — upsert com reativação de par (idempotente).
-- `assignTechniciansBatch` — lote idempotente.
-- `unassignTechnician` — soft delete (`active=false`).
-- `assigned_by` derivado do `user_profiles.id` do ator; auditoria via
-  triggers/logs existentes do módulo (não foram reintroduzidas cópias).
-
-A UI Admin Essencial v1 consome **exclusivamente** essas funções. Nenhum
-INSERT/UPDATE direto foi adicionado ao adaptador ou à página.
-
-## Observação técnica
-Se, no futuro, o time preferir mover assign/unassign para RPCs
-`SECURITY DEFINER` com auditoria explícita em `user_audit_log`
-(actions `user_technician_assigned` / `user_technician_unassigned`), isso
-será um bloco separado — fora do escopo Essencial v1.
+## Migração de perfis legados
+- Usuários com `role ∈ { supervisor, consulta }` continuam exibindo badge
+  "Legado" na tela `/admin-users`.
+- Ação dedicada "Migrar perfil" abre um diálogo próprio (não um `Select`
+  controlado com valor legado ausente das opções) que permite escolher
+  **apenas** um destino entre `admin | gerencia | coordenacao | supervisao`
+  e exige motivo (3–500 caracteres). O submit chama
+  `rpc_admin_essential_change_role` e a lista é atualizada após sucesso.

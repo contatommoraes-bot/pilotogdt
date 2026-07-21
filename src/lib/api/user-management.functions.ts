@@ -1,6 +1,21 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
+/**
+ * Admin Essencial v1-r2 — Endpoints legados de usuários.
+ *
+ * Autoridade de `role` e `status` está EXCLUSIVAMENTE nas três RPCs
+ * SECURITY DEFINER da migration documental Admin Essencial (change_role,
+ * disable_user, reactivate_user). Nenhum caminho neste arquivo pode gravar
+ * `user_profiles.role` ou `user_profiles.status` — direta ou indiretamente.
+ *
+ * Provisionamento (invite, geração de link, sincronização de profile via
+ * upsert) está TEMPORARIAMENTE DESABILITADO. Os endpoints permanecem como
+ * stubs que rejeitam com `provisioning_temporarily_disabled`, sem tocar
+ * Auth ou banco. Reset de senha por e-mail para usuários já registrados
+ * continua permitido e é um fluxo independente.
+ */
+
 export type AppRole =
   | "admin"
   | "gerencia"
@@ -9,13 +24,7 @@ export type AppRole =
   | "consulta"
   | "supervisor"; // legado
 
-export const APP_ROLES: AppRole[] = [
-  "admin",
-  "gerencia",
-  "coordenacao",
-  "supervisao",
-  "consulta",
-];
+export const APP_ROLES: AppRole[] = ["admin", "gerencia", "coordenacao", "supervisao", "consulta"];
 
 export const ROLE_LABELS: Record<AppRole, string> = {
   admin: "Administrador",
@@ -38,6 +47,9 @@ export interface UserProfileRow {
   created_at: string;
   updated_at: string;
 }
+
+const PROVISIONING_DISABLED_MESSAGE =
+  "Novas contas são provisionadas temporariamente pelo processo administrativo.";
 
 async function assertAdmin(supabase: any, userId: string) {
   const { data, error } = await supabase
@@ -91,68 +103,19 @@ export const listUsers = createServerFn({ method: "GET" })
     return (data ?? []) as UserProfileRow[];
   });
 
-/** Admin: invite a new user via email. */
+/**
+ * @deprecated Provisionamento temporariamente desabilitado (Admin Essencial
+ * v1-r2). O stub rejeita com `provisioning_temporarily_disabled` e não toca
+ * Auth ou banco. Não remover a exportação enquanto código legado ainda
+ * importar o símbolo; toda chamada resulta em erro exibido ao operador.
+ */
 export const inviteUser = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { email: string; full_name?: string; role: AppRole; redirect_to?: string }) => {
-    if (!d?.email || !/^.+@.+\..+$/.test(d.email)) throw new Error("E-mail inválido");
-    if (!APP_ROLES.includes(d.role) && d.role !== "supervisor") throw new Error("Perfil inválido");
-    return d;
-  })
-  .handler(async ({ data, context }) => {
-    await assertAdmin(context.supabase, context.userId);
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-
-    console.log("[inviteUser] start", { email: data.email, redirect_to: data.redirect_to });
-
-    // Try invite first; if user already exists, fall back to ensuring a profile row.
-    const { data: invited, error: inviteErr } =
-      await supabaseAdmin.auth.admin.inviteUserByEmail(data.email, {
-        data: { full_name: data.full_name ?? null },
-        redirectTo: data.redirect_to,
-      });
-
-    if (inviteErr) {
-      console.error("[inviteUser] inviteUserByEmail error", inviteErr);
-    }
-
-    let authUserId: string | null = invited?.user?.id ?? null;
-
-    if (inviteErr && !authUserId) {
-      // Maybe user already exists — look them up.
-      const { data: list, error: listErr } = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 200 });
-      if (listErr) console.error("[inviteUser] listUsers error", listErr);
-      const found = list?.users?.find((u) => u.email?.toLowerCase() === data.email.toLowerCase());
-      if (!found) {
-        throw new Error(
-          `Erro do Supabase ao enviar convite: ${inviteErr.message}. ` +
-            `Verifique SMTP do projeto e se /set-password está nas Redirect URLs.`,
-        );
-      }
-      authUserId = found.id;
-    }
-    if (!authUserId) throw new Error("Falha ao criar convite (sem ID de usuário retornado).");
-
-    const { error: upErr } = await supabaseAdmin
-      .from("user_profiles")
-      .upsert(
-        {
-          auth_user_id: authUserId,
-          email: data.email,
-          full_name: data.full_name ?? null,
-          role: data.role,
-          status: "active",
-          created_by: context.userId,
-        },
-        { onConflict: "auth_user_id" },
-      );
-    if (upErr) throw new Error(`Erro ao salvar perfil: ${upErr.message}`);
-    console.log("[inviteUser] success", { authUserId });
-    return { ok: true, auth_user_id: authUserId };
+  .handler(async () => {
+    throw new Error(PROVISIONING_DISABLED_MESSAGE);
   });
 
-
-/** Admin: send a password reset email. */
+/** Admin: send a password reset email (fluxo independente, permitido). */
 export const sendPasswordReset = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: { email: string; redirect_to?: string }) => d)
@@ -167,20 +130,33 @@ export const sendPasswordReset = createServerFn({ method: "POST" })
   });
 
 /**
- * Admin: atualiza apenas dados não-autoritativos do perfil (ex.: full_name).
+ * Admin: atualiza APENAS dados não-autoritativos do perfil.
  *
- * Admin Essencial v1-r1: escritas em `role` e `status` foram removidas deste
- * caminho e agora ocorrem EXCLUSIVAMENTE pelas RPCs SECURITY DEFINER
+ * Contrato Admin Essencial v1-r2: aceita somente `{ id, full_name? }`.
+ * Qualquer payload contendo `role` ou `status` é rejeitado explicitamente
+ * na validação — não é ignorado silenciosamente. Mutações de role/status
+ * ocorrem exclusivamente pelas RPCs SECURITY DEFINER
  * (`rpc_admin_essential_change_role`, `rpc_admin_essential_disable_user`,
- * `rpc_admin_essential_reactivate_user`), consumidas via
- * `@/lib/api/admin-essential-users.functions`. Qualquer valor de `role` ou
- * `status` enviado a esta função é ignorado.
+ * `rpc_admin_essential_reactivate_user`).
  */
 export const updateUserProfile = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator(
-    (d: { id: string; role?: AppRole; status?: UserStatus; full_name?: string }) => d,
-  )
+  .inputValidator((d: { id: string; full_name?: string }) => {
+    if (!d || typeof d !== "object") throw new Error("Payload inválido.");
+    if (!d.id || typeof d.id !== "string") throw new Error("id obrigatório.");
+    const forbidden = ["role", "status"];
+    for (const k of forbidden) {
+      if (Object.prototype.hasOwnProperty.call(d, k)) {
+        throw new Error(
+          "Campo não permitido nesta rota: alterações de perfil/status usam Admin / Usuários.",
+        );
+      }
+    }
+    if (d.full_name !== undefined && typeof d.full_name !== "string") {
+      throw new Error("full_name inválido.");
+    }
+    return { id: d.id, full_name: d.full_name };
+  })
   .handler(async ({ data, context }) => {
     await assertAdmin(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -193,112 +169,15 @@ export const updateUserProfile = createServerFn({ method: "POST" })
   });
 
 /**
- * Admin: gera link de acesso (definição ou redefinição de senha) sem depender
- * do e-mail de convite chegar ao colaborador. O link expira conforme política
- * do Supabase Auth (recovery default ~1h, invite ~24h). Auditoria registrada.
+ * @deprecated Geração de link de acesso temporariamente desabilitada
+ * (Admin Essencial v1-r2). Stub rejeita com
+ * `provisioning_temporarily_disabled` sem chamar Auth ou banco. Nunca
+ * retorna `action_link`.
  */
 export const generateAccessLink = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { email: string; type?: "recovery" | "invite"; redirect_to?: string }) => {
-    if (!d?.email || !/^.+@.+\..+$/.test(d.email)) throw new Error("E-mail inválido");
-    return { ...d, type: d.type ?? "recovery" };
-  })
-  .handler(async ({ data, context }) => {
-    await assertAdmin(context.supabase, context.userId);
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-
-    console.log("[generateAccessLink] start", { email: data.email, requested_type: data.type, redirect_to: data.redirect_to });
-
-    // 1) Verifica se o e-mail já existe no Auth (paginado)
-    const emailLower = data.email.toLowerCase();
-    let existingUser: any = null;
-    try {
-      for (let page = 1; page <= 20; page++) {
-        const { data: list, error: listErr } = await supabaseAdmin.auth.admin.listUsers({ page, perPage: 200 });
-        if (listErr) throw listErr;
-        const found = list?.users?.find((u) => u.email?.toLowerCase() === emailLower);
-        if (found) { existingUser = found; break; }
-        if (!list?.users || list.users.length < 200) break;
-      }
-    } catch (e: any) {
-      console.error("[generateAccessLink] listUsers error", e);
-      throw new Error(`Erro ao consultar usuários existentes: ${e?.message ?? String(e)}`);
-    }
-
-    // 2) Decide o tipo real de link
-    const effectiveType: "invite" | "recovery" = existingUser ? "recovery" : "invite";
-    console.log("[generateAccessLink] resolved", { existingUser: !!existingUser, effectiveType });
-
-    // 3) Se já existe no Auth, garante sincronização com user_profiles
-    if (existingUser) {
-      const { data: prof } = await supabaseAdmin
-        .from("user_profiles")
-        .select("id, auth_user_id, email")
-        .or(`auth_user_id.eq.${existingUser.id},email.eq.${data.email}`)
-        .maybeSingle();
-      if (prof && prof.auth_user_id !== existingUser.id) {
-        const { error: syncErr } = await supabaseAdmin
-          .from("user_profiles")
-          .update({ auth_user_id: existingUser.id, email: data.email })
-          .eq("id", prof.id);
-        if (syncErr) console.warn("[generateAccessLink] sync profile failed", syncErr);
-        else console.log("[generateAccessLink] profile synced to auth_user_id", existingUser.id);
-      }
-    }
-
-    // 4) Gera o link do tipo correto
-    let linkData: any = null;
-    try {
-      const res = await (supabaseAdmin as any).auth.admin.generateLink({
-        type: effectiveType,
-        email: data.email,
-        options: data.redirect_to ? { redirectTo: data.redirect_to } : undefined,
-      });
-      if (res?.error) throw res.error;
-      linkData = res?.data;
-    } catch (e: any) {
-      console.error("[generateAccessLink] generateLink error", e);
-      throw new Error(`Erro do Supabase ao gerar link (${effectiveType}): ${e?.message ?? String(e)}`);
-    }
-
-    const finalLink = linkData?.properties?.action_link ?? linkData?.action_link;
-    if (!finalLink) {
-      console.error("[generateAccessLink] no link in response", linkData);
-      throw new Error(
-        "Não foi possível gerar o link de acesso. Verifique se as Redirect URLs do projeto incluem /set-password.",
-      );
-    }
-
-    // Auditoria
-    try {
-      const { data: actor } = await supabaseAdmin
-        .from("user_profiles")
-        .select("id")
-        .eq("auth_user_id", context.userId)
-        .maybeSingle();
-      const { data: target } = await supabaseAdmin
-        .from("user_profiles")
-        .select("id")
-        .eq("email", data.email)
-        .maybeSingle();
-      await supabaseAdmin.from("user_audit_log").insert({
-        actor_user_id: context.userId,
-        actor_profile_id: actor?.id ?? null,
-        action: "access_link_generated",
-        target_user_profile_id: target?.id ?? null,
-        details: { email: data.email, type: effectiveType, requested_type: data.type, already_registered: !!existingUser },
-      });
-    } catch (auditErr) {
-      console.warn("[generateAccessLink] audit failed", auditErr);
-    }
-
-    console.log("[generateAccessLink] success", { effectiveType });
-    return {
-      ok: true,
-      action_link: finalLink,
-      type: effectiveType,
-      already_registered: !!existingUser,
-    };
+  .handler(async () => {
+    throw new Error(PROVISIONING_DISABLED_MESSAGE);
   });
 
 export interface ExtraPermissionRow {
@@ -359,6 +238,3 @@ export const setUserExtraPermission = createServerFn({ method: "POST" })
     if (error) throw new Error(error.message);
     return res as { ok: boolean; permission: string; active: boolean };
   });
-
-
-
