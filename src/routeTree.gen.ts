@@ -25,6 +25,7 @@ import { Route as AuthenticatedMyOperationRouteImport } from './routes/_authenti
 import { Route as AuthenticatedImportRouteImport } from './routes/_authenticated/import'
 import { Route as AuthenticatedDowntimeCodesRouteImport } from './routes/_authenticated/downtime-codes'
 import { Route as AuthenticatedConsolidatedRoutesRouteImport } from './routes/_authenticated/consolidated-routes'
+import { Route as AuthenticatedAdminUsersRouteImport } from './routes/_authenticated/admin-users'
 import { Route as AuthenticatedAccountRouteImport } from './routes/_authenticated/account'
 import { Route as Char91DotwellKnownChar93OauthProtectedResourceRouteImport } from './routes/[.well-known]/oauth-protected-resource'
 import { Route as Char91DotmcpChar93ListToolsRouteImport } from './routes/[.mcp]/list-tools'
@@ -117,6 +118,11 @@ const AuthenticatedConsolidatedRoutesRoute =
     path: '/consolidated-routes',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedAdminUsersRoute = AuthenticatedAdminUsersRouteImport.update({
+  id: '/admin-users',
+  path: '/admin-users',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedAccountRoute = AuthenticatedAccountRouteImport.update({
   id: '/account',
   path: '/account',
@@ -160,6 +166,7 @@ export interface FileRoutesByFullPath {
   '/.mcp/list-tools': typeof Char91DotmcpChar93ListToolsRoute
   '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRoute
   '/account': typeof AuthenticatedAccountRoute
+  '/admin-users': typeof AuthenticatedAdminUsersRoute
   '/consolidated-routes': typeof AuthenticatedConsolidatedRoutesRoute
   '/downtime-codes': typeof AuthenticatedDowntimeCodesRoute
   '/import': typeof AuthenticatedImportRoute
@@ -183,6 +190,7 @@ export interface FileRoutesByTo {
   '/.mcp/list-tools': typeof Char91DotmcpChar93ListToolsRoute
   '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRoute
   '/account': typeof AuthenticatedAccountRoute
+  '/admin-users': typeof AuthenticatedAdminUsersRoute
   '/consolidated-routes': typeof AuthenticatedConsolidatedRoutesRoute
   '/downtime-codes': typeof AuthenticatedDowntimeCodesRoute
   '/import': typeof AuthenticatedImportRoute
@@ -208,6 +216,7 @@ export interface FileRoutesById {
   '/.mcp/list-tools': typeof Char91DotmcpChar93ListToolsRoute
   '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRoute
   '/_authenticated/account': typeof AuthenticatedAccountRoute
+  '/_authenticated/admin-users': typeof AuthenticatedAdminUsersRoute
   '/_authenticated/consolidated-routes': typeof AuthenticatedConsolidatedRoutesRoute
   '/_authenticated/downtime-codes': typeof AuthenticatedDowntimeCodesRoute
   '/_authenticated/import': typeof AuthenticatedImportRoute
@@ -233,6 +242,7 @@ export interface FileRouteTypes {
     | '/.mcp/list-tools'
     | '/.well-known/oauth-protected-resource'
     | '/account'
+    | '/admin-users'
     | '/consolidated-routes'
     | '/downtime-codes'
     | '/import'
@@ -256,6 +266,7 @@ export interface FileRouteTypes {
     | '/.mcp/list-tools'
     | '/.well-known/oauth-protected-resource'
     | '/account'
+    | '/admin-users'
     | '/consolidated-routes'
     | '/downtime-codes'
     | '/import'
@@ -280,6 +291,7 @@ export interface FileRouteTypes {
     | '/.mcp/list-tools'
     | '/.well-known/oauth-protected-resource'
     | '/_authenticated/account'
+    | '/_authenticated/admin-users'
     | '/_authenticated/consolidated-routes'
     | '/_authenticated/downtime-codes'
     | '/_authenticated/import'
@@ -422,6 +434,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedConsolidatedRoutesRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/admin-users': {
+      id: '/_authenticated/admin-users'
+      path: '/admin-users'
+      fullPath: '/admin-users'
+      preLoaderRoute: typeof AuthenticatedAdminUsersRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/account': {
       id: '/_authenticated/account'
       path: '/account'
@@ -469,6 +488,7 @@ declare module '@tanstack/react-router' {
 
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedAccountRoute: typeof AuthenticatedAccountRoute
+  AuthenticatedAdminUsersRoute: typeof AuthenticatedAdminUsersRoute
   AuthenticatedConsolidatedRoutesRoute: typeof AuthenticatedConsolidatedRoutesRoute
   AuthenticatedDowntimeCodesRoute: typeof AuthenticatedDowntimeCodesRoute
   AuthenticatedImportRoute: typeof AuthenticatedImportRoute
@@ -485,6 +505,7 @@ interface AuthenticatedRouteRouteChildren {
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAccountRoute: AuthenticatedAccountRoute,
+  AuthenticatedAdminUsersRoute: AuthenticatedAdminUsersRoute,
   AuthenticatedConsolidatedRoutesRoute: AuthenticatedConsolidatedRoutesRoute,
   AuthenticatedDowntimeCodesRoute: AuthenticatedDowntimeCodesRoute,
   AuthenticatedImportRoute: AuthenticatedImportRoute,
