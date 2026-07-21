@@ -157,8 +157,8 @@ function EssentialUsersCard() {
         <CardHeader>
           <CardTitle>Usuários cadastrados</CardTitle>
           <CardDescription>
-            Perfis marcados como &quot;Legado&quot; são exibidos apenas para leitura e devem ser
-            migrados para um perfil atual.
+            Perfis marcados como &quot;Legado&quot; são preservados, mas não podem ser atribuídos
+            como destino. Use <strong>Migrar perfil</strong> para convertê-los em um perfil atual.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
