@@ -83,8 +83,9 @@ export default function AdminUsersEssentialPage() {
           </h1>
           <p className="mt-1 text-[14px] leading-5 text-muted-foreground">
             Alteração de perfil e desativação/reativação de usuários. A gestão de técnicos
-            vinculados é feita em <strong>Gestão de Equipe</strong>. Convites e reset de senha
-            permanecem na tela &quot;Gestão de Usuários&quot;.
+            vinculados é feita em <strong>Gestão de Equipe</strong>. O provisionamento de novas
+            contas está temporariamente desabilitado. O reset de senha por e-mail permanece
+            disponível em <strong>Gestão de Usuários</strong>.
           </p>
         </header>
         <EssentialUsersCard />
@@ -156,8 +157,8 @@ function EssentialUsersCard() {
         <CardHeader>
           <CardTitle>Usuários cadastrados</CardTitle>
           <CardDescription>
-            Perfis marcados como &quot;Legado&quot; são exibidos apenas para leitura e devem ser
-            migrados para um perfil atual.
+            Perfis marcados como &quot;Legado&quot; são preservados, mas não podem ser atribuídos
+            como destino. Use <strong>Migrar perfil</strong> para convertê-los em um perfil atual.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">

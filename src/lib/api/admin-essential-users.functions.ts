@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 /**
- * Admin Essencial v1-r1 — Adaptador de Usuários.
+ * Admin Essencial v1-r2 — Adaptador de Usuários.
  *
  * Encapsula a autoridade TEMPORÁRIA de role/status em `public.user_profiles`.
  * A UI NUNCA consulta `user_profiles.role` / `user_profiles.status` diretamente:
