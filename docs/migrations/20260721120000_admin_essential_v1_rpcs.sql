@@ -1,4 +1,4 @@
--- Admin Essencial v1-r1 — RPCs aditivas mínimas (NÃO APLICADA).
+-- Admin Essencial v1-r2 — RPCs aditivas mínimas (NÃO APLICADA).
 --
 -- IMPORTANTE: Este arquivo é documental. Ele NÃO foi aplicado no banco.
 -- Para aplicar, o operador humano deve rodar via ferramenta oficial de
