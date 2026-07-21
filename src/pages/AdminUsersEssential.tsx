@@ -250,6 +250,7 @@ function EssentialUsersCard() {
                         setPending({ kind: "reactivate", user: u })
                       }
                       onOpenTeam={() => navigate({ to: "/team" })}
+                      onMigrate={() => setMigrating(u)}
                     />
                   ))}
                   {filtered.length === 0 ? (
