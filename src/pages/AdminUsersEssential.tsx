@@ -120,6 +120,7 @@ function EssentialUsersCard() {
   const [filterStatus, setFilterStatus] =
     useState<"all" | EssentialUserRow["status"]>("all");
   const [pending, setPending] = useState<PendingAction | null>(null);
+  const [migrating, setMigrating] = useState<EssentialUserRow | null>(null);
 
   const usersQuery = useQuery({
     queryKey: ["admin-essential-users"],
