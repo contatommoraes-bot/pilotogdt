@@ -113,6 +113,9 @@ function translateRpcError(err: unknown): Error {
   const raw = (err as { message?: string })?.message ?? String(err);
   // eslint-disable-next-line no-console
   console.error("[admin-essential] rpc error:", raw);
+  if (/rpc_response_invalid/i.test(raw)) {
+    return new Error("Não foi possível confirmar o resultado da operação.");
+  }
   if (/admin_pool_would_be_empty/i.test(raw)) {
     return new Error(
       "Operação bloqueada: deixaria o sistema sem administrador ativo.",
