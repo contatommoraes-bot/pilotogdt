@@ -15,19 +15,27 @@
 --     resultado no estado consolidado.
 
 -- ============================================================================
--- P1. EXECUTE granted only to authenticated; not to anon/PUBLIC
+-- P1. EXECUTE granted only to authenticated; not to anon/PUBLIC/service_role*
 -- ============================================================================
--- Executar como superuser/postgres.
+-- Executar como superuser/postgres. PostgreSQL não representa PUBLIC como uma
+-- linha em pg_roles: PUBLIC é um pseudo-grantee. Portanto:
+--   * verificamos privilégios reais por role via has_function_privilege() e
+--     information_schema.routine_privileges;
+--   * detectamos GRANT ... TO PUBLIC olhando aclexplode(pg_proc.proacl) — uma
+--     entrada com grantee=0 significa PUBLIC.
 
+-- P1.a — has_function_privilege por role nomeada (anon, authenticated,
+-- service_role). service_role é opcional para este contrato — a migration
+-- concede EXECUTE apenas a authenticated.
 SELECT
   p.proname,
-  r.rolname AS grantee,
-  has_function_privilege(r.oid, p.oid, 'EXECUTE') AS can_execute
+  r.rolname                                              AS grantee,
+  has_function_privilege(r.oid, p.oid, 'EXECUTE')        AS can_execute
 FROM pg_proc p
 JOIN pg_namespace n ON n.oid = p.pronamespace
 CROSS JOIN (
   SELECT oid, rolname FROM pg_roles
-   WHERE rolname IN ('anon','authenticated','service_role','public')
+   WHERE rolname IN ('anon','authenticated','service_role')
 ) r
 WHERE n.nspname = 'public'
   AND p.proname IN (
@@ -36,7 +44,43 @@ WHERE n.nspname = 'public'
     'rpc_admin_essential_reactivate_user'
   )
 ORDER BY p.proname, r.rolname;
--- Esperado: authenticated=true; anon=false; public=false.
+-- Esperado: authenticated=true nas três; anon=false nas três.
+-- service_role pode ser true por herança/ownership; o contrato só exige
+-- authenticated=true e anon=false.
+
+-- P1.b — cruzar com information_schema.routine_privileges (view canônica).
+SELECT routine_schema, routine_name, grantee, privilege_type
+FROM information_schema.routine_privileges
+WHERE routine_schema = 'public'
+  AND routine_name IN (
+    'rpc_admin_essential_change_role',
+    'rpc_admin_essential_disable_user',
+    'rpc_admin_essential_reactivate_user'
+  )
+ORDER BY routine_name, grantee;
+-- Esperado: linhas com grantee='authenticated' e privilege_type='EXECUTE';
+-- nenhuma linha com grantee='anon' ou grantee='PUBLIC'.
+
+-- P1.c — GRANT explícito a PUBLIC via aclexplode (grantee=0 == PUBLIC).
+SELECT p.proname,
+       acl.grantee                                       AS grantee_oid,
+       COALESCE(r.rolname, '(PUBLIC)')                   AS grantee_name,
+       acl.privilege_type
+FROM pg_proc p
+JOIN pg_namespace n ON n.oid = p.pronamespace
+CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, '{}'::aclitem[])) AS acl
+LEFT JOIN pg_roles r ON r.oid = acl.grantee
+WHERE n.nspname = 'public'
+  AND p.proname IN (
+    'rpc_admin_essential_change_role',
+    'rpc_admin_essential_disable_user',
+    'rpc_admin_essential_reactivate_user'
+  )
+  AND acl.privilege_type = 'EXECUTE'
+  AND acl.grantee = 0
+ORDER BY p.proname;
+-- Esperado: 0 linhas (nenhum GRANT EXECUTE ... TO PUBLIC).
+
 
 -- ============================================================================
 -- P2. NO-OP sem auditoria — same_role
