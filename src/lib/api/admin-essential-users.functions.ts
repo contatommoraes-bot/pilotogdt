@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 /**
- * Admin Essencial v1 — Adaptador de Usuários.
+ * Admin Essencial v1-r1 — Adaptador de Usuários.
  *
  * Encapsula a autoridade TEMPORÁRIA de role/status em `public.user_profiles`.
  * A UI NUNCA consulta `user_profiles.role` / `user_profiles.status` diretamente:
@@ -11,9 +11,8 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
  * Substituição futura por `public.user_roles` deve alterar somente este arquivo,
  * preservando os tipos de saída (`EssentialUserRow`) e as assinaturas exportadas.
  *
- * Vínculo/desvínculo de técnicos: reutiliza EXCLUSIVAMENTE as server functions
- * homologadas em `team-management.functions.ts` (assignTechnician,
- * assignTechniciansBatch, unassignTechnician, listTeamTechnicians).
+ * Contrato de retorno das mutações — idêntico ao SQL:
+ *   { ok, noop, reason_code, target_profile_id, before, after }
  */
 
 // -----------------------------------------------------------------------------
@@ -75,10 +74,10 @@ export interface EssentialUserRow {
 export interface MutationResult {
   ok: boolean;
   noop: boolean;
-  reason_code?: string;
-  before?: Record<string, string | null>;
-  after?: Record<string, string | null>;
-  target_profile_id?: string;
+  reason_code: string | null;
+  target_profile_id: string | null;
+  before: Record<string, string | null> | null;
+  after: Record<string, string | null> | null;
 }
 
 // -----------------------------------------------------------------------------
@@ -93,7 +92,7 @@ async function assertAdminActor(supabase: any, userId: string) {
     .maybeSingle();
   if (error) throw new Error(error.message);
   if (!data || data.role !== "admin" || data.status !== "active") {
-    throw new Error("Forbidden: admin access required");
+    throw new Error("Acesso não autorizado.");
   }
   return data as { id: string; role: AnyRole; status: UserStatus };
 }
@@ -106,32 +105,54 @@ function normalizeReason(input: unknown): string {
   return s;
 }
 
+/**
+ * Traduz erros brutos do Postgres/Supabase em mensagens seguras. Registra o
+ * erro cru apenas no console do servidor; nunca vaza para a UI.
+ */
 function translateRpcError(err: unknown): Error {
-  const msg = (err as { message?: string })?.message ?? String(err);
-  if (/admin_pool_would_be_empty/i.test(msg)) {
+  const raw = (err as { message?: string })?.message ?? String(err);
+  // eslint-disable-next-line no-console
+  console.error("[admin-essential] rpc error:", raw);
+  if (/admin_pool_would_be_empty/i.test(raw)) {
     return new Error(
       "Operação bloqueada: deixaria o sistema sem administrador ativo.",
     );
   }
-  if (/forbidden_actor/i.test(msg)) return new Error("Acesso não autorizado.");
-  if (/target_not_found/i.test(msg)) return new Error("Usuário-alvo não encontrado.");
-  if (/role_not_assignable/i.test(msg)) {
-    return new Error("Perfil de destino inválido.");
+  if (/forbidden_actor|unauthenticated/i.test(raw)) {
+    return new Error("Acesso não autorizado.");
   }
-  if (/reason_length_invalid/i.test(msg)) {
+  if (/target_not_found/i.test(raw)) return new Error("Usuário-alvo não encontrado.");
+  if (/role_not_assignable/i.test(raw)) return new Error("Perfil de destino inválido.");
+  if (/reason_length_invalid/i.test(raw)) {
     return new Error("Motivo obrigatório entre 3 e 500 caracteres.");
   }
-  return new Error(msg);
+  if (/reactivate_transition_forbidden/i.test(raw)) {
+    return new Error(
+      "Usuários com acesso pendente devem concluir o primeiro acesso; não podem ser reativados por esta ação.",
+    );
+  }
+  if (/status_transition_invalid/i.test(raw)) {
+    return new Error("Transição de status não permitida.");
+  }
+  return new Error("Não foi possível concluir a operação.");
+}
+
+function normalizeMutation(res: unknown): MutationResult {
+  const r = (res ?? {}) as Record<string, unknown>;
+  return {
+    ok: Boolean(r.ok ?? true),
+    noop: Boolean(r.noop ?? false),
+    reason_code: (r.reason_code as string | null | undefined) ?? null,
+    target_profile_id: (r.target_profile_id as string | null | undefined) ?? null,
+    before: (r.before as Record<string, string | null> | null | undefined) ?? null,
+    after: (r.after as Record<string, string | null> | null | undefined) ?? null,
+  };
 }
 
 // -----------------------------------------------------------------------------
 // Listagem
 // -----------------------------------------------------------------------------
 
-/**
- * Lista usuários com role/status autoritativos, técnicos vinculados ativos
- * e sinalização de role legada. Somente admin ativo pode consumir.
- */
 export const listEssentialUsers = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<EssentialUserRow[]> => {
@@ -145,10 +166,14 @@ export const listEssentialUsers = createServerFn({ method: "GET" })
         "id, auth_user_id, email, full_name, role, status, last_login_at, created_at, updated_at",
       )
       .order("created_at", { ascending: false });
-    if (pErr) throw new Error(pErr.message);
+    if (pErr) {
+      // eslint-disable-next-line no-console
+      console.error("[admin-essential] listEssentialUsers profiles error", pErr);
+      throw new Error("Não foi possível carregar a lista de usuários.");
+    }
 
     const profileIds = (profiles ?? []).map((p) => p.id);
-    let assignmentsByProfile = new Map<string, EssentialAssignedTechnician[]>();
+    const assignmentsByProfile = new Map<string, EssentialAssignedTechnician[]>();
 
     if (profileIds.length > 0) {
       const { data: asns, error: aErr } = await supabaseAdmin
@@ -156,7 +181,11 @@ export const listEssentialUsers = createServerFn({ method: "GET" })
         .select("id, user_profile_id, technician_id, active, technicians(technician_name)")
         .in("user_profile_id", profileIds)
         .eq("active", true);
-      if (aErr) throw new Error(aErr.message);
+      if (aErr) {
+        // eslint-disable-next-line no-console
+        console.error("[admin-essential] listEssentialUsers assignments error", aErr);
+        throw new Error("Não foi possível carregar os vínculos de técnicos.");
+      }
       for (const a of asns ?? []) {
         const row: EssentialAssignedTechnician = {
           assignment_id: (a as any).id,
@@ -215,7 +244,7 @@ export const changeUserRole = createServerFn({ method: "POST" })
       },
     );
     if (error) throw translateRpcError(error);
-    return (res ?? { ok: true, noop: false }) as unknown as MutationResult;
+    return normalizeMutation(res);
   });
 
 export const disableUser = createServerFn({ method: "POST" })
@@ -233,7 +262,7 @@ export const disableUser = createServerFn({ method: "POST" })
       },
     );
     if (error) throw translateRpcError(error);
-    return (res ?? { ok: true, noop: false }) as unknown as MutationResult;
+    return normalizeMutation(res);
   });
 
 export const reactivateUser = createServerFn({ method: "POST" })
@@ -251,5 +280,5 @@ export const reactivateUser = createServerFn({ method: "POST" })
       },
     );
     if (error) throw translateRpcError(error);
-    return (res ?? { ok: true, noop: false }) as unknown as MutationResult;
+    return normalizeMutation(res);
   });

@@ -90,7 +90,16 @@ export default function UserManagementPage() {
             Gestão de Usuários
           </h1>
           <p className="mt-1 text-[14px] leading-5 text-muted-foreground">
-            Convide, ative/desative e gerencie supervisores do GDT.
+            Convide novos usuários e gerencie envios de link/reset de senha. Para
+            alterar perfil ou desativar/reativar usuários, use{" "}
+            <button
+              type="button"
+              className="font-medium text-primary underline underline-offset-2"
+              onClick={() => navigate({ to: "/admin-users" })}
+            >
+              Admin / Usuários
+            </button>
+            .
           </p>
         </header>
         <InviteCard />
@@ -309,20 +318,12 @@ function UserList() {
                       <TableCell>{u.full_name || "—"}</TableCell>
                       <TableCell>{u.email}</TableCell>
                       <TableCell>
-                        <Select
-                          value={u.role}
-                          onValueChange={(v) => updateMut.mutate({ id: u.id, role: v as AppRole })}
-                        >
-                          <SelectTrigger className="h-8 w-40"><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            {u.role === "supervisor" && (
-                              <SelectItem value="supervisor">Supervisor (legado)</SelectItem>
-                            )}
-                            {APP_ROLES.map((r) => (
-                              <SelectItem key={r} value={r}>{ROLE_LABELS[r]}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                        <div className="flex items-center gap-2">
+                          <Badge variant="outline">{ROLE_LABELS[u.role] ?? u.role}</Badge>
+                          {u.role === "supervisor" || u.role === "consulta" ? (
+                            <Badge variant="outline" className="text-[10px]">Legado</Badge>
+                          ) : null}
+                        </div>
                       </TableCell>
                       <TableCell>
                         <StatusBadge status={u.status} />
@@ -337,24 +338,7 @@ function UserList() {
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-wrap items-center gap-1">
-                          {u.status !== "active" && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => updateMut.mutate({ id: u.id, status: "active" })}
-                            >
-                              Ativar
-                            </Button>
-                          )}
-                          {u.status !== "disabled" && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => updateMut.mutate({ id: u.id, status: "disabled" })}
-                            >
-                              Desativar
-                            </Button>
-                          )}
+
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                               <Button

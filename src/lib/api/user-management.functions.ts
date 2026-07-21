@@ -166,7 +166,16 @@ export const sendPasswordReset = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
-/** Admin: update role/status of a profile. */
+/**
+ * Admin: atualiza apenas dados não-autoritativos do perfil (ex.: full_name).
+ *
+ * Admin Essencial v1-r1: escritas em `role` e `status` foram removidas deste
+ * caminho e agora ocorrem EXCLUSIVAMENTE pelas RPCs SECURITY DEFINER
+ * (`rpc_admin_essential_change_role`, `rpc_admin_essential_disable_user`,
+ * `rpc_admin_essential_reactivate_user`), consumidas via
+ * `@/lib/api/admin-essential-users.functions`. Qualquer valor de `role` ou
+ * `status` enviado a esta função é ignorado.
+ */
 export const updateUserProfile = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator(
@@ -175,9 +184,7 @@ export const updateUserProfile = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await assertAdmin(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const patch: { role?: AppRole; status?: UserStatus; full_name?: string } = {};
-    if (data.role) patch.role = data.role;
-    if (data.status) patch.status = data.status;
+    const patch: { full_name?: string } = {};
     if (typeof data.full_name === "string") patch.full_name = data.full_name;
     if (Object.keys(patch).length === 0) return { ok: true };
     const { error } = await supabaseAdmin.from("user_profiles").update(patch).eq("id", data.id);

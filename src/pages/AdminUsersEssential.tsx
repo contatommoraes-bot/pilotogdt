@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -51,15 +51,7 @@ import {
   reactivateUser,
   type AssignableRole,
   type EssentialUserRow,
-  type MutationResult,
 } from "@/lib/api/admin-essential-users.functions";
-
-import {
-  assignTechniciansBatch,
-  listTeamTechnicians,
-  unassignTechnician,
-  type TeamTechnician,
-} from "@/lib/api/team-management.functions";
 
 type PendingAction =
   | { kind: "role"; user: EssentialUserRow; new_role: AssignableRole }
@@ -71,8 +63,13 @@ export default function AdminUsersEssentialPage() {
   const { data: me, isLoading: meLoading } = useCurrentProfile();
   const isAdmin = me?.role === "admin" && me?.status === "active";
 
+  useEffect(() => {
+    if (!meLoading && !isAdmin) {
+      navigate({ to: "/routes" });
+    }
+  }, [meLoading, isAdmin, navigate]);
+
   if (!meLoading && !isAdmin) {
-    navigate({ to: "/routes" });
     return (
       <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
         Acesso não autorizado.
@@ -88,10 +85,11 @@ export default function AdminUsersEssentialPage() {
             Administração
           </p>
           <h1 className="mt-1 text-[24px] font-semibold leading-8 text-foreground">
-            Admin / Usuários — Essencial v1
+            Admin / Usuários
           </h1>
           <p className="mt-1 text-[14px] leading-5 text-muted-foreground">
-            Alteração de perfil, desativação/reativação e vínculo de técnicos.
+            Alteração de perfil e desativação/reativação de usuários. A gestão de
+            técnicos vinculados é feita em <strong>Gestão de Equipe</strong>.
             Convites e reset de senha permanecem na tela &quot;Gestão de Usuários&quot;.
           </p>
         </header>
@@ -113,26 +111,20 @@ function statusVariant(s: EssentialUserRow["status"]): "default" | "secondary" |
 
 function EssentialUsersCard() {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const list = useServerFn(listEssentialUsers);
-  const listTechs = useServerFn(listTeamTechnicians);
+  const { data: me } = useCurrentProfile();
 
   const [search, setSearch] = useState("");
   const [filterRole, setFilterRole] = useState<"all" | AssignableRole | "legacy">("all");
   const [filterStatus, setFilterStatus] =
     useState<"all" | EssentialUserRow["status"]>("all");
-  const [assignFor, setAssignFor] = useState<EssentialUserRow | null>(null);
   const [pending, setPending] = useState<PendingAction | null>(null);
 
   const usersQuery = useQuery({
     queryKey: ["admin-essential-users"],
     queryFn: () => list(),
     refetchOnMount: "always",
-  });
-
-  const techQuery = useQuery<TeamTechnician[]>({
-    queryKey: ["admin-essential-technicians"],
-    queryFn: () => listTechs(),
-    staleTime: 60_000,
   });
 
   const filtered = useMemo(() => {
@@ -153,6 +145,16 @@ function EssentialUsersCard() {
 
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["admin-essential-users"] });
+    qc.invalidateQueries({ queryKey: ["current-user-profile"] });
+  };
+
+  const handleAfterMutation = (targetAuthUserId: string | null | undefined) => {
+    // Se o admin operou sobre si mesmo (rebaixamento ou desativação), o gate
+    // central re-avalia o acesso e envia para /auth quando necessário.
+    if (targetAuthUserId && me?.auth_user_id && targetAuthUserId === me.auth_user_id) {
+      qc.invalidateQueries({ queryKey: ["current-user-profile"] });
+    }
+    invalidate();
   };
 
   return (
@@ -161,10 +163,8 @@ function EssentialUsersCard() {
         <CardHeader>
           <CardTitle>Usuários cadastrados</CardTitle>
           <CardDescription>
-            Autoridade temporária: <code>user_profiles.role</code> /{" "}
-            <code>user_profiles.status</code>. Roles legadas
-            (&quot;supervisor&quot;, &quot;consulta&quot;) são exibidas apenas para
-            leitura.
+            Perfis marcados como &quot;Legado&quot; são exibidos apenas para
+            leitura e devem ser migrados para um perfil atual.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -248,7 +248,7 @@ function EssentialUsersCard() {
                       onReactivate={() =>
                         setPending({ kind: "reactivate", user: u })
                       }
-                      onManageTechnicians={() => setAssignFor(u)}
+                      onOpenTeam={() => navigate({ to: "/team" })}
                     />
                   ))}
                   {filtered.length === 0 ? (
@@ -271,14 +271,7 @@ function EssentialUsersCard() {
       <ReasonDialog
         pending={pending}
         onClose={() => setPending(null)}
-        onDone={invalidate}
-      />
-
-      <AssignTechniciansDialog
-        user={assignFor}
-        allTechnicians={techQuery.data ?? []}
-        onClose={() => setAssignFor(null)}
-        onDone={invalidate}
+        onDone={handleAfterMutation}
       />
     </>
   );
@@ -289,13 +282,13 @@ function UserRow({
   onChangeRole,
   onDisable,
   onReactivate,
-  onManageTechnicians,
+  onOpenTeam,
 }: {
   user: EssentialUserRow;
   onChangeRole: (r: AssignableRole) => void;
   onDisable: () => void;
   onReactivate: () => void;
-  onManageTechnicians: () => void;
+  onOpenTeam: () => void;
 }) {
   const created = new Date(user.created_at).toLocaleDateString("pt-BR");
   return (
@@ -314,6 +307,7 @@ function UserRow({
           <Select
             value={user.role}
             onValueChange={(v) => onChangeRole(v as AssignableRole)}
+            disabled={user.status === "disabled"}
           >
             <SelectTrigger className="h-8 w-[160px]">
               <SelectValue />
@@ -343,8 +337,8 @@ function UserRow({
         )}
       </TableCell>
       <TableCell className="text-right space-x-2 whitespace-nowrap">
-        <Button size="sm" variant="outline" onClick={onManageTechnicians}>
-          Técnicos
+        <Button size="sm" variant="outline" onClick={onOpenTeam}>
+          Gerenciar técnicos
         </Button>
         {user.status === "disabled" ? (
           <Button size="sm" onClick={onReactivate}>
@@ -367,7 +361,7 @@ function ReasonDialog({
 }: {
   pending: PendingAction | null;
   onClose: () => void;
-  onDone: () => void;
+  onDone: (targetAuthUserId: string | null) => void;
 }) {
   const changeRole = useServerFn(changeUserRole);
   const disable = useServerFn(disableUser);
@@ -376,7 +370,7 @@ function ReasonDialog({
 
   const mut = useMutation({
     mutationFn: async () => {
-      if (!pending) return { ok: true, noop: true } satisfies MutationResult;
+      if (!pending) return null;
       if (pending.kind === "role") {
         return await changeRole({
           data: {
@@ -401,8 +395,9 @@ function ReasonDialog({
       } else {
         toast.success("Operação concluída.");
       }
+      const targetAuth = pending?.user.auth_user_id ?? null;
       setReason("");
-      onDone();
+      onDone(targetAuth);
       onClose();
     },
     onError: (e: Error) =>
@@ -465,129 +460,6 @@ function ReasonDialog({
             disabled={mut.isPending || reason.trim().length < 3}
           >
             {mut.isPending ? "Executando..." : "Confirmar"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function AssignTechniciansDialog({
-  user,
-  allTechnicians,
-  onClose,
-  onDone,
-}: {
-  user: EssentialUserRow | null;
-  allTechnicians: TeamTechnician[];
-  onClose: () => void;
-  onDone: () => void;
-}) {
-  const batch = useServerFn(assignTechniciansBatch);
-  const unassign = useServerFn(unassignTechnician);
-  const [selectedTechId, setSelectedTechId] = useState<string>("");
-
-  const assignMut = useMutation({
-    mutationFn: async () => {
-      if (!user || !selectedTechId) return;
-      return await batch({
-        data: {
-          user_profile_id: user.profile_id,
-          technician_ids: [selectedTechId],
-        },
-      });
-    },
-    onSuccess: () => {
-      toast.success("Técnico vinculado.");
-      setSelectedTechId("");
-      onDone();
-    },
-    onError: (e: Error) => toast.error(e.message),
-  });
-
-  const unassignMut = useMutation({
-    mutationFn: async (assignment_id: string) => {
-      return await unassign({ data: { assignment_id } });
-    },
-    onSuccess: () => {
-      toast.success("Técnico desvinculado.");
-      onDone();
-    },
-    onError: (e: Error) => toast.error(e.message),
-  });
-
-  const alreadyLinkedIds = new Set(user?.technicians.map((t) => t.technician_id));
-  const available = allTechnicians.filter((t) => !alreadyLinkedIds.has(t.id));
-
-  return (
-    <Dialog open={user !== null} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Vínculos de técnicos</DialogTitle>
-          <DialogDescription>
-            {user ? `${user.full_name ?? user.email} — ${user.email}` : ""}
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-3">
-          <div>
-            <Label className="text-xs uppercase text-muted-foreground">
-              Vinculados ({user?.technicians.length ?? 0})
-            </Label>
-            {user && user.technicians.length > 0 ? (
-              <ul className="mt-2 divide-y rounded border">
-                {user.technicians.map((t) => (
-                  <li
-                    key={t.assignment_id}
-                    className="flex items-center justify-between px-3 py-2 text-sm"
-                  >
-                    <span>{t.technician_name}</span>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={unassignMut.isPending}
-                      onClick={() => unassignMut.mutate(t.assignment_id)}
-                    >
-                      Desvincular
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="mt-2 text-sm text-muted-foreground">
-                Nenhum técnico vinculado.
-              </p>
-            )}
-          </div>
-
-          <div className="space-y-1">
-            <Label>Adicionar vínculo</Label>
-            <div className="flex gap-2">
-              <Select value={selectedTechId} onValueChange={setSelectedTechId}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecione um técnico..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {available.map((t) => (
-                    <SelectItem key={t.id} value={t.id}>
-                      {t.technician_name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button
-                onClick={() => assignMut.mutate()}
-                disabled={!selectedTechId || assignMut.isPending}
-              >
-                {assignMut.isPending ? "..." : "Vincular"}
-              </Button>
-            </div>
-          </div>
-        </div>
-
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            Fechar
           </Button>
         </DialogFooter>
       </DialogContent>
