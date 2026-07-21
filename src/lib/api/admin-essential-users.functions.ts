@@ -137,15 +137,34 @@ function translateRpcError(err: unknown): Error {
   return new Error("Não foi possível concluir a operação.");
 }
 
+/**
+ * Validação estrita do envelope retornado pelas RPCs SECURITY DEFINER.
+ * Não confia em ausência silenciosa: qualquer desvio do contrato produz
+ * `rpc_response_invalid`, traduzido pelo chamador para mensagem segura.
+ */
 function normalizeMutation(res: unknown): MutationResult {
-  const r = (res ?? {}) as Record<string, unknown>;
+  const isNullableStr = (v: unknown) => v === null || typeof v === "string";
+  const isNullableObj = (v: unknown) =>
+    v === null || (typeof v === "object" && !Array.isArray(v));
+
+  if (res === null || typeof res !== "object" || Array.isArray(res)) {
+    throw new Error("rpc_response_invalid");
+  }
+  const r = res as Record<string, unknown>;
+  if (r.ok !== true) throw new Error("rpc_response_invalid");
+  if (typeof r.noop !== "boolean") throw new Error("rpc_response_invalid");
+  if (!isNullableStr(r.reason_code)) throw new Error("rpc_response_invalid");
+  if (!isNullableStr(r.target_profile_id)) throw new Error("rpc_response_invalid");
+  if (!isNullableObj(r.before)) throw new Error("rpc_response_invalid");
+  if (!isNullableObj(r.after)) throw new Error("rpc_response_invalid");
+
   return {
-    ok: Boolean(r.ok ?? true),
-    noop: Boolean(r.noop ?? false),
-    reason_code: (r.reason_code as string | null | undefined) ?? null,
-    target_profile_id: (r.target_profile_id as string | null | undefined) ?? null,
-    before: (r.before as Record<string, string | null> | null | undefined) ?? null,
-    after: (r.after as Record<string, string | null> | null | undefined) ?? null,
+    ok: true,
+    noop: r.noop,
+    reason_code: (r.reason_code as string | null) ?? null,
+    target_profile_id: (r.target_profile_id as string | null) ?? null,
+    before: (r.before as Record<string, string | null> | null) ?? null,
+    after: (r.after as Record<string, string | null> | null) ?? null,
   };
 }
 
