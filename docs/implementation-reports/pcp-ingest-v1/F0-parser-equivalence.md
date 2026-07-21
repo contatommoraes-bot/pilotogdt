@@ -1,9 +1,50 @@
 # F0 — Equivalência do parser (Node × Deno)
 
-Objetivo: provar que o parser compartilhado (`parse-connect-xlsx.ts`)
-produz `RawExcelRow[]` idêntico, campo a campo, quando executado sob duas
-plataformas: **Node 22** (equivalente à runtime do TanStack Worker) e
-**Deno 2.6** (equivalente à runtime da Supabase Edge Function).
+## Escopo real desta prova — leia primeiro
+
+**O que foi comparado:** cenário **B** — o **novo** parser
+(`parse-connect-xlsx.ts`), extraído a partir da lógica de `import.tsx`,
+executado em **Node 22** contra o **mesmo** parser executado em
+**Deno 2.6**, ambos consumindo os mesmos bytes de uma fixture sintética
+in-memory.
+
+**O que NÃO foi comparado (cenário A ainda pendente):** a lógica atual
+efetivamente em uso em `src/routes/_authenticated/import.tsx` **não** foi
+executada como oráculo. Não houve diff entre "saída do importador
+manual atual em produção" e "saída do novo parser". A extração do
+parser é textual/estrutural (mesmas funções `HEADER_MAP`,
+`normalizeHeader`, `buildHeaderIndex`, `excelSerialToDate`,
+`excelFractionToTime`, `cellToString` e o laço de preenchimento foram
+transplantados sem modificação lógica), mas isso **não substitui** um
+teste ponta a ponta contra a rota atual com fixture real.
+
+**Classificação formal desta prova:**
+
+> Equivalência entre runtimes comprovada; equivalência com o importador
+> manual atual ainda pendente.
+
+**F0.1 requerida** (subfatia opcional a autorizar) — executar um novo
+harness que:
+
+1. Carregue uma fixture **real do Connect**, sanitizada localmente
+   (sem PII, sem contratos reais, sem WO/OS reais), transitória, jamais
+   commitada nem logada, identificada apenas por hash.
+2. Rode a lógica atual de `import.tsx` (extraindo o handler para um
+   entrypoint testável em Node) e o novo `parse-connect-xlsx.ts`.
+3. Compare `RawExcelRow[]` campo a campo entre os dois.
+4. Só então o cenário A ficará provado.
+
+Até F0.1 concluída, a equivalência com o importador manual atual é
+**assumida** com base em transplante textual do código, **não provada**.
+
+---
+
+Objetivo declarado desta prova (cenário B): provar que o parser
+compartilhado (`parse-connect-xlsx.ts`) produz `RawExcelRow[]` idêntico,
+campo a campo, quando executado sob duas plataformas: **Node 22**
+(equivalente à runtime do TanStack Worker) e **Deno 2.6** (equivalente à
+runtime da Supabase Edge Function).
+
 
 ## Fixture
 
@@ -131,7 +172,12 @@ Observações:
 
 ## Conclusão
 
-Para a fixture sintética coberta, **Node e Deno produzem `RawExcelRow[]`
-idêntico byte a byte, com bytes de arquivo XLSX idênticos**. O parser é
-seguro para ser compartilhado entre a tela `import.tsx` e a futura Edge
-Function `ingest-pcp` sem risco de divergência de comportamento.
+Para a fixture sintética coberta, **Node e Deno produzem
+`RawExcelRow[]` idêntico byte a byte, com bytes de arquivo XLSX
+idênticos** (cenário B). O parser é seguro para ser compartilhado entre
+runtimes sem risco de divergência derivada da plataforma.
+
+**A equivalência com o importador manual atual (`import.tsx`) permanece
+não provada**; ver "Escopo real desta prova" no topo deste documento e
+a subfatia F0.1 pendente.
+
