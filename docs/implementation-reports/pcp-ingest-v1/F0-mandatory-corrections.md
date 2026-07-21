@@ -98,9 +98,13 @@ Nenhum `INSERT/UPDATE/DELETE` para `authenticated`. Escrita só via RPCs.
 
 ## G) Contrato explícito de `verify_jwt`
 
-**Correção:** A Edge Function deve declarar `verify_jwt` explicitamente
-em `supabase/config.toml`, mesmo que o default do projeto já seja o
-mesmo valor.
+**Correção:** O padrão real da plataforma Supabase é
+`verify_jwt = true` (docs oficiais Supabase Edge Functions — "JWT
+verification"). A Edge Function `ingest-pcp` **deve** declarar
+explicitamente `verify_jwt = false` em `supabase/config.toml`,
+porque o robô GitHub não possui sessão Supabase Auth; a autenticação é
+substituída por HMAC dentro do handler (timestamp + assinatura em tempo
+constante), executado **antes** de qualquer leitura de body/Storage/DB.
 
 **Regra para F3:**
 
@@ -109,7 +113,13 @@ mesmo valor.
 verify_jwt = false
 ```
 
-Registrado para não depender do default do projeto Lovable Cloud.
+`verify_jwt = false` desliga apenas a checagem prévia de JWT — **não**
+torna a função sem autenticação. O handler continua obrigatoriamente
+validando `x-ingest-timestamp` e `x-ingest-signature` antes de processar
+o corpo. A versão anterior deste item afirmava que "o default do projeto
+já é `false`" — retificado: o default é `true`; a declaração explícita
+é imprescindível.
+
 
 ## H) Mesmo SHA em `storage_path` diferentes
 
