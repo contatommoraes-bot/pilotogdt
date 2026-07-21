@@ -206,7 +206,7 @@ export const changeUserRole = createServerFn({ method: "POST" })
     },
   )
   .handler(async ({ data, context }): Promise<MutationResult> => {
-    const { data: res, error } = await context.supabase.rpc(
+    const { data: res, error } = await (context.supabase as any).rpc(
       "rpc_admin_essential_change_role",
       {
         _target_profile_id: data.target_profile_id,
@@ -215,7 +215,7 @@ export const changeUserRole = createServerFn({ method: "POST" })
       },
     );
     if (error) throw translateRpcError(error);
-    return (res ?? { ok: true, noop: false }) as MutationResult;
+    return (res ?? { ok: true, noop: false }) as unknown as MutationResult;
   });
 
 export const disableUser = createServerFn({ method: "POST" })
