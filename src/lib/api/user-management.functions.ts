@@ -24,13 +24,7 @@ export type AppRole =
   | "consulta"
   | "supervisor"; // legado
 
-export const APP_ROLES: AppRole[] = [
-  "admin",
-  "gerencia",
-  "coordenacao",
-  "supervisao",
-  "consulta",
-];
+export const APP_ROLES: AppRole[] = ["admin", "gerencia", "coordenacao", "supervisao", "consulta"];
 
 export const ROLE_LABELS: Record<AppRole, string> = {
   admin: "Administrador",

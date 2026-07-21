@@ -78,9 +78,8 @@ export default function UserManagementPage() {
             Gestão de Usuários
           </h1>
           <p className="mt-1 text-[14px] leading-5 text-muted-foreground">
-            Novas contas são provisionadas temporariamente pelo processo
-            administrativo. Para alterar perfil ou desativar/reativar usuários,
-            use{" "}
+            Novas contas são provisionadas temporariamente pelo processo administrativo. Para
+            alterar perfil ou desativar/reativar usuários, use{" "}
             <button
               type="button"
               className="font-medium text-primary underline underline-offset-2"
@@ -132,9 +131,9 @@ function UserList() {
       <CardHeader>
         <CardTitle>Usuários cadastrados</CardTitle>
         <CardDescription>
-          Convite, reenvio de convite e geração de link de acesso estão
-          temporariamente desabilitados. Reset de senha por e-mail permanece
-          disponível para usuários que já realizaram o primeiro acesso.
+          Convite, reenvio de convite e geração de link de acesso estão temporariamente
+          desabilitados. Reset de senha por e-mail permanece disponível para usuários que já
+          realizaram o primeiro acesso.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -165,7 +164,9 @@ function UserList() {
                         <div className="flex items-center gap-2">
                           <Badge variant="outline">{ROLE_LABELS[u.role] ?? u.role}</Badge>
                           {u.role === "supervisor" || u.role === "consulta" ? (
-                            <Badge variant="outline" className="text-[10px]">Legado</Badge>
+                            <Badge variant="outline" className="text-[10px]">
+                              Legado
+                            </Badge>
                           ) : null}
                         </div>
                       </TableCell>
@@ -176,9 +177,11 @@ function UserList() {
                         {new Date(u.created_at).toLocaleString("pt-BR")}
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-xs">
-                        {u.last_login_at
-                          ? new Date(u.last_login_at).toLocaleString("pt-BR")
-                          : <span className="text-amber-600">Nunca acessou</span>}
+                        {u.last_login_at ? (
+                          new Date(u.last_login_at).toLocaleString("pt-BR")
+                        ) : (
+                          <span className="text-amber-600">Nunca acessou</span>
+                        )}
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-wrap items-center gap-1">
@@ -193,17 +196,11 @@ function UserList() {
                               disabled={resetBusyId === u.id}
                               onClick={() => handleReset(u)}
                             >
-                              {resetBusyId === u.id
-                                ? "Enviando..."
-                                : "Enviar reset de senha"}
+                              {resetBusyId === u.id ? "Enviando..." : "Enviar reset de senha"}
                             </Button>
                           )}
                           {u.role === "coordenacao" && u.status === "active" && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setPermsUser(u)}
-                            >
+                            <Button size="sm" variant="outline" onClick={() => setPermsUser(u)}>
                               Permissões extras
                             </Button>
                           )}
@@ -231,7 +228,10 @@ function UserList() {
 }
 
 function StatusBadge({ status }: { status: UserStatus }) {
-  const map: Record<UserStatus, { label: string; variant: "default" | "secondary" | "destructive" }> = {
+  const map: Record<
+    UserStatus,
+    { label: string; variant: "default" | "secondary" | "destructive" }
+  > = {
     active: { label: "Ativo", variant: "default" },
     pending: { label: "Pendente", variant: "secondary" },
     disabled: { label: "Desativado", variant: "destructive" },
@@ -255,7 +255,11 @@ function ExtraPermissionsDialog({
 
   const eligible = user?.role === "coordenacao" && user?.status === "active";
 
-  const { data: perms, isLoading, refetch } = useQuery({
+  const {
+    data: perms,
+    isLoading,
+    refetch,
+  } = useQuery({
     queryKey: ["user-extra-permissions", user?.id],
     queryFn: () => listFn({ data: { user_profile_id: user!.id } }),
     enabled: open,
@@ -284,7 +288,15 @@ function ExtraPermissionsDialog({
   });
 
   return (
-    <Dialog open={open} onOpenChange={(o) => { if (!o) { setReason(""); onClose(); } }}>
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (!o) {
+          setReason("");
+          onClose();
+        }
+      }}
+    >
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>Permissões extras</DialogTitle>
@@ -295,8 +307,8 @@ function ExtraPermissionsDialog({
 
         {!eligible ? (
           <p className="text-sm text-muted-foreground">
-            manage_technicians só pode produzir efeito para o perfil Coordenação ativo.
-            Ajuste o perfil e o status antes de conceder permissões extras.
+            manage_technicians só pode produzir efeito para o perfil Coordenação ativo. Ajuste o
+            perfil e o status antes de conceder permissões extras.
           </p>
         ) : (
           <div className="space-y-4">
@@ -305,8 +317,8 @@ function ExtraPermissionsDialog({
                 <div>
                   <div className="font-medium">manage_technicians</div>
                   <div className="text-xs text-muted-foreground">
-                    Permite ao Coordenador executar ações administrativas nos técnicos do
-                    próprio escopo.
+                    Permite ao Coordenador executar ações administrativas nos técnicos do próprio
+                    escopo.
                   </div>
                 </div>
                 <Badge variant={isActive ? "default" : "secondary"}>
@@ -317,7 +329,12 @@ function ExtraPermissionsDialog({
                 <div className="mt-2 text-xs text-muted-foreground space-y-0.5">
                   {isActive ? (
                     <>
-                      <div>Concedida em: {current.granted_at ? new Date(current.granted_at).toLocaleString("pt-BR") : "—"}</div>
+                      <div>
+                        Concedida em:{" "}
+                        {current.granted_at
+                          ? new Date(current.granted_at).toLocaleString("pt-BR")
+                          : "—"}
+                      </div>
                       {current.grant_reason && <div>Motivo: {current.grant_reason}</div>}
                     </>
                   ) : current.revoked_at ? (

@@ -11,13 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
   TableBody,
@@ -88,9 +82,9 @@ export default function AdminUsersEssentialPage() {
             Admin / Usuários
           </h1>
           <p className="mt-1 text-[14px] leading-5 text-muted-foreground">
-            Alteração de perfil e desativação/reativação de usuários. A gestão de
-            técnicos vinculados é feita em <strong>Gestão de Equipe</strong>.
-            Convites e reset de senha permanecem na tela &quot;Gestão de Usuários&quot;.
+            Alteração de perfil e desativação/reativação de usuários. A gestão de técnicos
+            vinculados é feita em <strong>Gestão de Equipe</strong>. Convites e reset de senha
+            permanecem na tela &quot;Gestão de Usuários&quot;.
           </p>
         </header>
         <EssentialUsersCard />
@@ -117,8 +111,7 @@ function EssentialUsersCard() {
 
   const [search, setSearch] = useState("");
   const [filterRole, setFilterRole] = useState<"all" | AssignableRole | "legacy">("all");
-  const [filterStatus, setFilterStatus] =
-    useState<"all" | EssentialUserRow["status"]>("all");
+  const [filterStatus, setFilterStatus] = useState<"all" | EssentialUserRow["status"]>("all");
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [migrating, setMigrating] = useState<EssentialUserRow | null>(null);
 
@@ -134,8 +127,7 @@ function EssentialUsersCard() {
     return rows.filter((u) => {
       if (filterStatus !== "all" && u.status !== filterStatus) return false;
       if (filterRole === "legacy" && !u.role_is_legacy) return false;
-      if (filterRole !== "all" && filterRole !== "legacy" && u.role !== filterRole)
-        return false;
+      if (filterRole !== "all" && filterRole !== "legacy" && u.role !== filterRole) return false;
       if (q) {
         const hay = `${u.full_name ?? ""} ${u.email}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -164,8 +156,8 @@ function EssentialUsersCard() {
         <CardHeader>
           <CardTitle>Usuários cadastrados</CardTitle>
           <CardDescription>
-            Perfis marcados como &quot;Legado&quot; são exibidos apenas para
-            leitura e devem ser migrados para um perfil atual.
+            Perfis marcados como &quot;Legado&quot; são exibidos apenas para leitura e devem ser
+            migrados para um perfil atual.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -242,13 +234,9 @@ function EssentialUsersCard() {
                     <UserRow
                       key={u.profile_id}
                       user={u}
-                      onChangeRole={(new_role) =>
-                        setPending({ kind: "role", user: u, new_role })
-                      }
+                      onChangeRole={(new_role) => setPending({ kind: "role", user: u, new_role })}
                       onDisable={() => setPending({ kind: "disable", user: u })}
-                      onReactivate={() =>
-                        setPending({ kind: "reactivate", user: u })
-                      }
+                      onReactivate={() => setPending({ kind: "reactivate", user: u })}
                       onOpenTeam={() => navigate({ to: "/team" })}
                       onMigrate={() => setMigrating(u)}
                     />
@@ -408,8 +396,7 @@ function MigrateDialog({
       onDone(user?.auth_user_id ?? null);
       onClose();
     },
-    onError: (e: Error) =>
-      toast.error(e.message ?? "Falha ao migrar perfil.", { duration: 10000 }),
+    onError: (e: Error) => toast.error(e.message ?? "Falha ao migrar perfil.", { duration: 10000 }),
   });
 
   const open = user !== null;
@@ -446,8 +433,8 @@ function MigrateDialog({
               </SelectContent>
             </Select>
             <p className="text-[11px] text-muted-foreground">
-              Apenas perfis atuais são oferecidos como destino. Perfis legados
-              (supervisor, consulta) não podem ser atribuídos.
+              Apenas perfis atuais são oferecidos como destino. Perfis legados (supervisor,
+              consulta) não podem ser atribuídos.
             </p>
           </div>
           <div className="space-y-1">
@@ -553,9 +540,7 @@ function ReasonDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            {target
-              ? `${target.full_name ?? target.email} — ${target.email}`
-              : ""}
+            {target ? `${target.full_name ?? target.email} — ${target.email}` : ""}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-2">
@@ -579,10 +564,7 @@ function ReasonDialog({
           >
             Cancelar
           </Button>
-          <Button
-            onClick={() => mut.mutate()}
-            disabled={mut.isPending || reason.trim().length < 3}
-          >
+          <Button onClick={() => mut.mutate()} disabled={mut.isPending || reason.trim().length < 3}>
             {mut.isPending ? "Executando..." : "Confirmar"}
           </Button>
         </DialogFooter>
