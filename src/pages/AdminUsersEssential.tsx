@@ -83,8 +83,9 @@ export default function AdminUsersEssentialPage() {
           </h1>
           <p className="mt-1 text-[14px] leading-5 text-muted-foreground">
             Alteração de perfil e desativação/reativação de usuários. A gestão de técnicos
-            vinculados é feita em <strong>Gestão de Equipe</strong>. Convites e reset de senha
-            permanecem na tela &quot;Gestão de Usuários&quot;.
+            vinculados é feita em <strong>Gestão de Equipe</strong>. O provisionamento de novas
+            contas está temporariamente desabilitado. O reset de senha por e-mail permanece
+            disponível em <strong>Gestão de Usuários</strong>.
           </p>
         </header>
         <EssentialUsersCard />
