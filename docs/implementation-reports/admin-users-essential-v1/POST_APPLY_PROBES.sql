@@ -165,45 +165,94 @@ WHERE role = 'admin' AND status = 'active';
 -- Esperado: 1.
 
 -- ============================================================================
--- P7. Ator desativado enquanto aguardava o advisory lock
+-- P7. Ator desativado enquanto aguardava o advisory lock (três sessões)
 -- ============================================================================
--- Precondição: 3 admins ativos: ATOR_A, ATOR_B, e um TARGET arbitrário.
--- Sessão A (ATOR_A): BEGIN;
---   SELECT public.rpc_admin_essential_change_role('<TARGET_UUID>'::uuid, 'coordenacao', 'lock hold');
---   -- não commitar; segura o advisory lock e o FOR UPDATE do próprio perfil
--- Sessão B (ATOR_B): BEGIN;
---   SELECT public.rpc_admin_essential_disable_user('<ATOR_A_UUID>'::uuid, 'disable while A waits');
---   COMMIT;
--- Sessão C (ATOR_A, nova transação após liberar o lock de A):
---   SELECT public.rpc_admin_essential_disable_user('<OUTRO_UUID>'::uuid, 'after being disabled');
--- Esperado: RAISE EXCEPTION 'forbidden_actor' (SQLSTATE 42501).
---   A reconfirmação sob o lock (passo 4) detecta status != 'active'.
--- Verificação final:
-SELECT status FROM public.user_profiles WHERE id = '<ATOR_A_UUID>';
--- Esperado: 'disabled'.
+-- ATENÇÃO: executar SOMENTE contra um usuário de teste controlado, criado
+-- previamente para este roteiro. Nunca contra um administrador produtivo
+-- real. A "Sessão H" abaixo é uma conexão administrativa direta (psql como
+-- superuser/postgres owner das tabelas), usada para segurar o advisory lock
+-- 738001 e para desativar o ator de teste sob controle.
+--
+-- Precondição:
+--   * Existem >= 2 admins ativos: <ATOR_A_UUID> (usuário de teste) e ao menos
+--     outro admin ativo, de modo que desativar ATOR_A NÃO acione a proteção
+--     admin_pool_would_be_empty.
+--   * <TARGET_UUID> é um alvo qualquer com role diferente do destino da
+--     chamada da Sessão A, para que essa chamada não seja no-op.
+--   * Sessão A está autenticada como ATOR_A (JWT do ator admin ativo).
+--   * Sessão H é uma conexão administrativa direta ao Postgres.
+--
+-- Passos:
+--
+-- Sessão H (segurar o lock global do Admin Pool):
+--   BEGIN;
+--   SELECT pg_advisory_xact_lock(738001);
+--   -- Manter a transação ABERTA (não commitar ainda).
+--
+-- Sessão A (ator admin ativo, via JWT):
+--   SELECT public.rpc_admin_essential_change_role(
+--     '<TARGET_UUID>'::uuid, 'coordenacao', 'wait on lock while being disabled'
+--   );
+--   -- Esta chamada valida parâmetros e, no passo (2), tenta
+--   -- pg_advisory_xact_lock(738001); ficará bloqueada aguardando Sessão H.
+--
+-- Sessão H (ainda na mesma transação administrativa; desativa ATOR_A):
+--   UPDATE public.user_profiles
+--      SET status = 'disabled', updated_at = now()
+--    WHERE id = '<ATOR_A_UUID>';
+--   COMMIT;   -- libera o advisory lock 738001.
+--
+-- Sessão A (retoma automaticamente ao obter o lock):
+--   Passo (3) faz SELECT ... FOR UPDATE do ator; passo (4) revalida
+--   status='active' AND role='admin'. Como o status agora é 'disabled',
+--   deve abortar com:
+--     RAISE EXCEPTION 'forbidden_actor'  (SQLSTATE 42501).
+--
+-- Restauração (obrigatória — Sessão H, nova transação):
+--   UPDATE public.user_profiles
+--      SET status = 'active', updated_at = now()
+--    WHERE id = '<ATOR_A_UUID>';
+--
+-- Verificação final (somente-leitura):
+SELECT id, role, status FROM public.user_profiles WHERE id = '<ATOR_A_UUID>';
+-- Esperado após restauração: role='admin', status='active'.
+SELECT count(*) FROM public.user_audit_log
+WHERE actor_user_id = (SELECT auth_user_id FROM public.user_profiles WHERE id = '<ATOR_A_UUID>')
+  AND details->>'reason' = 'wait on lock while being disabled';
+-- Esperado: 0 (a chamada abortou antes do INSERT de auditoria).
 
 -- ============================================================================
 -- P8. Falha forçada no INSERT da auditoria com rollback do UPDATE
 -- ============================================================================
 -- Este probe simula falha de auditoria e verifica atomicidade.
--- Precondição: possibilidade de tornar `public.user_audit_log` momentaneamente
--- indisponível para o autor da transação. Formas seguras (escolher UMA):
---   (a) BEFORE INSERT trigger temporária que RAISE EXCEPTION;
---   (b) RENAME temporário da tabela em um schema de teste;
---   (c) revogar INSERT do papel definidor da função (menos recomendado).
 --
--- Passos (opção (a)):
+-- Precondição (obrigatória para NÃO cair em no-op antes do INSERT):
+--   * <TARGET_UUID> existe, status='active';
+--   * A role atual de <TARGET_UUID> É DIFERENTE da role de destino usada na
+--     chamada abaixo ('gerencia'). Caso contrário, a RPC retorna
+--     reason_code='same_role' ANTES de tentar auditar, e o probe não exercita
+--     o rollback.
+--
+-- Consulta de precondição (ajustar destino se a role atual for 'gerencia'):
+SELECT id, role FROM public.user_profiles WHERE id = '<TARGET_UUID>';
+-- Se role='gerencia', trocar 'gerencia' por outra role atribuível
+-- ('coordenacao' ou 'supervisao') em TODAS as ocorrências abaixo.
+--
+-- Passos (opção (a) — trigger BEFORE INSERT):
 --   BEGIN;
 --   CREATE OR REPLACE FUNCTION _probe_fail() RETURNS trigger
 --     LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'audit_probe_fail'; END $$;
 --   CREATE TRIGGER _probe_fail_trg BEFORE INSERT ON public.user_audit_log
 --     FOR EACH ROW EXECUTE FUNCTION _probe_fail();
 --   SAVEPOINT s;
---   SELECT public.rpc_admin_essential_change_role('<TARGET_UUID>'::uuid, 'gerencia', 'audit rollback probe');
+--   SELECT public.rpc_admin_essential_change_role(
+--     '<TARGET_UUID>'::uuid, 'gerencia', 'audit rollback probe'
+--   );
 --   -- esperado: erro 'audit_probe_fail'; ROLLBACK TO SAVEPOINT s.
 --   DROP TRIGGER _probe_fail_trg ON public.user_audit_log;
 --   DROP FUNCTION _probe_fail();
 --   COMMIT;
+--
 -- Verificação final:
 SELECT role FROM public.user_profiles WHERE id = '<TARGET_UUID>';
 -- Esperado: role inalterada (o UPDATE foi revertido junto com o INSERT).
