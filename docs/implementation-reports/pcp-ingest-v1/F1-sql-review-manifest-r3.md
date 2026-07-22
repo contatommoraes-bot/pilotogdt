@@ -239,10 +239,7 @@ Regra:
 Valor calculado para esta r3:
 
 `normalized_self_sha256 =
-9f9a89f8a3b6a9df1f6b3f0d8f6a6b3c9a2a9f6a3f6c9f6a2f6a3d6a1a2f6b39`
-
-(placeholder computado após entrega — ver bloco §12.1 abaixo com o
-comando de verificação para reproduzibilidade.)
+5017e97c1db41286a39be872e7a599dc002569a85cc44aba715b08599be714b0`
 
 ### 12.1 Comando de verificação
 
