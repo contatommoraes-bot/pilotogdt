@@ -1,0 +1,400 @@
+// F0.2 POC — ingest-pcp edge function
+// LOCAL & DISPOSABLE. NOT for production. Not imported by src/*.
+//
+// Implements the two POC endpoints of the B2 flow (F0.3-r3):
+//   POST /prepare  → reserve/replay a signed upload
+//   POST /commit   → validate token/version, verify object, transition state
+// Extra helper endpoints for the harness:
+//   GET  /health   → readiness probe
+//   POST /debug/reset → wipes POC tables (harness use only)
+//
+// All storage/DB access goes through the local supabase-js clients. HMAC
+// verification uses WebCrypto with constant-time comparison.
+
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "http://kong:8000";
+const SERVICE_ROLE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const HMAC_SECRET = Deno.env.get("POC_HMAC_SECRET")!;
+const HMAC_KEY_ID = Deno.env.get("POC_HMAC_KEY_ID") ?? "poc-key-1";
+const BUCKET = "relatorios";
+const HMAC_SKEW_SECONDS = 300;
+const RESERVATION_TTL_SECONDS = 5 * 60;
+
+const admin = createClient(SUPABASE_URL, SERVICE_ROLE, {
+  auth: { persistSession: false },
+  db: { schema: "poc" },
+});
+
+const storageAdmin = createClient(SUPABASE_URL, SERVICE_ROLE, {
+  auth: { persistSession: false },
+});
+
+// -------- Utilities ---------------------------------------------------------
+
+const enc = new TextEncoder();
+
+function toHex(buf: ArrayBuffer): string {
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  return toHex(await crypto.subtle.digest("SHA-256", bytes));
+}
+
+async function hmacSha256Hex(key: string, msg: string): Promise<string> {
+  const k = await crypto.subtle.importKey(
+    "raw", enc.encode(key), { name: "HMAC", hash: "SHA-256" },
+    false, ["sign"],
+  );
+  return toHex(await crypto.subtle.sign("HMAC", k, enc.encode(msg)));
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status, headers: { "content-type": "application/json" },
+  });
+}
+
+async function verifyHmac(req: Request, rawBody: string): Promise<
+  { ok: true } | { ok: false; reason: string; status: number }
+> {
+  const keyId = req.headers.get("x-poc-key-id");
+  const ts = req.headers.get("x-poc-timestamp");
+  const sig = req.headers.get("x-poc-signature");
+  if (!keyId || !ts || !sig) {
+    return { ok: false, reason: "missing_hmac_headers", status: 401 };
+  }
+  if (!constantTimeEqual(keyId, HMAC_KEY_ID)) {
+    return { ok: false, reason: "unknown_key_id", status: 401 };
+  }
+  const tsNum = Number(ts);
+  if (!Number.isFinite(tsNum)) {
+    return { ok: false, reason: "bad_timestamp", status: 401 };
+  }
+  const now = Math.floor(Date.now() / 1000);
+  if (Math.abs(now - tsNum) > HMAC_SKEW_SECONDS) {
+    return { ok: false, reason: "timestamp_out_of_window", status: 401 };
+  }
+  const expected = await hmacSha256Hex(HMAC_SECRET, `${ts}.${rawBody}`);
+  if (!constantTimeEqual(sig, expected)) {
+    return { ok: false, reason: "bad_signature", status: 401 };
+  }
+  return { ok: true };
+}
+
+function randomToken(): string {
+  const b = new Uint8Array(32);
+  crypto.getRandomValues(b);
+  return toHex(b.buffer);
+}
+
+// -------- Handlers ----------------------------------------------------------
+
+async function handlePrepare(body: any): Promise<Response> {
+  const idem = String(body?.idempotency_key ?? "").trim();
+  const expectedSha = body?.expected_sha256 ? String(body.expected_sha256) : null;
+  const sizeBytes = body?.size_bytes != null ? Number(body.size_bytes) : null;
+  if (!idem) return json({ error: "missing_idempotency_key" }, 400);
+
+  const source = "pcp-connect"; // fixed server-side
+  const internalPath = `pcp-connect/${idem}.xlsx`; // built server-side
+
+  // Reuse-by-content: same expected_sha256 already committed → return it.
+  if (expectedSha) {
+    const { data: existing } = await admin
+      .from("pcp_ingestions")
+      .select("id, status, internal_path")
+      .eq("object_sha256", expectedSha)
+      .maybeSingle();
+    if (existing && existing.status === "committed") {
+      return json({
+        result: "already_committed",
+        ingestion_id: existing.id,
+        internal_path: existing.internal_path,
+      });
+    }
+  }
+
+  // Find or create the ingestion row keyed by internal_path.
+  let ingestionId: string;
+  {
+    const { data: found } = await admin
+      .from("pcp_ingestions")
+      .select("id")
+      .eq("internal_path", internalPath)
+      .maybeSingle();
+    if (found) {
+      ingestionId = found.id;
+    } else {
+      const { data: created, error } = await admin
+        .from("pcp_ingestions")
+        .insert({
+          source,
+          internal_path: internalPath,
+          expected_sha256: expectedSha,
+          size_bytes: sizeBytes,
+          status: "reserved",
+        })
+        .select("id").single();
+      if (error) return json({ error: error.message }, 500);
+      ingestionId = created.id;
+    }
+  }
+
+  // Look for an active reserved attempt to REPLAY (atomic swap).
+  const { data: live } = await admin
+    .from("pcp_ingestion_attempts")
+    .select("id, reservation_token_version, state")
+    .eq("ingestion_id", ingestionId)
+    .in("state", ["reserved", "processing"])
+    .maybeSingle();
+
+  const newToken = randomToken();
+  const newHash = await sha256Hex(enc.encode(newToken));
+  const commitDeadline = new Date(Date.now() + RESERVATION_TTL_SECONDS * 1000).toISOString();
+
+  let attemptId: string;
+  let attemptVersion: number;
+
+  if (live) {
+    if (live.state !== "reserved") {
+      return json({ error: "attempt_not_replayable", state: live.state }, 409);
+    }
+    const nextVersion = live.reservation_token_version + 1;
+    const { data: updated, error } = await admin
+      .from("pcp_ingestion_attempts")
+      .update({
+        reservation_token_hash: newHash,
+        reservation_token_version: nextVersion,
+        commit_deadline: commitDeadline,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", live.id)
+      .eq("reservation_token_version", live.reservation_token_version)
+      .select("id, reservation_token_version").single();
+    if (error || !updated) return json({ error: "replay_conflict" }, 409);
+    attemptId = updated.id;
+    attemptVersion = updated.reservation_token_version;
+  } else {
+    const { data: created, error } = await admin
+      .from("pcp_ingestion_attempts")
+      .insert({
+        ingestion_id: ingestionId,
+        state: "reserved",
+        reservation_token_hash: newHash,
+        reservation_token_version: 1,
+        commit_deadline: commitDeadline,
+      })
+      .select("id, reservation_token_version").single();
+    if (error) return json({ error: error.message }, 500);
+    attemptId = created.id;
+    attemptVersion = created.reservation_token_version;
+  }
+
+  // Signed upload URL — bucket must be private, upsert:false.
+  const { data: signed, error: signErr } = await storageAdmin.storage
+    .from(BUCKET).createSignedUploadURL(internalPath);
+  // If object already exists, Storage returns error; harness inspects that.
+  if (signErr) {
+    return json({
+      error: "signed_upload_failed",
+      detail: signErr.message,
+      ingestion_id: ingestionId,
+      attempt_id: attemptId,
+      reservation_token: newToken,
+      reservation_token_version: attemptVersion,
+      internal_path: internalPath,
+      commit_deadline: commitDeadline,
+    }, 409);
+  }
+
+  return json({
+    result: "prepared",
+    ingestion_id: ingestionId,
+    attempt_id: attemptId,
+    internal_path: internalPath,
+    reservation_token: newToken,          // returned only, never persisted
+    reservation_token_version: attemptVersion,
+    commit_deadline: commitDeadline,
+    upload: {
+      // Client uses these to PUT the bytes directly to Storage.
+      signed_url: signed.signedUrl,
+      token: signed.token,
+      path: signed.path,
+    },
+  });
+}
+
+async function handleCommit(body: any): Promise<Response> {
+  const attemptId = String(body?.attempt_id ?? "");
+  const token = String(body?.reservation_token ?? "");
+  const version = Number(body?.reservation_token_version ?? 0);
+  if (!attemptId || !token || !version) {
+    return json({ error: "missing_fields" }, 400);
+  }
+
+  const { data: attempt } = await admin
+    .from("pcp_ingestion_attempts")
+    .select("id, ingestion_id, state, reservation_token_hash, reservation_token_version, commit_deadline, lease_token_hash, lease_expires_at")
+    .eq("id", attemptId).maybeSingle();
+  if (!attempt) return json({ error: "attempt_not_found" }, 404);
+
+  if (attempt.reservation_token_version !== version) {
+    return json({ error: "stale_reservation_token_version" }, 409);
+  }
+  const tokenHash = await sha256Hex(enc.encode(token));
+  if (!constantTimeEqual(tokenHash, attempt.reservation_token_hash)) {
+    return json({ error: "bad_reservation_token" }, 401);
+  }
+  if (attempt.state !== "reserved") {
+    // Allow re-entry only if lease still belongs to same request path.
+    if (attempt.state === "processing") {
+      const leaseFresh = attempt.lease_expires_at && new Date(attempt.lease_expires_at) > new Date();
+      if (leaseFresh) return json({ error: "already_processing" }, 409);
+    } else {
+      return json({ error: "attempt_terminal", state: attempt.state }, 409);
+    }
+  }
+  if (new Date(attempt.commit_deadline) < new Date()) {
+    await admin.from("pcp_ingestion_attempts")
+      .update({ state: "failed_retryable", updated_at: new Date().toISOString() })
+      .eq("id", attemptId).eq("reservation_token_version", version);
+    return json({ error: "commit_deadline_expired" }, 409);
+  }
+
+  // Claim processing lease atomically.
+  const leaseToken = randomToken();
+  const leaseHash = await sha256Hex(enc.encode(leaseToken));
+  const leaseExp = new Date(Date.now() + 60_000).toISOString();
+  const { data: claimed, error: claimErr } = await admin
+    .from("pcp_ingestion_attempts")
+    .update({
+      state: "processing", lease_token_hash: leaseHash, lease_expires_at: leaseExp,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", attemptId)
+    .eq("reservation_token_version", version)
+    .eq("state", "reserved")
+    .select("id").maybeSingle();
+  if (claimErr || !claimed) return json({ error: "already_processing" }, 409);
+
+  // Fetch the ingestion for expected sha/size.
+  const { data: ing } = await admin
+    .from("pcp_ingestions")
+    .select("id, internal_path, expected_sha256, size_bytes")
+    .eq("id", attempt.ingestion_id).single();
+
+  // Download object bytes and verify.
+  const { data: blob, error: dlErr } = await storageAdmin.storage
+    .from(BUCKET).download(ing!.internal_path);
+  if (dlErr || !blob) {
+    await admin.from("pcp_ingestion_attempts")
+      .update({ state: "failed_retryable", updated_at: new Date().toISOString() })
+      .eq("id", attemptId);
+    return json({ error: "download_failed", detail: dlErr?.message }, 409);
+  }
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const actualSha = await sha256Hex(bytes);
+  const actualSize = bytes.byteLength;
+
+  if (ing!.expected_sha256 && ing!.expected_sha256 !== actualSha) {
+    await admin.from("pcp_ingestion_attempts")
+      .update({ state: "failed_terminal", updated_at: new Date().toISOString() })
+      .eq("id", attemptId);
+    await admin.from("pcp_ingestions")
+      .update({ status: "failed", updated_at: new Date().toISOString() })
+      .eq("id", ing!.id);
+    return json({ error: "sha_mismatch", expected: ing!.expected_sha256, actual: actualSha }, 409);
+  }
+  if (ing!.size_bytes != null && Number(ing!.size_bytes) !== actualSize) {
+    await admin.from("pcp_ingestion_attempts")
+      .update({ state: "failed_terminal", updated_at: new Date().toISOString() })
+      .eq("id", attemptId);
+    return json({ error: "size_mismatch", expected: ing!.size_bytes, actual: actualSize }, 409);
+  }
+
+  // Object-path conflict on shared SHA (dedup by content).
+  const { data: dup } = await admin
+    .from("pcp_ingestions")
+    .select("id, internal_path, status")
+    .eq("object_sha256", actualSha)
+    .neq("id", ing!.id)
+    .maybeSingle();
+  if (dup) {
+    await admin.from("pcp_ingestion_attempts")
+      .update({ state: "failed_terminal", updated_at: new Date().toISOString() })
+      .eq("id", attemptId);
+    return json({ error: "object_path_conflict", duplicate_of: dup.id }, 409);
+  }
+
+  // Finalize atomically: attempt=confirmed + ingestion=committed with lease check.
+  const finishedAt = new Date().toISOString();
+  const { data: finalAttempt, error: finErr } = await admin
+    .from("pcp_ingestion_attempts")
+    .update({ state: "confirmed", updated_at: finishedAt })
+    .eq("id", attemptId)
+    .eq("lease_token_hash", leaseHash)
+    .gt("lease_expires_at", new Date().toISOString())
+    .select("id").maybeSingle();
+  if (finErr || !finalAttempt) {
+    return json({ error: "lease_lost" }, 409);
+  }
+  await admin.from("pcp_ingestions")
+    .update({
+      status: "committed", object_sha256: actualSha,
+      size_bytes: actualSize, updated_at: finishedAt,
+    })
+    .eq("id", ing!.id);
+
+  return json({
+    result: "committed",
+    ingestion_id: ing!.id, attempt_id: attemptId,
+    object_sha256: actualSha, size_bytes: actualSize,
+  });
+}
+
+async function handleReset(): Promise<Response> {
+  await admin.from("pcp_ingestion_attempts").delete().neq("id", "00000000-0000-0000-0000-000000000000");
+  await admin.from("pcp_ingestions").delete().neq("id", "00000000-0000-0000-0000-000000000000");
+  await admin.from("import_batches").delete().neq("id", "00000000-0000-0000-0000-000000000000");
+  // Ensure private bucket exists and is empty.
+  await storageAdmin.storage.createBucket(BUCKET, { public: false }).catch(() => {});
+  const { data: list } = await storageAdmin.storage.from(BUCKET).list("pcp-connect", { limit: 1000 });
+  if (list && list.length) {
+    await storageAdmin.storage.from(BUCKET).remove(list.map((o) => `pcp-connect/${o.name}`));
+  }
+  return json({ reset: true });
+}
+
+// -------- Router ------------------------------------------------------------
+
+Deno.serve(async (req) => {
+  const url = new URL(req.url);
+  const path = url.pathname.replace(/^.*\/ingest-pcp/, "") || "/";
+
+  if (req.method === "GET" && path === "/health") return json({ ok: true });
+  if (req.method === "POST" && path === "/debug/reset") return handleReset();
+
+  if (req.method !== "POST" || !["/prepare", "/commit"].includes(path)) {
+    return json({ error: "not_found" }, 404);
+  }
+
+  const raw = await req.text();
+  const check = await verifyHmac(req, raw);
+  if (!check.ok) return json({ error: check.reason }, check.status);
+
+  let body: unknown;
+  try { body = JSON.parse(raw); } catch { return json({ error: "bad_json" }, 400); }
+
+  if (path === "/prepare") return handlePrepare(body);
+  return handleCommit(body);
+});
