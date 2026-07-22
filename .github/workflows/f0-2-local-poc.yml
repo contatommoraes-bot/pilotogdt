@@ -125,7 +125,7 @@ jobs:
           set -euo pipefail
           cd "$REPORT_DIR"
           shopt -s nullglob
-          for f in edge.log results.log supabase-start.log bundle.log local-endpoints.env versions.txt harness-artifacts.sha256; do
+          for f in edge.log results.log supabase-start.log bundle.log deno-info.log local-endpoints.env versions.txt harness-artifacts.sha256; do
             [ -f "$f" ] || continue
             # JWT (three base64url segments)
             sed -i -E 's/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/<redacted-jwt>/g' "$f"
