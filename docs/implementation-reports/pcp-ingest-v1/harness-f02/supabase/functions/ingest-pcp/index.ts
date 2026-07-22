@@ -1,27 +1,20 @@
-// F0.2 POC — ingest-pcp edge function (r1 fix)
+// F0.2 POC — ingest-pcp edge function (r2 fix)
 // LOCAL & DISPOSABLE. NOT for production. Not imported by src/*.
 //
-// Implements the two POC endpoints of the B2 flow (F0.3-r3):
-//   POST /prepare  → reserve/replay a signed upload
-//   POST /commit   → validate token/version, verify object, transition state
-// Helper endpoints for the harness:
-//   GET  /health   → readiness probe
-//   POST /debug/reset → wipes POC tables (harness use only)
+// r2 fix — `internal_path` now follows the F0.3-r3 baseline format:
+//   pcp/<reference_date>/<extracted_at_normalized>-<hash12>-<attempt_suffix>.xlsx
+// where
+//   reference_date         = client-supplied YYYY-MM-DD (validated server-side)
+//   extracted_at_normalized = client-supplied ISO datetime coerced to UTC and
+//                            reformatted as YYYY-MM-DDTHH-mm-ss (server-side)
+//   hash12                 = first 12 chars of expected_sha256 (server-side)
+//   attempt_suffix         = first 8 chars of ingestion_attempt_id (server-side)
+// `source` remains fixed to `pcp-connect` and is stored in the row, but is NOT
+// used as a path prefix. Nothing from the request headers, no run id, no PII
+// participates in the path.
 //
-// r1 fix summary:
-//   * Client uses the default `public` schema (previous `db:{schema:'poc'}`
-//     made PostgREST reject every request with PGRST106, cascading into the
-//     observed harness TypeError). Migration was updated accordingly.
-//   * Response of /prepare is now aligned to F0.3-r3 flat contract:
-//       ingestion_id, ingestion_attempt_id, reservation_token,
-//       reservation_token_version, internal_path, upload_token,
-//       signed_upload_url, token_valid_until, commit_deadline.
-//   * /commit accepts `ingestion_attempt_id` (canonical) with legacy
-//     `attempt_id` still tolerated as fallback.
-//   * On any error the response echoes the same flat contract keys that are
-//     already resolved (never fabricates tokens) and structured `error`.
-//   * HMAC is still computed as `${timestamp}.${rawBody}` over the exact
-//     bytes forwarded to fetch — verified below.
+// Signed URL: `signed_upload_url` is only an auxiliary convenience alongside
+// the mandatory `internal_path` + `upload_token`. Never replaces them.
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -32,7 +25,7 @@ const HMAC_KEY_ID = Deno.env.get("POC_HMAC_KEY_ID") ?? "poc-key-1";
 const BUCKET = "relatorios";
 const HMAC_SKEW_SECONDS = 300;
 const RESERVATION_TTL_SECONDS = 5 * 60;
-const UPLOAD_TOKEN_TTL_SECONDS = 2 * 60 * 60; // 2h, per F0.3-r1
+const UPLOAD_TOKEN_TTL_SECONDS = 2 * 60 * 60;
 
 const admin = createClient(SUPABASE_URL, SERVICE_ROLE, {
   auth: { persistSession: false },
@@ -104,19 +97,60 @@ function randomToken(): string {
   return toHex(b.buffer);
 }
 
+// Format normalizers — server-side, deterministic, never trust client bytes.
+const REF_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const SHA256_RE = /^[0-9a-f]{64}$/;
+
+function normalizeReferenceDate(v: unknown): string | null {
+  if (typeof v !== "string" || !REF_DATE_RE.test(v)) return null;
+  const d = new Date(`${v}T00:00:00Z`);
+  if (isNaN(d.getTime())) return null;
+  return v;
+}
+function normalizeExtractedAt(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const d = new Date(v);
+  if (isNaN(d.getTime())) return null;
+  // ISO in UTC → YYYY-MM-DDTHH-mm-ss (colons and dot replaced by hyphens)
+  return d.toISOString().slice(0, 19).replace(/:/g, "-");
+}
+function normalizeExpectedSha(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const low = v.toLowerCase();
+  return SHA256_RE.test(low) ? low : null;
+}
+
+function buildInternalPath(
+  referenceDate: string,
+  extractedAtNorm: string,
+  expectedSha: string,
+  attemptId: string,
+): string {
+  const hash12 = expectedSha.slice(0, 12);
+  const attemptSuffix = attemptId.replace(/-/g, "").slice(0, 8);
+  return `pcp/${referenceDate}/${extractedAtNorm}-${hash12}-${attemptSuffix}.xlsx`;
+}
+
 // -------- Handlers ----------------------------------------------------------
 
 async function handlePrepare(body: any): Promise<Response> {
-  const idem = String(body?.idempotency_key ?? "").trim();
-  const expectedSha = body?.expected_sha256 ? String(body.expected_sha256) : null;
-  const sizeBytes = body?.size_bytes != null ? Number(body.size_bytes) : null;
+  const idem = typeof body?.idempotency_key === "string" ? body.idempotency_key.trim() : "";
   if (!idem) return json({ error: "missing_idempotency_key" }, 400);
 
-  const source = "pcp-connect"; // fixed server-side
-  const internalPath = `pcp-connect/${idem}.xlsx`; // built server-side
+  const referenceDate = normalizeReferenceDate(body?.reference_date);
+  if (!referenceDate) return json({ error: "bad_reference_date" }, 400);
 
-  // Reuse-by-content: same expected_sha256 already committed → return it.
-  if (expectedSha) {
+  const extractedNorm = normalizeExtractedAt(body?.extracted_at);
+  if (!extractedNorm) return json({ error: "bad_extracted_at" }, 400);
+
+  const expectedSha = normalizeExpectedSha(body?.expected_sha256);
+  if (!expectedSha) return json({ error: "bad_expected_sha256" }, 400);
+
+  const sizeBytes = body?.size_bytes != null ? Number(body.size_bytes) : null;
+  const source = "pcp-connect"; // fixed server-side; NOT used in path
+
+  // Reuse-by-content: same expected_sha256 already committed → short-circuit.
+  {
     const { data: existing } = await admin
       .from("pcp_ingestions")
       .select("id, status, internal_path")
@@ -131,70 +165,101 @@ async function handlePrepare(body: any): Promise<Response> {
     }
   }
 
-  // Find or create the ingestion row keyed by internal_path.
-  let ingestionId: string;
-  {
-    const { data: found } = await admin
-      .from("pcp_ingestions")
-      .select("id")
-      .eq("internal_path", internalPath)
-      .maybeSingle();
-    if (found) {
-      ingestionId = found.id;
-    } else {
-      const { data: created, error } = await admin
-        .from("pcp_ingestions")
-        .insert({
-          source,
-          internal_path: internalPath,
-          expected_sha256: expectedSha,
-          size_bytes: sizeBytes,
-          status: "reserved",
-        })
-        .select("id").single();
-      if (error) return json({ error: "ingestion_insert_failed", detail: error.message }, 500);
-      ingestionId = created.id;
-    }
-  }
-
-  // Look for an active reserved attempt to REPLAY (atomic swap).
-  const { data: live } = await admin
-    .from("pcp_ingestion_attempts")
-    .select("id, reservation_token_version, state")
-    .eq("ingestion_id", ingestionId)
-    .in("state", ["reserved", "processing"])
+  // Find existing ingestion by idempotency_key (not by internal_path anymore).
+  const { data: existingIng } = await admin
+    .from("pcp_ingestions")
+    .select("id, internal_path")
+    .eq("idempotency_key", idem)
     .maybeSingle();
+
+  let ingestionId: string;
+  let internalPath: string;
+  let attemptId: string;
+  let attemptVersion: number;
 
   const newToken = randomToken();
   const newHash = await sha256Hex(enc.encode(newToken));
   const commitDeadline = new Date(Date.now() + RESERVATION_TTL_SECONDS * 1000).toISOString();
+  const extractedAtIso = new Date(body.extracted_at).toISOString();
 
-  let attemptId: string;
-  let attemptVersion: number;
+  if (existingIng) {
+    ingestionId = existingIng.id;
 
-  if (live) {
-    if (live.state !== "reserved") {
-      return json({ error: "attempt_not_replayable", state: live.state }, 409);
-    }
-    const nextVersion = live.reservation_token_version + 1;
-    const { data: updated, error } = await admin
+    // Look for an active reserved attempt to REPLAY (atomic swap).
+    const { data: live } = await admin
       .from("pcp_ingestion_attempts")
-      .update({
-        reservation_token_hash: newHash,
-        reservation_token_version: nextVersion,
-        commit_deadline: commitDeadline,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", live.id)
-      .eq("reservation_token_version", live.reservation_token_version)
-      .select("id, reservation_token_version").single();
-    if (error || !updated) return json({ error: "replay_conflict" }, 409);
-    attemptId = updated.id;
-    attemptVersion = updated.reservation_token_version;
+      .select("id, reservation_token_version, state")
+      .eq("ingestion_id", ingestionId)
+      .in("state", ["reserved", "processing"])
+      .maybeSingle();
+
+    if (live) {
+      if (live.state !== "reserved") {
+        return json({ error: "attempt_not_replayable", state: live.state }, 409);
+      }
+      const nextVersion = live.reservation_token_version + 1;
+      const { data: updated, error } = await admin
+        .from("pcp_ingestion_attempts")
+        .update({
+          reservation_token_hash: newHash,
+          reservation_token_version: nextVersion,
+          commit_deadline: commitDeadline,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", live.id)
+        .eq("reservation_token_version", live.reservation_token_version)
+        .select("id, reservation_token_version").single();
+      if (error || !updated) return json({ error: "replay_conflict" }, 409);
+      attemptId = updated.id;
+      attemptVersion = updated.reservation_token_version;
+      internalPath = existingIng.internal_path;
+    } else {
+      // No live attempt: create a fresh one and rebuild the path deterministically.
+      attemptId = crypto.randomUUID();
+      internalPath = buildInternalPath(referenceDate, extractedNorm, expectedSha, attemptId);
+      const { data: created, error } = await admin
+        .from("pcp_ingestion_attempts")
+        .insert({
+          id: attemptId,
+          ingestion_id: ingestionId,
+          state: "reserved",
+          reservation_token_hash: newHash,
+          reservation_token_version: 1,
+          commit_deadline: commitDeadline,
+        })
+        .select("id, reservation_token_version").single();
+      if (error) return json({ error: "attempt_insert_failed", detail: error.message }, 500);
+      attemptVersion = created.reservation_token_version;
+      // Keep row's internal_path in sync (path depends on the new attempt id).
+      await admin.from("pcp_ingestions")
+        .update({ internal_path: internalPath, updated_at: new Date().toISOString() })
+        .eq("id", ingestionId);
+    }
   } else {
+    // Brand-new ingestion: pre-generate attempt id so the path is deterministic.
+    attemptId = crypto.randomUUID();
+    internalPath = buildInternalPath(referenceDate, extractedNorm, expectedSha, attemptId);
+
     const { data: created, error } = await admin
+      .from("pcp_ingestions")
+      .insert({
+        source,
+        idempotency_key: idem,
+        reference_date: referenceDate,
+        extracted_at: extractedAtIso,
+        internal_path: internalPath,
+        expected_sha256: expectedSha,
+        size_bytes: sizeBytes,
+        status: "reserved",
+      })
+      .select("id").single();
+    if (error) return json({ error: "ingestion_insert_failed", detail: error.message }, 500);
+    ingestionId = created.id;
+
+    const { data: att, error: attErr } = await admin
       .from("pcp_ingestion_attempts")
       .insert({
+        id: attemptId,
         ingestion_id: ingestionId,
         state: "reserved",
         reservation_token_hash: newHash,
@@ -202,9 +267,8 @@ async function handlePrepare(body: any): Promise<Response> {
         commit_deadline: commitDeadline,
       })
       .select("id, reservation_token_version").single();
-    if (error) return json({ error: "attempt_insert_failed", detail: error.message }, 500);
-    attemptId = created.id;
-    attemptVersion = created.reservation_token_version;
+    if (attErr) return json({ error: "attempt_insert_failed", detail: attErr.message }, 500);
+    attemptVersion = att.reservation_token_version;
   }
 
   // Signed upload URL — bucket must be private, upsert:false.
@@ -225,18 +289,19 @@ async function handlePrepare(body: any): Promise<Response> {
     }, 409);
   }
 
-  // Flat F0.3-r3 contract.
+  // Flat F0.3-r3 contract — 8 mandatory fields at top level.
+  // `signed_upload_url` is an auxiliary convenience, NOT a replacement.
   return json({
     result: "prepared",
     ingestion_id: ingestionId,
     ingestion_attempt_id: attemptId,
-    reservation_token: newToken,          // returned only, never persisted
+    reservation_token: newToken,
     reservation_token_version: attemptVersion,
     internal_path: internalPath,
     upload_token: signed.token,
-    signed_upload_url: signed.signedUrl,
     token_valid_until: tokenValidUntil,
     commit_deadline: commitDeadline,
+    signed_upload_url: signed.signedUrl, // auxiliary only
   });
 }
 
@@ -370,9 +435,15 @@ async function handleReset(): Promise<Response> {
   await admin.from("pcp_ingestions").delete().neq("id", "00000000-0000-0000-0000-000000000000");
   await admin.from("import_batches").delete().neq("id", "00000000-0000-0000-0000-000000000000");
   await storageAdmin.storage.createBucket(BUCKET, { public: false }).catch(() => {});
-  const { data: list } = await storageAdmin.storage.from(BUCKET).list("pcp-connect", { limit: 1000 });
+  const { data: list } = await storageAdmin.storage.from(BUCKET).list("pcp", { limit: 1000 });
   if (list && list.length) {
-    await storageAdmin.storage.from(BUCKET).remove(list.map((o) => `pcp-connect/${o.name}`));
+    // Recursive-ish cleanup for POC: list per reference-date subfolders.
+    for (const entry of list) {
+      const { data: sub } = await storageAdmin.storage.from(BUCKET).list(`pcp/${entry.name}`, { limit: 1000 });
+      if (sub && sub.length) {
+        await storageAdmin.storage.from(BUCKET).remove(sub.map((o) => `pcp/${entry.name}/${o.name}`));
+      }
+    }
   }
   return json({ reset: true });
 }
