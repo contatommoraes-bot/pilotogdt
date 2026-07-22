@@ -1,0 +1,6 @@
+b59962d51aa3789cfcecac8f8b62651d509ad60c125393cee5a15c1d73e80dac  docs/implementation-reports/pcp-ingest-v1/F0-1-parser-equivalence-real-fixture.md
+964263a22cb1dc08c87589da3d982619349e1af9e98948d0e459d8ba95c60722  docs/implementation-reports/pcp-ingest-v1/F0-1-adapter-equivalence.md
+b8f0e38b479274c888ec28772a887ceeeeeb282c981eeb1f41ccf3c5f2ddc80a  docs/implementation-reports/pcp-ingest-v1/F0-1-import-tsx-source-map.md
+217c5b45b2826b21982c3efea11c4d2eee9458f6bd2c7795807038dc353d01ad  docs/implementation-reports/pcp-ingest-v1/harness-f01b/oracle_parser.mjs
+54e252bdcdb760ad6ff479600bc16d763ea15bc66f4d1c37e7fd3ad4e0f5fb10  docs/implementation-reports/pcp-ingest-v1/harness-f01b/run_harness.ts
+400c6fe2f07d31143ef75ef441f614eab04a095383cb1a561b3b98122a0771c9  docs/implementation-reports/pcp-ingest-v1/harness-f01b/result.aggregate.json
