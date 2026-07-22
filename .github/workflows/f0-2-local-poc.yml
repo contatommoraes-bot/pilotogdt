@@ -46,7 +46,6 @@ jobs:
           mkdir -p "$POC_DIR"
           cd "$POC_DIR"
           supabase init --workdir "$POC_DIR" --force --with-vscode-settings=false
-          # Copy POC-only assets (migrations + edge function) from harness
           mkdir -p "$POC_DIR/supabase/functions/ingest-pcp" "$POC_DIR/supabase/migrations"
           cp "$HARNESS_DIR/supabase/migrations/"*.sql "$POC_DIR/supabase/migrations/"
           cp "$HARNESS_DIR/supabase/functions/ingest-pcp/"*.ts "$POC_DIR/supabase/functions/ingest-pcp/"
@@ -55,11 +54,12 @@ jobs:
         id: sb_start
         working-directory: /tmp/f02-supabase-poc
         run: |
+          set -euo pipefail
           START_TS=$(date +%s)
           supabase start -x realtime,imgproxy,studio,inbucket,edge-runtime,logflare,vector,pooler 2>&1 | tee "$REPORT_DIR/supabase-start.log"
           END_TS=$(date +%s)
           echo "supabase_start_seconds=$((END_TS-START_TS))" | tee -a "$REPORT_DIR/versions.txt"
-          supabase status -o env | grep -E '^(API_URL|DB_URL|ANON_KEY|SERVICE_ROLE_KEY|STORAGE_URL)=' > "$REPORT_DIR/local-endpoints.env" || true
+          supabase status -o env | grep -E '^(API_URL|DB_URL|ANON_KEY|SERVICE_ROLE_KEY|STORAGE_URL)=' > "$REPORT_DIR/local-endpoints.env"
 
       - name: Serve edge function (background)
         working-directory: /tmp/f02-supabase-poc
@@ -76,14 +76,24 @@ jobs:
             sleep 1
           done
 
-      - name: Measure bundle size
+      - name: Measure bundle (esbuild via npm, real size + SHA-256)
         working-directory: /tmp/f02-supabase-poc
         run: |
-          set +e
-          deno bundle supabase/functions/ingest-pcp/index.ts /tmp/bundle.js 2>>"$REPORT_DIR/bundle.log"
-          if [ -f /tmp/bundle.js ]; then
-            echo "bundle_bytes=$(stat -c%s /tmp/bundle.js)" | tee -a "$REPORT_DIR/versions.txt"
-          fi
+          set -euo pipefail
+          : > "$REPORT_DIR/bundle.log"
+          # esbuild via npm; --platform=neutral because the code targets Deno.
+          # No `|| true` — this step MUST fail the job if the bundle fails.
+          deno run -A npm:esbuild@0.24.0 \
+            supabase/functions/ingest-pcp/index.ts \
+            --bundle --format=esm --platform=neutral \
+            --outfile=/tmp/f02-bundle.js 2>&1 | tee -a "$REPORT_DIR/bundle.log"
+          test -s /tmp/f02-bundle.js
+          BYTES=$(stat -c%s /tmp/f02-bundle.js)
+          SHA=$(sha256sum /tmp/f02-bundle.js | awk '{print $1}')
+          {
+            echo "bundle_bytes=$BYTES"
+            echo "bundle_sha256=$SHA"
+          } | tee -a "$REPORT_DIR/bundle.log" | tee -a "$REPORT_DIR/versions.txt"
 
       - name: Run POC test suite (Deno)
         env:
@@ -93,33 +103,67 @@ jobs:
         working-directory: /tmp/f02-supabase-poc
         run: |
           set -o pipefail
-          # Load local anon + service_role for direct storage upload from test client
           set -a; source "$REPORT_DIR/local-endpoints.env"; set +a
           deno run --allow-net --allow-env --allow-read \
             "$HARNESS_DIR/scripts/run_f02_tests.ts" 2>&1 | tee "$REPORT_DIR/results.log"
 
-      - name: Compute artifact hashes
+      - name: Compute artifact hashes (harness)
         if: always()
         run: |
           cd "$HARNESS_DIR"
           find . -type f \( -name '*.ts' -o -name '*.sql' -o -name '*.md' \) -print0 \
             | sort -z | xargs -0 sha256sum > "$REPORT_DIR/harness-artifacts.sha256"
 
-      - name: Sanitize logs (strip potential tokens)
+      - name: Sanitize logs (aggressive redaction)
         if: always()
         run: |
+          set -euo pipefail
           cd "$REPORT_DIR"
-          for f in edge.log results.log supabase-start.log local-endpoints.env; do
+          shopt -s nullglob
+          for f in edge.log results.log supabase-start.log bundle.log local-endpoints.env versions.txt harness-artifacts.sha256; do
             [ -f "$f" ] || continue
+            # JWT (three base64url segments)
+            sed -i -E 's/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/<redacted-jwt>/g' "$f"
+            # Explicit key/token/secret assignments and JSON fields
             sed -i -E \
-              -e 's/(SERVICE_ROLE_KEY=)[^ ]+/\1<redacted>/g' \
-              -e 's/(ANON_KEY=)[^ ]+/\1<redacted>/g' \
+              -e 's/(SERVICE_ROLE_KEY[=:"[:space:]]+)[^"[:space:]]+/\1<redacted>/g' \
+              -e 's/(ANON_KEY[=:"[:space:]]+)[^"[:space:]]+/\1<redacted>/g' \
+              -e 's/(JWT_SECRET[=:"[:space:]]+)[^"[:space:]]+/\1<redacted>/g' \
+              -e 's/(S3_ACCESS_KEY[=:"[:space:]]+)[^"[:space:]]+/\1<redacted>/g' \
+              -e 's/(S3_SECRET_KEY[=:"[:space:]]+)[^"[:space:]]+/\1<redacted>/g' \
+              -e 's/(SECRET_ACCESS_KEY[=:"[:space:]]+)[^"[:space:]]+/\1<redacted>/g' \
+              -e 's/(ACCESS_KEY_ID[=:"[:space:]]+)[^"[:space:]]+/\1<redacted>/g' \
+              -e 's/(POC_HMAC_SECRET[=:"[:space:]]+)[^"[:space:]]+/\1<redacted>/g' \
               -e 's/(Bearer +)[A-Za-z0-9._-]+/\1<redacted>/g' \
-              -e 's/(reservation_token"?:? *"?)[A-Za-z0-9._-]{8,}/\1<redacted>/g' \
-              -e 's/(upload_token"?:? *"?)[A-Za-z0-9._-]{8,}/\1<redacted>/g' \
-              -e 's/(lease_token"?:? *"?)[A-Za-z0-9._-]{8,}/\1<redacted>/g' \
+              -e 's/(reservation_token"?[[:space:]]*[:=][[:space:]]*"?)[A-Za-z0-9._-]{8,}/\1<redacted>/g' \
+              -e 's/(upload_token"?[[:space:]]*[:=][[:space:]]*"?)[A-Za-z0-9._-]{8,}/\1<redacted>/g' \
+              -e 's/(lease_token"?[[:space:]]*[:=][[:space:]]*"?)[A-Za-z0-9._-]{8,}/\1<redacted>/g' \
+              -e 's/(signed_upload_url"?[[:space:]]*[:=][[:space:]]*"?)[^"[:space:]]+/\1<redacted>/g' \
+              -e 's#(postgresql://[^:]+:)[^@[:space:]]+#\1<redacted>#g' \
               "$f"
           done
+
+      - name: Verify no secrets remain in artifact
+        if: always()
+        run: |
+          set -euo pipefail
+          cd "$REPORT_DIR"
+          BAD=0
+          # Any residual JWT
+          if grep -REn 'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' . ; then BAD=1; fi
+          # Explicit service_role token/value beyond marker
+          if grep -REn 'service_role[^<]*[A-Za-z0-9]{40,}' . ; then BAD=1; fi
+          # S3 secret shape (40-char base64ish AWS style)
+          if grep -REn '[Ss]ecret[_-]?[Kk]ey[^<]*[A-Za-z0-9/+=]{40,}' . ; then BAD=1; fi
+          # postgresql URL with password
+          if grep -REn 'postgresql://[^:@/[:space:]]+:[^@<[:space:]]+@' . ; then BAD=1; fi
+          # HMAC secret literal used by POC
+          if grep -REn 'poc-secret-not-real-do-not-use' . ; then BAD=1; fi
+          if [ "$BAD" -ne 0 ]; then
+            echo "::error::Secrets detected in artifact after sanitization"
+            exit 1
+          fi
+          echo "sanitization_scan=clean" >> versions.txt
 
       - name: Upload artifact
         if: always()
@@ -137,5 +181,5 @@ jobs:
         run: |
           supabase stop --no-backup || true
           if [ -n "${EDGE_PID:-}" ]; then kill "$EDGE_PID" 2>/dev/null || true; fi
-          rm -rf /tmp/f02-supabase-poc /tmp/bundle.js || true
+          rm -rf /tmp/f02-supabase-poc /tmp/f02-bundle.js || true
           echo "cleanup_done=true"

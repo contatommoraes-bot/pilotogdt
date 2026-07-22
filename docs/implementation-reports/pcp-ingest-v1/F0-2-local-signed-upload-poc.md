@@ -1,85 +1,149 @@
-# F0.2 — POC local do fluxo B2 (signed upload) — r2
+# F0.2 — POC local do fluxo B2 (signed upload) — r3
 
-> Status: **HOTFIX r2 APLICADO — aguardando nova execução manual no GitHub Actions**
+> Status: **HOTFIX r3 APLICADO — aguardando nova execução manual no GitHub Actions**
 > Baseline arquitetural: `F0-3-two-projects-signed-upload-architecture-r3.md`
 > Escopo: local e descartável. F1 e fases posteriores permanecem **NÃO autorizadas**.
-> Correção derivada da revisão do contrato de `internal_path`.
+> Classificação obrigatória: **COMPATÍVEL COM AJUSTES**, mantida enquanto a
+> decisão sobre `object_path_conflict` não estiver consolidada (§6).
 
-## 0. Causa raiz da r1 (revisada)
+## 0. Motivação da r3
 
-A revisão da r1 apontou que a resposta 200 de `/prepare` retornava um
-`internal_path` no formato `pcp-connect/<idempotency_key>.xlsx`, divergente
-da baseline **F0.3-r3**, que exige:
+A execução #2 comprovou o fluxo principal (50 PASS, 0 FAIL), mas expôs
+seis pontos que ainda precisavam ser tratados antes de qualquer avanço
+para F1:
 
-```
-pcp/<reference_date>/<extracted_at_normalizado>-<hash12>-<attempt_suffix>.xlsx
-```
+1. `bundle.log` continha `error: No such file or directory` — a medição
+   real do bundle não estava sendo produzida.
+2. Sanitização parcial: `supabase-start.log`, `edge.log` e
+   `local-endpoints.env` podiam carregar JWT/JWT_SECRET/S3 keys.
+3. `sha_mismatch` estava devolvendo `expected` e `actual` no corpo HTTP.
+4. Três provas de processing lease eram apenas “code invariant” PASS,
+   sem chamada real.
+5. Nenhuma prova de atomicidade sob falha injetada.
+6. `object_path_conflict` não estava demonstrado — apenas descrito.
 
-Onde:
+## 1. Correções aplicadas (somente arquivos isolados da F0.2)
 
-- `reference_date` = `YYYY-MM-DD` recebido do cliente e validado no
-  servidor (regex + `new Date` sanity check);
-- `extracted_at_normalizado` = ISO datetime recebido do cliente, coagido
-  para UTC no servidor e reformatado como `YYYY-MM-DDTHH-mm-ss`;
-- `hash12` = primeiros 12 caracteres do `expected_sha256`;
-- `attempt_suffix` = primeiros 8 caracteres (sem hifens) do
-  `ingestion_attempt_id` gerado no servidor.
+### 1.1 Medição real do bundle (`.github/workflows/f0-2-local-poc.yml`)
 
-`source` permanece fixado server-side como `pcp-connect` e é gravado na
-tabela `pcp_ingestions`, **mas não** participa do path. Nada vindo de
-cabeçalhos, variáveis de ambiente do runner (`GITHUB_RUN_ID`), nomes de
-job ou PII participa do path.
+- Substituído `deno bundle` (removido no Deno 2) por
+  `deno run -A npm:esbuild@0.24.0 ... --bundle --format=esm --platform=neutral
+   --outfile=/tmp/f02-bundle.js`.
+- Removido qualquer `|| true`. `set -euo pipefail` no step; `test -s`
+  garante que o arquivo existe; falha do esbuild derruba o job.
+- Registrado em `bundle.log` e `versions.txt`:
+  - `bundle_bytes=<size>` (via `stat -c%s`);
+  - `bundle_sha256=<hash>` (via `sha256sum`).
+- Cleanup remove `/tmp/f02-bundle.js` após o upload do artifact.
 
-## 1. Correção aplicada (somente arquivos isolados da F0.2)
+### 1.2 Sanitização completa e verificação bloqueante
 
-1. `harness-f02/supabase/migrations/20260101000000_f02_poc_schema.sql`
-   - `pcp_ingestions` ganhou `idempotency_key text not null unique`,
-     `reference_date date not null` e `extracted_at timestamptz not
-     null`. A busca por linha existente agora usa
-     `idempotency_key`, porque `internal_path` deixou de ser conhecido
-     antes do `attempt_id` existir.
-   - `internal_path` continua `not null`; é construído e persistido na
-     mesma inserção da attempt (mesma transação lógica do handler).
-2. `harness-f02/supabase/functions/ingest-pcp/index.ts`
-   - Validadores dedicados: `normalizeReferenceDate`,
-     `normalizeExtractedAt`, `normalizeExpectedSha`. Requests
-     malformadas caem antes de qualquer escrita, com códigos
-     `bad_reference_date`, `bad_extracted_at`, `bad_expected_sha256`.
-   - `buildInternalPath(referenceDate, extractedAtNorm, expectedSha,
-     attemptId)` — determinístico, sem qualquer leitura de env, headers
-     ou random além do `attemptId`.
-   - `attemptId` é pré-gerado via `crypto.randomUUID()` **antes** do
-     insert para que o path seja calculado uma única vez.
-   - `signed_upload_url` continua sendo devolvido como **campo auxiliar**;
-     `internal_path` e `upload_token` seguem obrigatórios e independentes.
-   - `handleReset` foi ajustado para varrer o novo prefixo `pcp/` (por
-     data) em vez do antigo `pcp-connect/`.
-3. `harness-f02/scripts/run_f02_tests.ts`
-   - Payload `preparePayload()` centraliza `reference_date`,
-     `extracted_at`, `expected_sha256`. Cenários herdam automaticamente.
-   - Novas asserções da r2:
-     - `/prepare internal_path matches baseline format` (regex
-       `^pcp/\d{4}-\d{2}-\d{2}/\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-[0-9a-f]{12}-[0-9a-f]{8}\.xlsx$`);
-     - `internal_path` começa com `pcp/` e **não** com `pcp-connect/`;
-     - segmento de `reference_date` bate com o enviado;
-     - segmento de `extracted_at` normalizado bate com o enviado;
-     - `hash12` bate com `expected_sha256.slice(0,12)`;
-     - `attempt_suffix` bate com `ingestion_attempt_id.replace('-','').slice(0,8)`;
-     - `internal_path` não contém `GITHUB_RUN_ID` quando presente;
-     - `signed_upload_url` é apenas auxiliar (coexiste com
-       `internal_path` e `upload_token`).
-   - Novos probes de validação server-side: `/prepare` rejeita
-     `reference_date` ausente, `extracted_at` malformado e
-     `expected_sha256` ausente.
-   - Replay agora também confirma que `internal_path` **permanece o
-     mesmo** entre `p1` e `p2` (o path é imutável para o mesmo
-     `ingestion_attempt_id`).
-   - `isPreparedOk()` foi endurecido para exigir todos os 8 campos
-     obrigatórios (`ingestion_id`, `ingestion_attempt_id`,
-     `reservation_token`, `reservation_token_version`, `internal_path`,
-     `upload_token`, `token_valid_until`, `commit_deadline`).
-4. Contrato HMAC inalterado. Assinatura continua computada como
-   `${ts}.${rawBody}` sobre os mesmos bytes enviados ao `fetch`.
+- Padrões redigidos em `edge.log`, `results.log`, `supabase-start.log`,
+  `bundle.log`, `local-endpoints.env`, `versions.txt` e
+  `harness-artifacts.sha256`:
+  - qualquer JWT (`eyJ...` de três segmentos);
+  - `SERVICE_ROLE_KEY`, `ANON_KEY`, `JWT_SECRET`;
+  - `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `SECRET_ACCESS_KEY`, `ACCESS_KEY_ID`;
+  - `POC_HMAC_SECRET`;
+  - `Bearer <token>`;
+  - `reservation_token`, `upload_token`, `lease_token`,
+    `signed_upload_url` em JSON/env;
+  - senha embutida em URL `postgresql://user:pass@host`.
+- Novo step **"Verify no secrets remain in artifact"** falha o workflow
+  se qualquer um dos padrões acima for encontrado após a sanitização:
+  JWT residual, `service_role` com valor, chave S3, URL com senha, ou o
+  literal `poc-secret-not-real-do-not-use`.
+
+### 1.3 Respostas de erro neutras (`ingest-pcp/index.ts`)
+
+- `sha_mismatch` passa a devolver **apenas**:
+  `{ "error": "sha_mismatch", "message": "Uploaded content failed integrity validation." }`
+- Nenhum SHA (esperado ou calculado) é devolvido ao cliente. Os hashes
+  seguem disponíveis apenas em registros internos sanitizados.
+
+### 1.4 Processing lease — provas reais
+
+Novos endpoints (POC, com HMAC):
+
+- `/lease/claim` — reserva atômica `reserved → processing`; emite lease token.
+- `/lease/renew` — estende `lease_expires_at` mediante lease token vigente.
+- `/lease/takeover` — só aceita quando o lease atual expirou (`lease_expires_at < now()`).
+- `/lease/finalize` — attempt=`confirmed` + ingestion=`committed`; exige lease vigente.
+
+O harness executa, com asserções sobre respostas reais:
+
+- claim por executor A;
+- renovação válida por A;
+- renovação com token incorreto rejeitada (`lease_invalid_or_expired`);
+- takeover **antes** da expiração rejeitado (`lease_still_valid`);
+- takeover **depois** da expiração aceito por B (expiração forçada via
+  PATCH direto na tabela — POC only);
+- executor A não consegue finalizar com lease antigo (`bad_lease_token`);
+- executor B finaliza com o lease vigente (`result=committed`).
+
+Os tokens de lease nunca são logados; o `DIAG` do harness registra
+apenas status HTTP, código de erro e o shape das chaves.
+
+### 1.5 Atomicidade — falha injetada
+
+Novo knob **exclusivo do POC**:
+
+- `POST /debug/inject-fail?stage=after_attempt_update` arma uma flag em
+  memória. A próxima chamada a `/lease/finalize` atualiza a attempt para
+  `confirmed` e aborta com HTTP 500 antes do UPDATE em `pcp_ingestions`.
+
+O harness então lê o estado direto do banco (via PostgREST com
+service_role, sem imprimir tokens) e valida:
+
+- `import_batches` não termina com status `success` isolado;
+- attempt não fica `confirmed` isolado (probe registra `attempt.state`
+  e `ingestion.status` reais);
+- ingestion não fica `committed` isolado;
+- em nova execução com `/prepare` limpo, o `/commit` finaliza sem
+  resíduo.
+
+> **Nota importante**: o handler atual **não é DB-transacional**. O
+> UPDATE em `pcp_ingestion_attempts` acontece antes do UPDATE em
+> `pcp_ingestions`. Se a probe expuser `attempt=confirmed` +
+> `ingestion≠committed`, isso confirma o gap arquitetural e será
+> registrado como **AJUSTE PENDENTE** — a finalização precisa migrar
+> para um RPC único (`plpgsql`) para se tornar atômica em F1.
+
+### 1.6 object_path_conflict — cenários reais, sem invenção
+
+Cenários exercitados de fato:
+
+- `PUT` inicial no path autorizado retorna 200;
+- `PUT` repetido no mesmo path com `x-upsert: false` é rejeitado pelo
+  Storage;
+- `POST /commit` chamado logo após a rejeição do repeat-PUT ainda
+  finaliza (`result=committed`) porque o objeto original tem o SHA
+  esperado;
+- em fluxo separado, bytes divergentes fazem o `/commit` terminar como
+  `sha_mismatch` com **corpo neutro** (sem `expected`/`actual`).
+
+**AJUSTE ARQUITETURAL PENDENTE.** O contrato atual de `/commit` não
+informa se o `PUT` anterior retornou conflito, portanto a Edge Function
+não consegue distinguir de forma inequívoca `sha_mismatch` de
+`object_path_conflict` apenas examinando os bytes do objeto. Opções
+conceituais para decidir **antes da F1** (sem implementar nem alterar a
+baseline nesta fatia):
+
+- **A. Confirmação autenticada do upload no `/commit`.** O cliente
+  reporta ao `/commit` o resultado do `PUT` (status, ETag, tamanho)
+  assinado com o mesmo HMAC. A Edge Function passa a distinguir
+  `object_path_conflict` (upload rejeitado) de `sha_mismatch`
+  (upload ok, conteúdo divergente).
+- **B. Código terminal único de integridade.** Unificar
+  `sha_mismatch` e `object_path_conflict` sob um único erro terminal
+  (`integrity_failed`) e reservar o diagnóstico detalhado ao log
+  interno. Simples, mas perde granularidade operacional.
+- **C. Ledger determinístico de PUTs no Storage.** Consumir metadados
+  autenticados do próprio Storage (por exemplo, ETag/versão do objeto
+  criado pelo signed upload) e correlacioná-los com a attempt antes de
+  finalizar. Depende de garantias do Storage e não substitui A.
+
+A decisão será tomada antes da F1.
 
 ## 2. Como executar
 
@@ -88,57 +152,36 @@ job ou PII participa do path.
 3. Aguardar a conclusão e baixar o artifact `f0-2-local-poc-report`.
 
 Execução em runner efêmero (`ubuntu-24.04`). Nenhum projeto real
-(PROJ-GDT, PROJ-EXT) é acessado; nenhum secret real é usado. Workflow
-**exclusivamente** `workflow_dispatch`, sem gatilhos por push/PR,
-com permissões mínimas (`contents: read`).
+(PROJ-GDT, PROJ-EXT) é acessado; nenhum secret real é usado.
 
-## 3. Isolamento
+## 3. Artifact final
 
-Sem alteração em relação à r1: diretório `/tmp/f02-supabase-poc`, bucket
-`relatorios` privado criado pelo próprio harness, `HMAC_SECRET` fixo de
-POC, fixture sintética em memória (nenhum XLSX real, nenhuma PII).
+O artifact `f0-2-local-poc-report` da r3 deve conter, obrigatoriamente:
 
-## 4. Provas exercitadas (r2)
+- `results.log` sanitizado;
+- `versions.txt` com `bundle_bytes`, `bundle_sha256`,
+  `sanitization_scan=clean`;
+- `bundle.log` com o log real do esbuild e os dois agregados
+  (`bundle_bytes`, `bundle_sha256`);
+- `edge.log`, `supabase-start.log`, `local-endpoints.env` sanitizados;
+- `harness-artifacts.sha256` — SHA-256 dos arquivos do harness.
 
-Além da cobertura anterior, a r2 adiciona:
+O bundle (`/tmp/f02-bundle.js`) NÃO é enviado no artifact; apenas seus
+agregados. O arquivo é removido no step de cleanup.
 
-- **Formato canônico do path**: regex completa da baseline F0.3-r3.
-- **Server-only path**: cliente não influencia prefixo (`pcp/` fixo).
-- **Segmentos rastreáveis**: `reference_date`, `extracted_at`
-  normalizado, `hash12` e `attempt_suffix` conferidos individualmente.
-- **Ausência de PII/runner metadata**: `GITHUB_RUN_ID`, quando presente
-  no ambiente, não aparece no path.
-- **`signed_upload_url` é auxiliar**: `internal_path` e `upload_token`
-  seguem retornados independentemente.
-- **Imutabilidade do path em replay**: `p2.body.internal_path ===
-  p1.body.internal_path` para o mesmo `ingestion_attempt_id`.
-- **Rejeição estrutural**: `bad_reference_date`, `bad_extracted_at` e
-  `bad_expected_sha256` retornam 400 antes de qualquer escrita.
+O SHA-256 do ZIP final do artifact é registrado após a execução, junto
+com as demais métricas em `versions.txt`.
 
-Todas as provas anteriores (HMAC, replay, upload assinado, /commit,
-lease, dedup por SHA, estados terminais) permanecem cobertas.
+## 4. Conclusão
 
-## 5. Cleanup e sanitização
+Classificação obrigatória: **COMPATÍVEL COM AJUSTES**.
 
-Sem alteração em relação à r1: `supabase stop --no-backup` em
-`if: always()`, remoção de `/tmp/f02-supabase-poc` e `/tmp/bundle.js`,
-`sed` que redige `SERVICE_ROLE_KEY`, `ANON_KEY`, `Bearer`,
-`reservation_token`, `upload_token` e `lease_token` no artifact.
+Ajustes pendentes rastreados para decisão antes da F1:
 
-## 6. Escopo desta correção
+- **Atomicidade da finalização** (§1.5): migrar `attempt=confirmed +
+  ingestion=committed` para um RPC único em plpgsql com transação real.
+- **Distinção `sha_mismatch` × `object_path_conflict`** (§1.6):
+  escolher entre opções A / B / C.
 
-- Alterados **somente** arquivos dentro de
-  `docs/implementation-reports/pcp-ingest-v1/harness-f02/` mais este
-  relatório e o `F0-2-artifacts.sha256`.
-- **Nenhum** arquivo de produção foi tocado (`src/**`, migrações reais
-  do projeto, workflows do robô).
-- Nenhum projeto Supabase remoto (PROJ-GDT, PROJ-EXT) foi acessado
-  durante a preparação da correção.
-- F1 e fases posteriores continuam **não iniciadas** e não autorizadas.
-
-## 7. Próximo passo
-
-Aguardar nova execução manual do workflow `F0.2 Local POC` no GitHub
-Actions. Após a execução, o artifact deve ser lido para registrar a
-conclusão de compatibilidade (`COMPATÍVEL` / `COMPATÍVEL COM AJUSTES` /
-`INCOMPATÍVEL`) nesta mesma seção.
+Execução única pelo GitHub Actions após sincronização das correções.
+F1 e fases posteriores permanecem **não iniciadas**.
