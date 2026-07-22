@@ -1,5 +1,5 @@
-ac5cca5668e538ffd6e76a01e100941e2d4ab6dc5d418f812ed4036c5b220e21  F0-2-local-signed-upload-poc.md
-d14caef7b7fe359db5676230534a0e4d025484bf20a871af82c532fa757d992d  harness-f02/supabase/migrations/20260101000000_f02_poc_schema.sql
-87a20e70d3ff884bbb94e5ff7734fa1727eedb02b6374ceb88123a271c10eb8d  harness-f02/supabase/functions/ingest-pcp/index.ts
-7bbe40f0f51d5f52c5e659e3016deeee4cb46ef1bbbeec568ee88bf03398e23c  harness-f02/scripts/run_f02_tests.ts
+6daa75bd4023f881b88ccc9c41a216dee609955befc8ae9052842963dab7d4f0  F0-2-local-signed-upload-poc.md
+83c289ab3d801215c22bcd6bb45a11c6d5ddcc7de4608fb45eb367e04f704168  harness-f02/supabase/migrations/20260101000000_f02_poc_schema.sql
+0a51e090aed46982df57ad046b7b126824032b7affdd10f7789dceea067a503e  harness-f02/supabase/functions/ingest-pcp/index.ts
+ef0c32969d4a67f15cd13d269d1537ef5ca0ddacbfdceebec07ea7577fe31ea8  harness-f02/scripts/run_f02_tests.ts
 b7dfc163b8eeb2c7861163685c76b1510fb596a92eed11854b04fe68c4d07498  ../../../.github/workflows/f0-2-local-poc.yml
