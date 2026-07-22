@@ -1,89 +1,85 @@
-# F0.2 — POC local do fluxo B2 (signed upload) — r1
+# F0.2 — POC local do fluxo B2 (signed upload) — r2
 
-> Status: **CORRIGIDA — aguardando nova execução manual no GitHub Actions**
+> Status: **HOTFIX r2 APLICADO — aguardando nova execução manual no GitHub Actions**
 > Baseline arquitetural: `F0-3-two-projects-signed-upload-architecture-r3.md`
 > Escopo: local e descartável. F1 e fases posteriores permanecem **NÃO autorizadas**.
-> Correção derivada da primeira execução real do workflow.
+> Correção derivada da revisão do contrato de `internal_path`.
 
-## 0. Causa raiz da primeira execução (sanitizada)
+## 0. Causa raiz da r1 (revisada)
 
-Sintoma observado no `results.log`:
+A revisão da r1 apontou que a resposta 200 de `/prepare` retornava um
+`internal_path` no formato `pcp-connect/<idempotency_key>.xlsx`, divergente
+da baseline **F0.3-r3**, que exige:
 
-- HMAC negativos (`bad_signature`, `timestamp_out_of_window`, `unknown_key_id`)
-  → PASS.
-- `HMAC valid signature accepted` → FAIL.
-- Todas as provas dependentes de `/prepare` → FAIL.
-- Encerramento do harness com
-  `TypeError: Cannot read properties of undefined (reading 'path')` em
-  `p2.body.upload.path` / `p2.body.upload.token`.
+```
+pcp/<reference_date>/<extracted_at_normalizado>-<hash12>-<attempt_suffix>.xlsx
+```
 
-Causa raiz: o cliente supabase-js dentro da edge function foi criado com
-`db: { schema: "poc" }`. Isso força o header `Accept-Profile: poc` em toda
-chamada ao PostgREST. O stack padrão do Supabase CLI **só expõe** os
-schemas `public` e `graphql_public` (variável de ambiente
-`PGRST_DB_SCHEMAS`), então cada `insert`/`select` na tabela `poc.*`
-retornava `PGRST106 — The schema must be one of the following: public,
-graphql_public`. A edge function então respondia 500 sem os campos do
-contrato de upload, o que fazia `p2.body.upload` ser `undefined` e
-produzia o `TypeError` na primeira leitura de `.path`.
+Onde:
 
-Diagnóstico do primeiro `/prepare` válido, sanitizado (nunca inclui token,
-assinatura, service_role ou anon key):
+- `reference_date` = `YYYY-MM-DD` recebido do cliente e validado no
+  servidor (regex + `new Date` sanity check);
+- `extracted_at_normalizado` = ISO datetime recebido do cliente, coagido
+  para UTC no servidor e reformatado como `YYYY-MM-DDTHH-mm-ss`;
+- `hash12` = primeiros 12 caracteres do `expected_sha256`;
+- `attempt_suffix` = primeiros 8 caracteres (sem hifens) do
+  `ingestion_attempt_id` gerado no servidor.
 
-| campo                | valor observado                                                                 |
-| -------------------- | ------------------------------------------------------------------------------- |
-| status HTTP          | `500`                                                                            |
-| `error`              | `ingestion_insert_failed`                                                        |
-| mensagem neutra      | falha na inserção via PostgREST em schema não exposto                            |
-| chaves no JSON       | `{ error: string, detail: string }`                                              |
-| log da edge function | erro do PostgREST citando o schema `poc` fora da lista exposta (mensagem apenas) |
-
-Nenhum log de reservation_token, upload_token, lease_token, HMAC,
-service_role ou anon key foi produzido nesta fase — a request nunca chegou
-ao ramo que emite esses valores.
+`source` permanece fixado server-side como `pcp-connect` e é gravado na
+tabela `pcp_ingestions`, **mas não** participa do path. Nada vindo de
+cabeçalhos, variáveis de ambiente do runner (`GITHUB_RUN_ID`), nomes de
+job ou PII participa do path.
 
 ## 1. Correção aplicada (somente arquivos isolados da F0.2)
 
 1. `harness-f02/supabase/migrations/20260101000000_f02_poc_schema.sql`
-   - Tabelas movidas para o schema `public` (o único exposto pelo
-     PostgREST local do Supabase CLI). Índice único parcial preservado.
-   - `GRANT` para `service_role` documentado no próprio migration.
-   - Bloco `drop table if exists ... cascade` incluído no topo para
-     idempotência dentro do runner efêmero.
+   - `pcp_ingestions` ganhou `idempotency_key text not null unique`,
+     `reference_date date not null` e `extracted_at timestamptz not
+     null`. A busca por linha existente agora usa
+     `idempotency_key`, porque `internal_path` deixou de ser conhecido
+     antes do `attempt_id` existir.
+   - `internal_path` continua `not null`; é construído e persistido na
+     mesma inserção da attempt (mesma transação lógica do handler).
 2. `harness-f02/supabase/functions/ingest-pcp/index.ts`
-   - Removido `db: { schema: "poc" }` do cliente supabase-js.
-   - Corrigido nome da API (`createSignedUploadUrl`, minúsculo `u`).
-   - Resposta de `/prepare` alinhada ao contrato **F0.3-r3 plano**:
-     `ingestion_id`, `ingestion_attempt_id`, `reservation_token`,
-     `reservation_token_version`, `internal_path`, `upload_token`,
-     `signed_upload_url`, `token_valid_until`, `commit_deadline`.
-   - `/commit` aceita `ingestion_attempt_id` (canônico); mantém
-     `attempt_id` apenas como fallback interno.
-   - Erros específicos por caminho: `ingestion_insert_failed`,
-     `attempt_insert_failed`, `signed_upload_failed`. Nenhuma resposta de
-     erro fabrica token.
+   - Validadores dedicados: `normalizeReferenceDate`,
+     `normalizeExtractedAt`, `normalizeExpectedSha`. Requests
+     malformadas caem antes de qualquer escrita, com códigos
+     `bad_reference_date`, `bad_extracted_at`, `bad_expected_sha256`.
+   - `buildInternalPath(referenceDate, extractedAtNorm, expectedSha,
+     attemptId)` — determinístico, sem qualquer leitura de env, headers
+     ou random além do `attemptId`.
+   - `attemptId` é pré-gerado via `crypto.randomUUID()` **antes** do
+     insert para que o path seja calculado uma única vez.
+   - `signed_upload_url` continua sendo devolvido como **campo auxiliar**;
+     `internal_path` e `upload_token` seguem obrigatórios e independentes.
+   - `handleReset` foi ajustado para varrer o novo prefixo `pcp/` (por
+     data) em vez do antigo `pcp-connect/`.
 3. `harness-f02/scripts/run_f02_tests.ts`
-   - Todas as leituras usam campos planos:
-     `p*.body.internal_path` e `p*.body.upload_token`
-     (nenhuma referência a `.upload.path` / `.upload.token`).
-   - Guard `isPreparedOk()` valida status 200 + shape completo antes de
-     acessar qualquer campo dependente; cenários dependentes são marcados
-     como `SKIP` quando o `/prepare` não retorna 200+shape.
-   - Diagnóstico `DIAG` imprime apenas `status`, `error` e a **forma** do
-     JSON (chaves e tipos), com `reservation_token`, `upload_token`,
-     `lease_token`, `signed_upload_url`, `authorization` e `apikey`
-     redigidos em `<redacted>`.
-   - `main()` envolvido em `try/catch` que captura `HARNESS_FATAL` e
-     encerra ordeiramente; nenhum `TypeError` não tratado.
-   - Comparações de igualdade em replay validam explicitamente que
-     `ingestion_attempt_id` é string não vazia antes de comparar
-     (`undefined === undefined` não pode passar).
-   - `Deno.exit(2)` quando qualquer cenário terminou em `SKIP`, para o
-     workflow diferenciar “fatal” de “bloqueado”.
-4. Assinatura HMAC (invariante estrutural, confirmada por revisão):
-   `raw = JSON.stringify(body)` é calculado **uma vez**; a mesma variável
-   `raw` alimenta `hmac(\`${ts}.${raw}\`)` e o `body` do `fetch`. Não há
-   segunda serialização entre assinar e enviar.
+   - Payload `preparePayload()` centraliza `reference_date`,
+     `extracted_at`, `expected_sha256`. Cenários herdam automaticamente.
+   - Novas asserções da r2:
+     - `/prepare internal_path matches baseline format` (regex
+       `^pcp/\d{4}-\d{2}-\d{2}/\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-[0-9a-f]{12}-[0-9a-f]{8}\.xlsx$`);
+     - `internal_path` começa com `pcp/` e **não** com `pcp-connect/`;
+     - segmento de `reference_date` bate com o enviado;
+     - segmento de `extracted_at` normalizado bate com o enviado;
+     - `hash12` bate com `expected_sha256.slice(0,12)`;
+     - `attempt_suffix` bate com `ingestion_attempt_id.replace('-','').slice(0,8)`;
+     - `internal_path` não contém `GITHUB_RUN_ID` quando presente;
+     - `signed_upload_url` é apenas auxiliar (coexiste com
+       `internal_path` e `upload_token`).
+   - Novos probes de validação server-side: `/prepare` rejeita
+     `reference_date` ausente, `extracted_at` malformado e
+     `expected_sha256` ausente.
+   - Replay agora também confirma que `internal_path` **permanece o
+     mesmo** entre `p1` e `p2` (o path é imutável para o mesmo
+     `ingestion_attempt_id`).
+   - `isPreparedOk()` foi endurecido para exigir todos os 8 campos
+     obrigatórios (`ingestion_id`, `ingestion_attempt_id`,
+     `reservation_token`, `reservation_token_version`, `internal_path`,
+     `upload_token`, `token_valid_until`, `commit_deadline`).
+4. Contrato HMAC inalterado. Assinatura continua computada como
+   `${ts}.${rawBody}` sobre os mesmos bytes enviados ao `fetch`.
 
 ## 2. Como executar
 
@@ -91,43 +87,51 @@ ao ramo que emite esses valores.
 2. Manter o branch atual e clicar **Run workflow**.
 3. Aguardar a conclusão e baixar o artifact `f0-2-local-poc-report`.
 
-A execução acontece em runner efêmero (`ubuntu-24.04`). Nenhum projeto
-real (PROJ-GDT, PROJ-EXT) é acessado; nenhum secret real é usado. O
-workflow é **exclusivamente** `workflow_dispatch`, sem gatilhos por
-push/PR, com permissões mínimas (`contents: read`).
+Execução em runner efêmero (`ubuntu-24.04`). Nenhum projeto real
+(PROJ-GDT, PROJ-EXT) é acessado; nenhum secret real é usado. Workflow
+**exclusivamente** `workflow_dispatch`, sem gatilhos por push/PR,
+com permissões mínimas (`contents: read`).
 
 ## 3. Isolamento
 
-- Diretório de trabalho: `/tmp/f02-supabase-poc` (fora da raiz do projeto).
-- `supabase init` cria configuração nova; apenas assets da POC são copiados
-  de `harness-f02/`.
-- Nenhuma migration de produção é carregada.
-- Bucket privado `relatorios` criado pelo próprio harness via
-  `POST /debug/reset`.
-- `HMAC_SECRET` fixo de POC (`poc-secret-not-real-do-not-use`), definido
-  apenas no job.
-- Fixture: bytes sintéticos em memória (`enc.encode(...)`). Nenhum XLSX
-  real, nenhuma PII.
+Sem alteração em relação à r1: diretório `/tmp/f02-supabase-poc`, bucket
+`relatorios` privado criado pelo próprio harness, `HMAC_SECRET` fixo de
+POC, fixture sintética em memória (nenhum XLSX real, nenhuma PII).
 
-## 4. Provas exercitadas
+## 4. Provas exercitadas (r2)
 
-Cobertura idêntica à revisão anterior; as afirmações que dependem de
-`/prepare` agora são condicionadas ao shape retornado e passam a
-`SKIP/BLOCKED` sem derrubar o processo quando aplicável.
+Além da cobertura anterior, a r2 adiciona:
+
+- **Formato canônico do path**: regex completa da baseline F0.3-r3.
+- **Server-only path**: cliente não influencia prefixo (`pcp/` fixo).
+- **Segmentos rastreáveis**: `reference_date`, `extracted_at`
+  normalizado, `hash12` e `attempt_suffix` conferidos individualmente.
+- **Ausência de PII/runner metadata**: `GITHUB_RUN_ID`, quando presente
+  no ambiente, não aparece no path.
+- **`signed_upload_url` é auxiliar**: `internal_path` e `upload_token`
+  seguem retornados independentemente.
+- **Imutabilidade do path em replay**: `p2.body.internal_path ===
+  p1.body.internal_path` para o mesmo `ingestion_attempt_id`.
+- **Rejeição estrutural**: `bad_reference_date`, `bad_extracted_at` e
+  `bad_expected_sha256` retornam 400 antes de qualquer escrita.
+
+Todas as provas anteriores (HMAC, replay, upload assinado, /commit,
+lease, dedup por SHA, estados terminais) permanecem cobertas.
 
 ## 5. Cleanup e sanitização
 
-Sem alteração em relação ao pacote anterior: `supabase stop --no-backup`
-em `if: always()`, remoção de `/tmp/f02-supabase-poc` e `/tmp/bundle.js`,
+Sem alteração em relação à r1: `supabase stop --no-backup` em
+`if: always()`, remoção de `/tmp/f02-supabase-poc` e `/tmp/bundle.js`,
 `sed` que redige `SERVICE_ROLE_KEY`, `ANON_KEY`, `Bearer`,
 `reservation_token`, `upload_token` e `lease_token` no artifact.
 
 ## 6. Escopo desta correção
 
 - Alterados **somente** arquivos dentro de
-  `docs/implementation-reports/pcp-ingest-v1/harness-f02/`.
-- **Nenhum** arquivo de produção foi tocado (`src/**`, `supabase/**`
-  reais, migrações do projeto, workflows do robô).
+  `docs/implementation-reports/pcp-ingest-v1/harness-f02/` mais este
+  relatório e o `F0-2-artifacts.sha256`.
+- **Nenhum** arquivo de produção foi tocado (`src/**`, migrações reais
+  do projeto, workflows do robô).
 - Nenhum projeto Supabase remoto (PROJ-GDT, PROJ-EXT) foi acessado
   durante a preparação da correção.
 - F1 e fases posteriores continuam **não iniciadas** e não autorizadas.
