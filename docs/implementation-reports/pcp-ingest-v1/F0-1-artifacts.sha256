@@ -4,3 +4,4 @@ b8f0e38b479274c888ec28772a887ceeeeeb282c981eeb1f41ccf3c5f2ddc80a  docs/implement
 217c5b45b2826b21982c3efea11c4d2eee9458f6bd2c7795807038dc353d01ad  docs/implementation-reports/pcp-ingest-v1/harness-f01b/oracle_parser.mjs
 54e252bdcdb760ad6ff479600bc16d763ea15bc66f4d1c37e7fd3ad4e0f5fb10  docs/implementation-reports/pcp-ingest-v1/harness-f01b/run_harness.ts
 400c6fe2f07d31143ef75ef441f614eab04a095383cb1a561b3b98122a0771c9  docs/implementation-reports/pcp-ingest-v1/harness-f01b/result.aggregate.json
+480fe059afba3b8d1dcc0da4b36a7aed339180421600d4463776ebf9d63655e8  docs/implementation-reports/pcp-ingest-v1/harness-f01b/fatia.diff
