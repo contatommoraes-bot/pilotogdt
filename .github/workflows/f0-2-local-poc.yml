@@ -76,17 +76,22 @@ jobs:
             sleep 1
           done
 
-      - name: Measure bundle (esbuild via npm, real size + SHA-256)
+      - name: Measure bundle (deno info + deno bundle, real size + SHA-256)
         working-directory: /tmp/f02-supabase-poc
         run: |
           set -euo pipefail
           : > "$REPORT_DIR/bundle.log"
-          # esbuild via npm; --platform=neutral because the code targets Deno.
-          # No `|| true` — this step MUST fail the job if the bundle fails.
-          deno run -A npm:esbuild@0.24.0 \
+          : > "$REPORT_DIR/deno-info.log"
+          # Primary dependency-graph measurement: `deno info` resolves npm:
+          # specifiers natively (esbuild CLI cannot resolve `npm:...`).
+          deno info supabase/functions/ingest-pcp/index.ts \
+            2>&1 | tee "$REPORT_DIR/deno-info.log"
+          # Supplementary bundle for byte size + SHA-256 evidence.
+          deno bundle \
+            --platform=deno \
+            --output=/tmp/f02-bundle.js \
             supabase/functions/ingest-pcp/index.ts \
-            --bundle --format=esm --platform=neutral \
-            --outfile=/tmp/f02-bundle.js 2>&1 | tee -a "$REPORT_DIR/bundle.log"
+            2>&1 | tee "$REPORT_DIR/bundle.log"
           test -s /tmp/f02-bundle.js
           BYTES=$(stat -c%s /tmp/f02-bundle.js)
           SHA=$(sha256sum /tmp/f02-bundle.js | awk '{print $1}')
@@ -120,7 +125,7 @@ jobs:
           set -euo pipefail
           cd "$REPORT_DIR"
           shopt -s nullglob
-          for f in edge.log results.log supabase-start.log bundle.log local-endpoints.env versions.txt harness-artifacts.sha256; do
+          for f in edge.log results.log supabase-start.log bundle.log deno-info.log local-endpoints.env versions.txt harness-artifacts.sha256; do
             [ -f "$f" ] || continue
             # JWT (three base64url segments)
             sed -i -E 's/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/<redacted-jwt>/g' "$f"
