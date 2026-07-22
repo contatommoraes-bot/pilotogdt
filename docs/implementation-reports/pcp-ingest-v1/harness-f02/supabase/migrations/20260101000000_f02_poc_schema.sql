@@ -1,11 +1,21 @@
 -- F0.2 POC — LOCAL AND DISPOSABLE ONLY.
 -- Do NOT apply to PROJ-GDT or PROJ-EXT. Not part of production migrations.
 -- Minimal schema to exercise the B2 signed-upload flow contracts of F0.3-r3.
+--
+-- r1 fix: tables live in `public` because the default Supabase CLI stack only
+-- exposes `public` and `graphql_public` via PostgREST. Previously the edge
+-- function used `db: { schema: "poc" }` which triggered PGRST106
+-- (`The schema must be one of the following ...`) and every /prepare
+-- write silently failed, cascading into the observed
+-- `Cannot read properties of undefined (reading 'path')` in the harness.
+-- This POC schema is destroyed by `supabase stop --no-backup` at cleanup.
 
-create schema if not exists poc;
+drop table if exists public.pcp_ingestion_attempts cascade;
+drop table if exists public.pcp_ingestions cascade;
+drop table if exists public.import_batches cascade;
 
 -- Reduced import_batches surface (only the fields the POC exercises).
-create table if not exists poc.import_batches (
+create table public.import_batches (
   id uuid primary key default gen_random_uuid(),
   status text not null check (status in ('running','success','error')),
   created_at timestamptz not null default now(),
@@ -13,7 +23,7 @@ create table if not exists poc.import_batches (
 );
 
 -- Content-level row (SHA-based deduplication).
-create table if not exists poc.pcp_ingestions (
+create table public.pcp_ingestions (
   id uuid primary key default gen_random_uuid(),
   source text not null check (source = 'pcp-connect'),
   internal_path text not null,
@@ -21,16 +31,16 @@ create table if not exists poc.pcp_ingestions (
   size_bytes bigint,
   object_sha256 text,
   status text not null check (status in ('reserved','uploaded','committing','committed','failed')),
-  batch_id uuid references poc.import_batches(id),
+  batch_id uuid references public.import_batches(id),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (object_sha256)
 );
 
 -- Attempt-level row (one active reservation, replay bumps version).
-create table if not exists poc.pcp_ingestion_attempts (
+create table public.pcp_ingestion_attempts (
   id uuid primary key default gen_random_uuid(),
-  ingestion_id uuid not null references poc.pcp_ingestions(id) on delete cascade,
+  ingestion_id uuid not null references public.pcp_ingestions(id) on delete cascade,
   state text not null check (state in (
     'reserved','uploaded','processing','confirmed',
     'failed_retryable','failed_terminal'
@@ -46,5 +56,8 @@ create table if not exists poc.pcp_ingestion_attempts (
 
 -- Only one live reserved/processing attempt per ingestion.
 create unique index if not exists uq_pcp_attempt_live
-  on poc.pcp_ingestion_attempts (ingestion_id)
+  on public.pcp_ingestion_attempts (ingestion_id)
   where state in ('reserved','processing');
+
+-- Grants to service_role (edge function client) — RLS not exercised in POC.
+grant all on public.import_batches, public.pcp_ingestions, public.pcp_ingestion_attempts to service_role;
