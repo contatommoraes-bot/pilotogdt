@@ -1,0 +1,141 @@
+name: F0.2 Local POC
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  f02-local-poc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SUPABASE_CLI_VERSION: "2.20.12"
+      POC_DIR: /tmp/f02-supabase-poc
+      HARNESS_DIR: ${{ github.workspace }}/docs/implementation-reports/pcp-ingest-v1/harness-f02
+      REPORT_DIR: ${{ github.workspace }}/f02-report
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Record runner + tool versions
+        run: |
+          mkdir -p "$REPORT_DIR"
+          {
+            echo "runner=$(cat /etc/os-release | grep PRETTY_NAME)"
+            echo "docker=$(docker --version)"
+            echo "node=$(node --version)"
+          } | tee "$REPORT_DIR/versions.txt"
+
+      - name: Install Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Install Supabase CLI (pinned)
+        run: |
+          curl -fsSL -o /tmp/supabase.tar.gz \
+            "https://github.com/supabase/cli/releases/download/v${SUPABASE_CLI_VERSION}/supabase_linux_amd64.tar.gz"
+          sudo tar -xzf /tmp/supabase.tar.gz -C /usr/local/bin supabase
+          echo "supabase=$(supabase --version)" | tee -a "$REPORT_DIR/versions.txt"
+          echo "deno=$(deno --version | head -n1)" | tee -a "$REPORT_DIR/versions.txt"
+
+      - name: Bootstrap isolated POC dir
+        run: |
+          mkdir -p "$POC_DIR"
+          cd "$POC_DIR"
+          supabase init --workdir "$POC_DIR" --force --with-vscode-settings=false
+          # Copy POC-only assets (migrations + edge function) from harness
+          mkdir -p "$POC_DIR/supabase/functions/ingest-pcp" "$POC_DIR/supabase/migrations"
+          cp "$HARNESS_DIR/supabase/migrations/"*.sql "$POC_DIR/supabase/migrations/"
+          cp "$HARNESS_DIR/supabase/functions/ingest-pcp/"*.ts "$POC_DIR/supabase/functions/ingest-pcp/"
+
+      - name: supabase start (local stack)
+        id: sb_start
+        working-directory: /tmp/f02-supabase-poc
+        run: |
+          START_TS=$(date +%s)
+          supabase start -x realtime,imgproxy,studio,inbucket,edge-runtime,logflare,vector,pooler 2>&1 | tee "$REPORT_DIR/supabase-start.log"
+          END_TS=$(date +%s)
+          echo "supabase_start_seconds=$((END_TS-START_TS))" | tee -a "$REPORT_DIR/versions.txt"
+          supabase status -o env | grep -E '^(API_URL|DB_URL|ANON_KEY|SERVICE_ROLE_KEY|STORAGE_URL)=' > "$REPORT_DIR/local-endpoints.env" || true
+
+      - name: Serve edge function (background)
+        working-directory: /tmp/f02-supabase-poc
+        env:
+          POC_HMAC_SECRET: "poc-secret-not-real-do-not-use"
+          POC_HMAC_KEY_ID: "poc-key-1"
+        run: |
+          nohup supabase functions serve ingest-pcp --no-verify-jwt --env-file <(printf "POC_HMAC_SECRET=%s\nPOC_HMAC_KEY_ID=%s\n" "$POC_HMAC_SECRET" "$POC_HMAC_KEY_ID") > "$REPORT_DIR/edge.log" 2>&1 &
+          echo "EDGE_PID=$!" >> "$GITHUB_ENV"
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:54321/functions/v1/ingest-pcp/health >/dev/null 2>&1; then
+              echo "edge function ready"; break
+            fi
+            sleep 1
+          done
+
+      - name: Measure bundle size
+        working-directory: /tmp/f02-supabase-poc
+        run: |
+          set +e
+          deno bundle supabase/functions/ingest-pcp/index.ts /tmp/bundle.js 2>>"$REPORT_DIR/bundle.log"
+          if [ -f /tmp/bundle.js ]; then
+            echo "bundle_bytes=$(stat -c%s /tmp/bundle.js)" | tee -a "$REPORT_DIR/versions.txt"
+          fi
+
+      - name: Run POC test suite (Deno)
+        env:
+          POC_HMAC_SECRET: "poc-secret-not-real-do-not-use"
+          POC_HMAC_KEY_ID: "poc-key-1"
+          POC_EDGE_URL: "http://127.0.0.1:54321/functions/v1/ingest-pcp"
+        working-directory: /tmp/f02-supabase-poc
+        run: |
+          set -o pipefail
+          # Load local anon + service_role for direct storage upload from test client
+          set -a; source "$REPORT_DIR/local-endpoints.env"; set +a
+          deno run --allow-net --allow-env --allow-read \
+            "$HARNESS_DIR/scripts/run_f02_tests.ts" 2>&1 | tee "$REPORT_DIR/results.log"
+
+      - name: Compute artifact hashes
+        if: always()
+        run: |
+          cd "$HARNESS_DIR"
+          find . -type f \( -name '*.ts' -o -name '*.sql' -o -name '*.md' \) -print0 \
+            | sort -z | xargs -0 sha256sum > "$REPORT_DIR/harness-artifacts.sha256"
+
+      - name: Sanitize logs (strip potential tokens)
+        if: always()
+        run: |
+          cd "$REPORT_DIR"
+          for f in edge.log results.log supabase-start.log local-endpoints.env; do
+            [ -f "$f" ] || continue
+            sed -i -E \
+              -e 's/(SERVICE_ROLE_KEY=)[^ ]+/\1<redacted>/g' \
+              -e 's/(ANON_KEY=)[^ ]+/\1<redacted>/g' \
+              -e 's/(Bearer +)[A-Za-z0-9._-]+/\1<redacted>/g' \
+              -e 's/(reservation_token"?:? *"?)[A-Za-z0-9._-]{8,}/\1<redacted>/g' \
+              -e 's/(upload_token"?:? *"?)[A-Za-z0-9._-]{8,}/\1<redacted>/g' \
+              -e 's/(lease_token"?:? *"?)[A-Za-z0-9._-]{8,}/\1<redacted>/g' \
+              "$f"
+          done
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: f0-2-local-poc-report
+          path: |
+            f02-report/**
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Cleanup (supabase stop --no-backup)
+        if: always()
+        working-directory: /tmp/f02-supabase-poc
+        run: |
+          supabase stop --no-backup || true
+          if [ -n "${EDGE_PID:-}" ]; then kill "$EDGE_PID" 2>/dev/null || true; fi
+          rm -rf /tmp/f02-supabase-poc /tmp/bundle.js || true
+          echo "cleanup_done=true"
