@@ -3,12 +3,14 @@
 -- Minimal schema to exercise the B2 signed-upload flow contracts of F0.3-r3.
 --
 -- r1 fix: tables live in `public` because the default Supabase CLI stack only
--- exposes `public` and `graphql_public` via PostgREST. Previously the edge
--- function used `db: { schema: "poc" }` which triggered PGRST106
--- (`The schema must be one of the following ...`) and every /prepare
--- write silently failed, cascading into the observed
--- `Cannot read properties of undefined (reading 'path')` in the harness.
--- This POC schema is destroyed by `supabase stop --no-backup` at cleanup.
+-- exposes `public` and `graphql_public` via PostgREST.
+--
+-- r2 fix: ingestion is keyed by `idempotency_key` (unique) because
+-- `internal_path` is now a server-derived value per F0.3-r3 baseline:
+--   pcp/<reference_date>/<extracted_at_normalized>-<hash12>-<attempt_suffix>.xlsx
+-- The path can only be built AFTER an attempt id exists, so we cannot use it
+-- as the row lookup key any more. `internal_path` remains NOT NULL and is
+-- written in the same INSERT as the attempt (server-side, transactionally).
 
 drop table if exists public.pcp_ingestion_attempts cascade;
 drop table if exists public.pcp_ingestions cascade;
@@ -22,10 +24,13 @@ create table public.import_batches (
   finished_at timestamptz
 );
 
--- Content-level row (SHA-based deduplication).
+-- Content-level row (SHA-based deduplication + idempotency-key lookup).
 create table public.pcp_ingestions (
   id uuid primary key default gen_random_uuid(),
   source text not null check (source = 'pcp-connect'),
+  idempotency_key text not null,
+  reference_date date not null,
+  extracted_at timestamptz not null,
   internal_path text not null,
   expected_sha256 text,
   size_bytes bigint,
@@ -34,6 +39,7 @@ create table public.pcp_ingestions (
   batch_id uuid references public.import_batches(id),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
+  unique (idempotency_key),
   unique (object_sha256)
 );
 

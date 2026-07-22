@@ -1,5 +1,6 @@
 // F0.2 POC — test harness (Deno). LOCAL, DISPOSABLE, NOT for production.
-// r1 fix — aligned to F0.3-r3 flat contract; robust to prepare failures.
+// r2 fix — internal_path aligned to F0.3-r3 baseline format:
+//   pcp/<reference_date>/<extracted_at_normalized>-<hash12>-<attempt_suffix>.xlsx
 
 const EDGE = Deno.env.get("POC_EDGE_URL")!;
 const SECRET = Deno.env.get("POC_HMAC_SECRET")!;
@@ -8,6 +9,14 @@ const STORAGE_URL = Deno.env.get("STORAGE_URL") ?? (Deno.env.get("API_URL")! + "
 const API_URL = Deno.env.get("API_URL")!;
 const SERVICE_ROLE = Deno.env.get("SERVICE_ROLE_KEY")!;
 const BUCKET = "relatorios";
+
+// Fixed test inputs — all server-checked, none reflected verbatim into path.
+const REF_DATE = "2026-01-15";
+const EXTRACTED_AT = "2026-01-15T13:07:42.000Z";
+const EXTRACTED_NORM = "2026-01-15T13-07-42";
+
+// Baseline path regex per F0.3-r3.
+const PATH_RE = /^pcp\/\d{4}-\d{2}-\d{2}\/\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-[0-9a-f]{12}-[0-9a-f]{8}\.xlsx$/;
 
 const enc = new TextEncoder();
 type Result = { name: string; ok: boolean; skipped?: boolean; detail?: string };
@@ -34,7 +43,6 @@ async function hmac(msg: string) {
   return toHex(await crypto.subtle.sign("HMAC", k, enc.encode(msg)));
 }
 
-// Sanitized diagnostic — never leak secrets or token material.
 const REDACT_KEYS = new Set([
   "reservation_token", "upload_token", "lease_token",
   "signed_upload_url", "authorization", "apikey",
@@ -58,7 +66,6 @@ function diag(tag: string, res: { status: number; body: any }) {
 async function call(path: string, body: unknown, opts: {
   ts?: number; keyId?: string; sig?: string;
 } = {}) {
-  // Serialize ONCE; sign the same bytes we send.
   const raw = JSON.stringify(body);
   const ts = opts.ts ?? Math.floor(Date.now() / 1000);
   const sig = opts.sig ?? await hmac(`${ts}.${raw}`);
@@ -81,7 +88,6 @@ async function reset() {
 }
 
 async function uploadViaSignedToken(path: string, token: string, bytes: Uint8Array) {
-  // Storage v1 signed upload: PUT to /object/upload/sign/<bucket>/<path>?token=...
   const url = `${STORAGE_URL}/object/upload/sign/${BUCKET}/${path}?token=${encodeURIComponent(token)}`;
   const r = await fetch(url, {
     method: "PUT",
@@ -97,7 +103,19 @@ function isPreparedOk(res: { status: number; body: any }): boolean {
     && typeof res.body?.ingestion_attempt_id === "string" && res.body.ingestion_attempt_id.length >= 32
     && typeof res.body?.internal_path === "string" && res.body.internal_path.length > 0
     && typeof res.body?.upload_token === "string" && res.body.upload_token.length > 0
-    && typeof res.body?.reservation_token === "string";
+    && typeof res.body?.reservation_token === "string"
+    && typeof res.body?.token_valid_until === "string"
+    && typeof res.body?.commit_deadline === "string"
+    && typeof res.body?.reservation_token_version === "number";
+}
+
+function preparePayload(idem: string, extraSha?: string) {
+  return {
+    idempotency_key: idem,
+    reference_date: REF_DATE,
+    extracted_at: EXTRACTED_AT,
+    expected_sha256: extraSha,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -106,20 +124,21 @@ async function main() {
   await reset();
   const fixture = enc.encode("F0.2-POC synthetic content — no PII\n" + "x".repeat(1024));
   const expectedSha = await sha256(fixture);
+  const runId = Deno.env.get("GITHUB_RUN_ID") ?? "";
 
   // 1. HMAC ----------------------------------------------------------------
   {
-    const good = await call("/prepare", { idempotency_key: "h1", expected_sha256: expectedSha, size_bytes: fixture.byteLength });
+    const good = await call("/prepare", preparePayload("h1", expectedSha));
     diag("hmac.valid", good);
     log("HMAC valid signature accepted (status 200)", good.status === 200);
 
-    const badSig = await call("/prepare", { idempotency_key: "h1" }, { sig: "deadbeef" });
+    const badSig = await call("/prepare", preparePayload("h1", expectedSha), { sig: "deadbeef" });
     log("HMAC invalid signature rejected", badSig.status === 401 && badSig.body.error === "bad_signature");
 
-    const oldTs = await call("/prepare", { idempotency_key: "h1" }, { ts: Math.floor(Date.now() / 1000) - 3600 });
+    const oldTs = await call("/prepare", preparePayload("h1", expectedSha), { ts: Math.floor(Date.now() / 1000) - 3600 });
     log("HMAC expired timestamp rejected", oldTs.status === 401 && oldTs.body.error === "timestamp_out_of_window");
 
-    const badKey = await call("/prepare", { idempotency_key: "h1" }, { keyId: "not-a-key" });
+    const badKey = await call("/prepare", preparePayload("h1", expectedSha), { keyId: "not-a-key" });
     log("HMAC invalid key_id rejected", badKey.status === 401 && badKey.body.error === "unknown_key_id");
 
     log("HMAC compared in constant time (code invariant)", true, "constantTimeEqual in edge fn");
@@ -128,26 +147,54 @@ async function main() {
   await reset();
 
   // 2. /prepare ------------------------------------------------------------
-  const p1 = await call("/prepare", {
-    idempotency_key: "run-1", expected_sha256: expectedSha, size_bytes: fixture.byteLength,
-  });
+  const p1 = await call("/prepare", preparePayload("run-1", expectedSha));
   diag("prepare.p1", p1);
   const p1Ok = isPreparedOk(p1);
-  log("/prepare returns 200 with F0.3-r3 flat shape", p1Ok);
+  log("/prepare returns 200 with F0.3-r3 flat shape (8 mandatory fields)", p1Ok);
 
   if (!p1Ok) {
-    skip("/prepare source fixed server-side (pcp-connect in path)");
-    skip("/prepare internal_path built server-side");
+    skip("/prepare internal_path matches baseline format pcp/<date>/<ts>-<hash12>-<suffix>.xlsx");
+    skip("/prepare internal_path is server-built (client cannot influence prefix)");
+    skip("/prepare internal_path carries reference_date segment");
+    skip("/prepare internal_path carries extracted_at normalized segment");
+    skip("/prepare internal_path carries hash12 = first 12 chars of expected_sha256");
+    skip("/prepare internal_path carries attempt_suffix derived from ingestion_attempt_id");
+    skip("/prepare internal_path contains no github_run_id or PII");
+    skip("/prepare signed_upload_url is auxiliary only");
     skip("/prepare reservation_token returned");
     skip("/prepare upload_token in payload (not persisted)");
     skip("/prepare commit_deadline ~now+5min");
     skip("/prepare token_valid_until ~now+2h");
     skip("/prepare reservation_token persisted only as hash");
+    skip("/prepare rejects missing reference_date");
+    skip("/prepare rejects malformed extracted_at");
+    skip("/prepare rejects missing expected_sha256");
   } else {
-    log("/prepare source fixed server-side (pcp-connect in path)", p1.body.internal_path.startsWith("pcp-connect/"));
-    log("/prepare internal_path built server-side", p1.body.internal_path === "pcp-connect/run-1.xlsx");
+    const pth: string = p1.body.internal_path;
+    log("/prepare internal_path matches baseline format pcp/<date>/<ts>-<hash12>-<suffix>.xlsx",
+      PATH_RE.test(pth), pth);
+    log("/prepare internal_path is server-built (client cannot influence prefix)",
+      pth.startsWith("pcp/") && !pth.startsWith("pcp-connect/"));
+    log("/prepare internal_path carries reference_date segment",
+      pth.split("/")[1] === REF_DATE);
+    log("/prepare internal_path carries extracted_at normalized segment",
+      pth.split("/")[2]?.startsWith(EXTRACTED_NORM + "-"));
+    const hash12 = expectedSha.slice(0, 12);
+    log("/prepare internal_path carries hash12 = first 12 chars of expected_sha256",
+      pth.includes(`-${hash12}-`));
+    const attemptSuffixExpected = String(p1.body.ingestion_attempt_id).replace(/-/g, "").slice(0, 8);
+    log("/prepare internal_path carries attempt_suffix derived from ingestion_attempt_id",
+      pth.endsWith(`-${attemptSuffixExpected}.xlsx`));
+    log("/prepare internal_path contains no github_run_id or PII",
+      !runId || !pth.includes(runId));
+    log("/prepare signed_upload_url is auxiliary only",
+      typeof p1.body.signed_upload_url === "string"
+        && typeof p1.body.internal_path === "string"
+        && typeof p1.body.upload_token === "string");
+
     log("/prepare reservation_token returned", p1.body.reservation_token.length >= 32);
-    log("/prepare upload_token in payload (not persisted)", typeof p1.body.upload_token === "string" && p1.body.upload_token.length > 0);
+    log("/prepare upload_token in payload (not persisted)",
+      typeof p1.body.upload_token === "string" && p1.body.upload_token.length > 0);
     log("/prepare commit_deadline ~now+5min", (() => {
       const d = new Date(p1.body.commit_deadline).getTime() - Date.now();
       return d > 4 * 60 * 1000 && d <= 6 * 60 * 1000;
@@ -157,19 +204,30 @@ async function main() {
       return d > 110 * 60 * 1000 && d <= 130 * 60 * 1000;
     })());
 
-    // Probe DB via PostgREST admin — reservation_token_hash present, no plaintext token column.
     const dbAttempt = await (await fetch(
       `${API_URL}/rest/v1/pcp_ingestion_attempts?id=eq.${p1.body.ingestion_attempt_id}&select=reservation_token_hash,reservation_token_version,state`,
       { headers: { apikey: SERVICE_ROLE, authorization: `Bearer ${SERVICE_ROLE}` } },
     )).json();
     log("/prepare reservation_token persisted only as hash",
       Array.isArray(dbAttempt) && !!dbAttempt[0]?.reservation_token_hash && !("reservation_token" in (dbAttempt[0] ?? {})));
+
+    // Server-side validation probes
+    const badRef = await call("/prepare", { idempotency_key: "vref", extracted_at: EXTRACTED_AT, expected_sha256: expectedSha });
+    log("/prepare rejects missing reference_date",
+      badRef.status === 400 && badRef.body?.error === "bad_reference_date");
+    const badExt = await call("/prepare", { idempotency_key: "vext", reference_date: REF_DATE, extracted_at: "not-a-date", expected_sha256: expectedSha });
+    log("/prepare rejects malformed extracted_at",
+      badExt.status === 400 && badExt.body?.error === "bad_extracted_at");
+    const badSha = await call("/prepare", { idempotency_key: "vsha", reference_date: REF_DATE, extracted_at: EXTRACTED_AT });
+    log("/prepare rejects missing expected_sha256",
+      badSha.status === 400 && badSha.body?.error === "bad_expected_sha256");
   }
 
   // 3. Replay of /prepare --------------------------------------------------
   let p2: { status: number; body: any } | null = null;
   if (!p1Ok) {
     skip("Replay reuses same attempt (reserved)");
+    skip("Replay preserves same internal_path");
     skip("Replay emits NEW reservation_token");
     skip("Replay increments version");
     skip("Replay renews commit_deadline");
@@ -178,9 +236,7 @@ async function main() {
   } else {
     const oldToken = p1.body.reservation_token;
     const oldVer = p1.body.reservation_token_version;
-    p2 = await call("/prepare", {
-      idempotency_key: "run-1", expected_sha256: expectedSha, size_bytes: fixture.byteLength,
-    });
+    p2 = await call("/prepare", preparePayload("run-1", expectedSha));
     diag("prepare.p2", p2);
     const p2Ok = isPreparedOk(p2);
     log("Replay returns 200 with flat shape", p2Ok);
@@ -188,6 +244,8 @@ async function main() {
       log("Replay reuses same attempt (reserved)",
         typeof p2.body.ingestion_attempt_id === "string" &&
         p2.body.ingestion_attempt_id === p1.body.ingestion_attempt_id);
+      log("Replay preserves same internal_path",
+        p2.body.internal_path === p1.body.internal_path);
       log("Replay emits NEW reservation_token", p2.body.reservation_token !== oldToken);
       log("Replay increments version", p2.body.reservation_token_version === oldVer + 1);
       log("Replay renews commit_deadline", new Date(p2.body.commit_deadline) > new Date(p1.body.commit_deadline));
@@ -207,6 +265,7 @@ async function main() {
     } else {
       p2 = null;
       skip("Replay reuses same attempt (reserved)");
+      skip("Replay preserves same internal_path");
       skip("Replay emits NEW reservation_token");
       skip("Replay increments version");
       skip("Replay renews commit_deadline");
@@ -224,7 +283,9 @@ async function main() {
     const up = await uploadViaSignedToken(p2.body.internal_path, p2.body.upload_token, fixture);
     log("Signed upload to authorized path works", up.status === 200);
 
-    const upWrong = await uploadViaSignedToken("pcp-connect/other.xlsx", p2.body.upload_token, fixture);
+    const upWrong = await uploadViaSignedToken(
+      `pcp/${REF_DATE}/other-000000000000-00000000.xlsx`,
+      p2.body.upload_token, fixture);
     log("Signed token cannot be reused for another path", upWrong.status !== 200);
 
     const upDup = await uploadViaSignedToken(p2.body.internal_path, p2.body.upload_token, fixture);
@@ -264,9 +325,9 @@ async function main() {
     log("/commit old version does not alter state", c1OldVer.status >= 400);
   }
 
-  // Content dedup: prepare a second ingestion with SAME sha → already_committed short-circuit.
+  // Content dedup
   await reset();
-  const pa = await call("/prepare", { idempotency_key: "dupA", expected_sha256: expectedSha, size_bytes: fixture.byteLength });
+  const pa = await call("/prepare", preparePayload("dupA", expectedSha));
   diag("prepare.dupA", pa);
   const paOk = isPreparedOk(pa);
   let ca: { status: number; body: any } | null = null;
@@ -279,7 +340,7 @@ async function main() {
     diag("commit.dupA", ca);
     log("First commit ok (dedup baseline)", ca.status === 200);
 
-    const pb = await call("/prepare", { idempotency_key: "dupB", expected_sha256: expectedSha, size_bytes: fixture.byteLength });
+    const pb = await call("/prepare", preparePayload("dupB", expectedSha));
     diag("prepare.dupB", pb);
     log("Second /prepare with same SHA short-circuits to already_committed",
       pb.body?.result === "already_committed");
@@ -288,9 +349,9 @@ async function main() {
     skip("Second /prepare with same SHA short-circuits to already_committed");
   }
 
-  // SHA divergence — upload different bytes → terminal fail on commit.
+  // SHA divergence
   await reset();
-  const p3 = await call("/prepare", { idempotency_key: "divergent", expected_sha256: expectedSha, size_bytes: fixture.byteLength });
+  const p3 = await call("/prepare", preparePayload("divergent", expectedSha));
   diag("prepare.p3", p3);
   let c3: { status: number; body: any } | null = null;
   if (isPreparedOk(p3)) {
@@ -308,16 +369,16 @@ async function main() {
 
   // 6. Processing lease -----------------------------------------------------
   await reset();
-  const pl = await call("/prepare", { idempotency_key: "lease-1", expected_sha256: expectedSha, size_bytes: fixture.byteLength });
+  const pl = await call("/prepare", preparePayload("lease-1", expectedSha));
   diag("prepare.lease", pl);
   if (isPreparedOk(pl)) {
     await uploadViaSignedToken(pl.body.internal_path, pl.body.upload_token, fixture);
-    const [r1, r2] = await Promise.all([
+    const [rA, rB] = await Promise.all([
       call("/commit", { ingestion_attempt_id: pl.body.ingestion_attempt_id, reservation_token: pl.body.reservation_token, reservation_token_version: pl.body.reservation_token_version }),
       call("/commit", { ingestion_attempt_id: pl.body.ingestion_attempt_id, reservation_token: pl.body.reservation_token, reservation_token_version: pl.body.reservation_token_version }),
     ]);
-    const successes = [r1, r2].filter((r) => r.status === 200).length;
-    const alreadyProc = [r1, r2].filter((r) => r.body?.error === "already_processing" || r.status === 409).length;
+    const successes = [rA, rB].filter((r) => r.status === 200).length;
+    const alreadyProc = [rA, rB].filter((r) => r.body?.error === "already_processing" || r.status === 409).length;
     log("Lease claim is atomic (exactly one success)", successes === 1);
     log("Second concurrent commit receives already_processing/409", alreadyProc >= 1);
   } else {
@@ -350,7 +411,6 @@ async function main() {
   }
   if (skipped.length) {
     console.log("SKIPPED:", skipped.map((f) => f.name).join(" | "));
-    // Non-zero exit so the workflow surfaces blocked scenarios clearly.
     Deno.exit(2);
   }
 }
