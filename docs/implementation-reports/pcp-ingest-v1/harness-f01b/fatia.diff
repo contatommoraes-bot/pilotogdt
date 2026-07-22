@@ -1,0 +1,584 @@
+--- /dev/null	2026-07-22 13:38:36.541474504 +0000
++++ docs/implementation-reports/pcp-ingest-v1/F0-1-adapter-equivalence.md	2026-07-22 14:18:00.740122576 +0000
+@@ -0,0 +1,174 @@
++# F0.1-B — Equivalência do adaptador (`adaptConnectRows`) sobre saídas A/B
++
++## Escopo
++
++Estender a prova de F0.1 além do parser: alimentar o adaptador
++`adaptConnectRows` (`src/lib/import/adapters/connect.ts`) com as duas
++saídas `RawExcelRow[]` já provadas idênticas (A = oráculo `import.tsx`,
++B = parser compartilhado `parse-connect-xlsx.ts`), e comparar os
++`NormalizedAttendance[]` resultantes campo a campo, incluindo o
++`attendance_hash` de deduplicação.
++
++Nenhum acesso a banco, nenhuma chamada a `runImportPipeline`, nenhuma
++gravação em `import_batches`, `technicians` ou `raw_attendances`.
++Harness isolado sob `docs/implementation-reports/pcp-ingest-v1/harness-f01b/`.
++
++## Fixture
++
++- Fixture real sanitizada — a MESMA de F0.1.
++- SHA-256: `97fdefba5239adfbdec2e2907bb877ef63af03d0c9b0ff084f735caa5ab42ae5`
++- Tamanho: `82.608` bytes
++- Uso: cópia transitória em `/tmp/f01b/fixture.xlsx`, apagada ao final.
++- Não commitada, não incluída em ZIP, não enviada a projeto remoto,
++  nunca logada em conteúdo individual de célula.
++
++## Metodologia
++
++1. Cópia local transitória.
++2. Leitura única em Node/Bun (`fs.readFileSync`), passagem do mesmo
++   `ArrayBuffer` para os dois parsers.
++3. Aplicação de `adaptConnectRows` sobre cada uma das saídas.
++4. Comparação estrutural:
++   - contadores agregados (`totalRows`, `prepared`, `invalidCodDiscarded`,
++     `invalidRowsDiscarded`, `warnings`);
++   - iteração campo a campo em cada `NormalizedAttendance` produzido;
++   - comparação posicional de `attendance_hash`;
++   - checagem de warning textual de fallback de UF.
++5. Registro de contagens não-nulas por campo (agregado, sem PII).
++
++Runtime: Node 22.22.0 executado via Bun 1.3.3 (Bun resolve TS
++nativamente; adaptador não recebeu qualquer transformação lógica).
++Biblioteca XLSX: `xlsx@0.18.5`.
++
++## Resultado
++
++| Métrica | Valor |
++|---|---|
++| `RawExcelRow` (A/B) | 352 / 352 |
++| Comparações campo a campo (parser, reconfirmação) | 5.632 |
++| Divergências no parser (reconfirmação) | **0** |
++| `AdapterResult.totalRows` (A/B) | 352 / 352 |
++| `AdapterResult.prepared.length` (A/B) | 20 / 20 |
++| `invalidCodDiscarded` (A/B) | 332 / 332 |
++| `invalidRowsDiscarded` (A/B) | 0 / 0 |
++| `warnings.length` (A/B) | 1 / 1 |
++| Warning UF (A/B) | `"UF ausente em 20 linha(s): usando PA como padrão."` (idêntico) |
++| Comparações campo a campo (adaptador) | 480 (20 linhas × 24 campos) |
++| Divergências no adaptador | **0** |
++| Divergências em `attendance_hash` | **0** |
++| Classificação | **EQUIVALENTE** |
++
++Notas operacionais (não são divergências entre A e B; apenas evidências
++agregadas de que o adaptador funcionou como esperado sobre a fixture):
++
++- 332 das 352 linhas foram descartadas por `INVALID_COD_VALUES`
++  (esperado — a fixture contém majoritariamente `COD` inválido).
++- 20 linhas atravessaram o adaptador; nas 20, o fallback de UF para `PA`
++  foi acionado e o split `numero-bairro` foi aplicado.
++- `complemento` é o único campo opcional realmente esparso (8 de 20).
++- `tipo_os_raw` normalizado veio populado em 15 de 20 linhas.
++
++### Contagens não-nulas por campo em `NormalizedAttendance` (A ≡ B)
++
++| Campo | Não-nulos |
++|---|---:|
++| registration_date | 20 |
++| technician_name_original | 20 |
++| normalized_technician | 20 |
++| work_order | 20 |
++| service_order | 20 |
++| contract_number | 20 |
++| cod | 20 |
++| destination_address | 20 |
++| normalized_address | 20 |
++| numero | 20 |
++| complemento | 8 |
++| bairro | 20 |
++| cidade | 20 |
++| uf | 20 |
++| cep | 20 |
++| start_time | 20 |
++| end_time | 20 |
++| attendance_hash | 20 |
++| street_name | 20 |
++| number_raw | 20 |
++| house_number | 20 |
++| neighborhood | 20 |
++| full_geocode_address | 20 |
++| tipo_os_raw | 15 |
++
++## Type-check e build (comandos reais)
++
++Ambos executados na raiz do projeto, sem modificação de arquivos de
++produção, após a prova.
++
++### `bunx tsgo --noEmit`
++
++- Exit code: **2**
++- Duração real: **2,871 s**
++- 12 diagnósticos, TODOS pré-existentes e não relacionados a F0.1-B.
++  Padrão único: `Property 'search' is missing` em `{ to: "/auth" }`
++  (mudança de contrato do TanStack Router: rota `/auth` passou a exigir
++  `search`). Arquivos afetados:
++  `src/components/{AppSidebar,GlobalNavigation,ProfileGate}.tsx`,
++  `src/pages/{DowntimeCodes,OperationalAreas,ServiceGroups}.tsx`,
++  `src/routes/_authenticated/{import,route}.tsx`, `src/routes/index.tsx`,
++  `src/routes/set-password.tsx`.
++- Nenhum diagnóstico aponta para `harness-f01b/`,
++  `parse-connect-xlsx.ts` ou `adapters/connect.ts`.
++
++### `bun run build`
++
++- Exit code: **0**
++- Duração real: **33,393 s**
++- Saída final: `✓ built in 14.97s` + `nitro` gera `dist/server/wrangler.json`,
++  `.wrangler/deploy/config.json`, `dist/client/_headers`, `dist/nitro.json`.
++- Sem erros; sem warnings de compilação relacionados ao harness ou aos
++  módulos exercitados.
++
++O build **passa** apesar dos diagnósticos de tsgo — os erros são de
++contratos de rota que o build de produção tolera. Este relatório NÃO
++propõe corrigi-los (fora do escopo autorizado).
++
++## Ambiente
++
++| Item | Versão |
++|---|---|
++| Node.js | v22.22.0 |
++| Bun | 1.3.3 |
++| `xlsx` | 0.18.5 |
++
++## Higienização pós-execução
++
++- `/tmp/f01b/fixture.xlsx` removido ao final.
++- Nenhum valor individual da fixture aparece neste relatório, em logs,
++  em ZIPs, ou em qualquer arquivo commitado.
++- Harness preservado sob `docs/implementation-reports/pcp-ingest-v1/harness-f01b/`
++  para reprodutibilidade (não é importado pelo runtime de produção).
++- Saída agregada persistida em `harness-f01b/result.aggregate.json`
++  (apenas contadores e hashes de atendimento; sem PII).
++
++## Conclusão
++
++**F0.1-B: EQUIVALENTE.**
++
++- Parser oráculo `import.tsx` ≡ parser compartilhado
++  `parse-connect-xlsx.ts` (5.632 comparações, 0 divergências).
++- `adaptConnectRows` sobre saída A ≡ `adaptConnectRows` sobre saída B
++  (480 comparações campo a campo, 0 divergências; 20/20 hashes idênticos;
++  contadores e warnings idênticos).
++
++Combinado com F0 (Node ≡ Deno sobre fixture sintética) e F0.1
++(parser oráculo ≡ compartilhado sobre fixture real), a equivalência
++funcional do pipeline até `NormalizedAttendance[]` (inclusive
++`attendance_hash`) fica formalmente estabelecida para a fixture real
++sanitizada.
++
++## Escopo negativo
++
++- F0.2 e F1 permanecem **não autorizadas**.
++- Nenhuma alteração em `import.tsx`, `parse-connect-xlsx.ts`,
++  `adapters/connect.ts`, `pipeline.ts`, banco, bucket, robô, Edge
++  Functions ou secrets.
++- Integração de `parse-connect-xlsx.ts` em `import.tsx` continua
++  pertencendo a F3 e não é objeto desta fatia.
+--- /dev/null	2026-07-22 13:38:36.541474504 +0000
++++ docs/implementation-reports/pcp-ingest-v1/F0-1-import-tsx-source-map.md	2026-07-22 14:18:00.740067861 +0000
+@@ -0,0 +1,70 @@
++# F0.1 — Source map do parser em `src/routes/_authenticated/import.tsx`
++
++Documento de referência para a prova de equivalência F0.1. Enumera
++literalmente as linhas e opções da lógica de leitura do XLSX até a
++produção de `RawExcelRow[]` que serve de entrada para
++`adaptConnectRows`. Nenhuma linha de produção foi alterada.
++
++Arquivo inspecionado: `src/routes/_authenticated/import.tsx`
++SHA-256: `10b661c4b93e3ce818b5ff19e60cc25819de1ead3bd095fd6076d4d5f23c5317`
++
++## Constantes e utilitários (linhas 31-99)
++
++| Trecho | Linhas | Responsabilidade |
++|---|---|---|
++| `HEADER_MAP` | 31-48 | Mapeamento canônico chave→aliases de cabeçalho. Ordem dos campos e listas de aliases idênticas em `parse-connect-xlsx.ts::HEADER_MAP`. |
++| `normalizeHeader(h)` | 50-57 | `toString().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim()`. Sem `upper`, sem colapso de espaços. |
++| `buildHeaderIndex(headers)` | 59-68 | Para cada chave, primeiro alias normalizado que bate com o header normalizado. Nenhuma correspondência ⇒ `null`. |
++| `excelSerialToDate(serial)` | 70-78 | `Math.round((serial - 25569) * 86400 * 1000)`; `UTC*` para compor `YYYY-MM-DD`. Base 25569 = 1970-01-01 em serial Excel. |
++| `excelFractionToTime(fraction)` | 80-86 | `Math.round(fraction * 86400)` ⇒ HH:MM:SS zero-padded. |
++| `cellToString(v, kind)` | 88-99 | `null`/`undefined`/`""` ⇒ `null`. `number` + `kind==="date"` ⇒ `excelSerialToDate`. `number` + `kind==="time"` ⇒ `excelFractionToTime(v - Math.floor(v))` (com fallback `v` se negativo). `number` + `kind==="text"` ⇒ `String(v)`. Demais ⇒ `String(v).trim()`. |
++
++## Pipeline de leitura (linhas 171-217)
++
++| Etapa | Linha(s) | Chamada / opção exata |
++|---|---|---|
++| Materialização dos bytes | 171 | `const buf = await file.arrayBuffer();` |
++| Leitura do workbook | 172 | `XLSX.read(buf, { type: "array", cellDates: false })`. `cellDates:false` mantém datas e horários como serial numérico — o parser NÃO delega parsing à `xlsx`. |
++| Seleção da worksheet | 173-174 | `wb.SheetNames[0]` (primeira sheet), depois `wb.Sheets[sheetName]`. Nenhum filtro por nome. |
++| Array of arrays | 175 | `XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: true, defval: null })`. `header:1` produz AoA; `raw:true` desabilita formatação; `defval:null` preenche células vazias com `null`. |
++| Guarda de vazio | 177-181 | `aoa.length < 2` ⇒ `"Planilha vazia ou sem dados."`. |
++| Cabeçalhos | 183 | `(aoa[0] as unknown[]).map((h) => (h ?? "").toString())`. |
++| Índice por chave | 184 | `buildHeaderIndex(headers)`. |
++| Campos ausentes obrigatórios | 186-193 | Filtra chaves com `idx===null` **exceto** as opcionais: `os`, `wo`, `contrato`, `uf`, `tipo_os`. |
++| Descarte de linha vazia | 197-198 | `if (!r \|\| r.every((c) => c === null \|\| c === "")) continue;` |
++| Preenchimento de `RawExcelRow` | 199-216 | Um `cellToString` por campo, com o `kind` correto (`date` para `data_cadastro`; `time` para `inicio`/`fim`; `text` para todos os demais, inclusive `numero`, `cep`, `cod`). O índice do campo é acessado apenas quando `idx[key] != null`, caso contrário passa `null` a `cellToString`. |
++| Entrada em `adaptConnectRows` | 219 (via `importFn`) | O array `rows: RawExcelRow[]` é embarcado na server function `importAttendances`; a função server chama `adaptConnectRows` antes de qualquer gravação. |
++
++Nenhum outro caminho no arquivo atinge `RawExcelRow`. A tela não
++compõe, mescla ou reordena as linhas — só descarta as totalmente
++vazias e delega o resto ao adaptador.
++
++## Correspondência com o parser compartilhado
++
++Cada item da tabela acima tem contraparte byte-a-byte em
++`src/lib/import/parse-connect-xlsx.ts`:
++
++| Aspecto | `import.tsx` | `parse-connect-xlsx.ts` |
++|---|---|---|
++| `HEADER_MAP` | linhas 31-48 | linhas 45-65 |
++| `normalizeHeader` | 50-57 | 79-86 |
++| `buildHeaderIndex` | 59-68 | 88-97 |
++| `excelSerialToDate` | 70-78 | 99-106 |
++| `excelFractionToTime` | 80-86 | 108-114 |
++| `cellToString` | 88-99 | 116-127 |
++| `XLSX.read(..., { type: "array", cellDates: false })` | 172 | 142 |
++| `sheet_to_json({ header:1, raw:true, defval:null })` | 175 | 145-149 |
++| Cabeçalhos + índice | 183-184 | 155-156 |
++| Filtro de opcionais `os/wo/contrato/uf/tipo_os` | 187 | 158-160 (`OPTIONAL_HEADERS`) |
++| Descarte de linha vazia | 197-198 | 167-168 |
++| Preenchimento `RawExcelRow` | 199-216 | 169-186 |
++
++A prova de equivalência com fixture real
++(`F0-1-parser-equivalence-real-fixture.md`) confirmou 5.632 comparações
++estritas com 0 divergências.
++
++## Escopo negativo
++
++Este documento é puramente descritivo. Nenhum arquivo de produção foi
++alterado. O parser compartilhado NÃO está integrado a `import.tsx`
++(integração pertence a F3 e permanece não autorizada).
+--- /dev/null	2026-07-22 13:38:36.541474504 +0000
++++ docs/implementation-reports/pcp-ingest-v1/F0-1-artifacts.sha256	2026-07-22 14:18:09.394430205 +0000
+@@ -0,0 +1,6 @@
++b59962d51aa3789cfcecac8f8b62651d509ad60c125393cee5a15c1d73e80dac  docs/implementation-reports/pcp-ingest-v1/F0-1-parser-equivalence-real-fixture.md
++964263a22cb1dc08c87589da3d982619349e1af9e98948d0e459d8ba95c60722  docs/implementation-reports/pcp-ingest-v1/F0-1-adapter-equivalence.md
++b8f0e38b479274c888ec28772a887ceeeeeb282c981eeb1f41ccf3c5f2ddc80a  docs/implementation-reports/pcp-ingest-v1/F0-1-import-tsx-source-map.md
++217c5b45b2826b21982c3efea11c4d2eee9458f6bd2c7795807038dc353d01ad  docs/implementation-reports/pcp-ingest-v1/harness-f01b/oracle_parser.mjs
++54e252bdcdb760ad6ff479600bc16d763ea15bc66f4d1c37e7fd3ad4e0f5fb10  docs/implementation-reports/pcp-ingest-v1/harness-f01b/run_harness.ts
++400c6fe2f07d31143ef75ef441f614eab04a095383cb1a561b3b98122a0771c9  docs/implementation-reports/pcp-ingest-v1/harness-f01b/result.aggregate.json
+--- /dev/null	2026-07-22 13:38:36.541474504 +0000
++++ docs/implementation-reports/pcp-ingest-v1/harness-f01b/oracle_parser.mjs	2026-07-22 14:15:41.851148110 +0000
+@@ -0,0 +1,107 @@
++// F0.1-B — Oráculo do parser: réplica VERBATIM da lógica de
++// src/routes/_authenticated/import.tsx (linhas 31-99 e 172-217).
++// Uso: importado por run_harness.mjs. Não faz I/O de disco nem rede.
++// Não é importado pelo runtime de produção.
++import * as XLSX from "xlsx";
++
++export const HEADER_MAP = {
++  data_cadastro: ["data cadastro", "data de cadastro", "datacadastro"],
++  tecnico: ["técnico", "tecnico"],
++  wo: ["wo", "work order", "ordem", "ordem de servico"],
++  os: ["os", "ordem de serviço", "service order"],
++  contrato: ["contrato", "contract", "numero contrato", "número do contrato"],
++  cod: ["cod"],
++  endereco: ["endereço", "endereco", "destino", "endereço destino"],
++  numero: ["numero", "número", "nro"],
++  complemento: ["complemento"],
++  bairro: ["bairro"],
++  cidade: ["cidade", "municipio", "localidade", "cidade destino", "município"],
++  uf: ["uf", "estado"],
++  cep: ["cep"],
++  inicio: ["início", "inicio", "hora inicio", "start"],
++  fim: ["fim", "hora fim", "end"],
++  tipo_os: ["tipo os", "tipo de os", "tipo", "tipo servico", "tipo de serviço", "tipo de servico", "tipo_os"],
++};
++
++function normalizeHeader(h) {
++  return h.toString().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
++}
++
++function buildHeaderIndex(headers) {
++  const normalized = headers.map(normalizeHeader);
++  const out = {};
++  for (const key of Object.keys(HEADER_MAP)) {
++    const aliases = HEADER_MAP[key].map(normalizeHeader);
++    const idx = normalized.findIndex((h) => aliases.includes(h));
++    out[key] = idx === -1 ? null : idx;
++  }
++  return out;
++}
++
++function excelSerialToDate(serial) {
++  const ms = Math.round((serial - 25569) * 86400 * 1000);
++  const d = new Date(ms);
++  const y = d.getUTCFullYear();
++  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
++  const day = String(d.getUTCDate()).padStart(2, "0");
++  return `${y}-${m}-${day}`;
++}
++
++function excelFractionToTime(fraction) {
++  const totalSec = Math.round(fraction * 86400);
++  const h = Math.floor(totalSec / 3600);
++  const m = Math.floor((totalSec % 3600) / 60);
++  const s = totalSec % 60;
++  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
++}
++
++function cellToString(v, kind) {
++  if (v === null || v === undefined || v === "") return null;
++  if (typeof v === "number") {
++    if (kind === "date") return excelSerialToDate(v);
++    if (kind === "time") {
++      const frac = v - Math.floor(v);
++      return excelFractionToTime(frac >= 0 ? frac : v);
++    }
++    return String(v);
++  }
++  return String(v).trim();
++}
++
++export function parseOracle(input) {
++  const wb = XLSX.read(input, { type: "array", cellDates: false });
++  const sheetName = wb.SheetNames[0];
++  const sheet = wb.Sheets[sheetName];
++  const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: null });
++  if (aoa.length < 2) return { ok: false, error: "empty_sheet" };
++  const headers = aoa[0].map((h) => (h ?? "").toString());
++  const idx = buildHeaderIndex(headers);
++  const missing = Object.keys(idx).filter(
++    (k) => idx[k] === null && k !== "os" && k !== "wo" && k !== "contrato" && k !== "uf" && k !== "tipo_os",
++  );
++  if (missing.length > 0) return { ok: false, error: "missing_headers", missing };
++  const rows = [];
++  for (let i = 1; i < aoa.length; i++) {
++    const r = aoa[i];
++    if (!r || r.every((c) => c === null || c === "")) continue;
++    rows.push({
++      data_cadastro: cellToString(idx.data_cadastro != null ? r[idx.data_cadastro] : null, "date"),
++      tecnico: cellToString(idx.tecnico != null ? r[idx.tecnico] : null, "text"),
++      wo: cellToString(idx.wo != null ? r[idx.wo] : null, "text"),
++      os: cellToString(idx.os != null ? r[idx.os] : null, "text"),
++      contrato: cellToString(idx.contrato != null ? r[idx.contrato] : null, "text"),
++      cod: cellToString(idx.cod != null ? r[idx.cod] : null, "text"),
++      endereco: cellToString(idx.endereco != null ? r[idx.endereco] : null, "text"),
++      numero: cellToString(idx.numero != null ? r[idx.numero] : null, "text"),
++      complemento: cellToString(idx.complemento != null ? r[idx.complemento] : null, "text"),
++      bairro: cellToString(idx.bairro != null ? r[idx.bairro] : null, "text"),
++      cidade: cellToString(idx.cidade != null ? r[idx.cidade] : null, "text"),
++      uf: cellToString(idx.uf != null ? r[idx.uf] : null, "text"),
++      cep: cellToString(idx.cep != null ? r[idx.cep] : null, "text"),
++      inicio: cellToString(idx.inicio != null ? r[idx.inicio] : null, "time"),
++      fim: cellToString(idx.fim != null ? r[idx.fim] : null, "time"),
++      tipo_os: cellToString(idx.tipo_os != null ? r[idx.tipo_os] : null, "text"),
++    });
++  }
++  return { ok: true, rows, sheetName, totalDataRows: aoa.length - 1 };
++}
+--- /dev/null	2026-07-22 13:38:36.541474504 +0000
++++ docs/implementation-reports/pcp-ingest-v1/harness-f01b/run_harness.ts	2026-07-22 14:15:41.851249728 +0000
+@@ -0,0 +1,99 @@
++// F0.1-B — Harness de comparação parser + adaptador.
++// - Executa parser oráculo (import.tsx) e parser compartilhado sobre os MESMOS bytes.
++// - Aplica adaptConnectRows em ambas as saídas.
++// - NÃO chama runImportPipeline, não acessa banco, não cria import_batches,
++//   não insere technicians ou raw_attendances.
++// - Emite APENAS agregados no stdout (sem valores individuais de células).
++import { readFileSync } from "node:fs";
++import { parseOracle } from "./oracle_parser.mjs";
++import { parseConnectXlsx } from "../../../../src/lib/import/parse-connect-xlsx.ts";
++import { adaptConnectRows } from "../../../../src/lib/import/adapters/connect.ts";
++
++const FIXTURE = process.argv[2];
++if (!FIXTURE) { console.error("uso: run_harness.ts <fixture.xlsx>"); process.exit(2); }
++
++const bytes = readFileSync(FIXTURE);
++const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
++
++const A = parseOracle(ab);
++const B = parseConnectXlsx(ab);
++if (!A.ok || !B.ok) { console.error("parser fail", { A, B }); process.exit(3); }
++
++// 1) Reconfirmação campo-a-campo (deve permanecer 0 diferenças)
++const FIELDS = Object.keys(A.rows[0]);
++let rawDiffs = 0, comparisons = 0;
++if (A.rows.length !== B.rows.length) rawDiffs++;
++const n = Math.min(A.rows.length, B.rows.length);
++for (let i = 0; i < n; i++) for (const f of FIELDS) { comparisons++; if (A.rows[i][f] !== B.rows[i][f]) rawDiffs++; }
++
++// 2) Adaptador sobre A e B
++const RA = await adaptConnectRows(A.rows);
++const RB = await adaptConnectRows(B.rows);
++
++// 3) Comparação estrutural das saídas do adaptador
++function agg(r) {
++  const reasonsTotal = r.totalRows - r.prepared.length;
++  const ufFallback = r.warnings.find((w) => /UF ausente/.test(w));
++  return {
++    totalRows: r.totalRows,
++    prepared: r.prepared.length,
++    invalidCodDiscarded: r.invalidCodDiscarded,
++    invalidRowsDiscarded: r.invalidRowsDiscarded,
++    rejectedTotal: reasonsTotal,
++    warningsCount: r.warnings.length,
++    ufFallbackWarning: ufFallback ?? null,
++    hashes: r.prepared.map((p) => p.attendance_hash),
++  };
++}
++const aA = agg(RA), aB = agg(RB);
++
++// 4) Diff campo-a-campo entre NormalizedAttendance[] de A e B
++const NFIELDS = Object.keys(RA.prepared[0] ?? {});
++let adaptDiffs = 0, adaptComparisons = 0;
++const na = Math.min(RA.prepared.length, RB.prepared.length);
++if (RA.prepared.length !== RB.prepared.length) adaptDiffs++;
++for (let i = 0; i < na; i++) for (const f of NFIELDS) { adaptComparisons++; if (RA.prepared[i][f] !== RB.prepared[i][f]) adaptDiffs++; }
++
++// 5) Comparação de hashes (ordem preservada)
++let hashDiffs = 0;
++for (let i = 0; i < na; i++) if (aA.hashes[i] !== aB.hashes[i]) hashDiffs++;
++
++// 6) Contagens agregadas por campo normalizado (não-nulo)
++function nonNullCounts(rows) {
++  const c = {};
++  for (const f of NFIELDS) c[f] = 0;
++  for (const r of rows) for (const f of NFIELDS) if (r[f] !== null && r[f] !== undefined && r[f] !== "") c[f]++;
++  return c;
++}
++
++// 7) Fallback UF (PA) e split numero-bairro — contagens agregadas em RA
++let ufIsPA = 0, splitApplied = 0, codDiscardedSample = RA.invalidCodDiscarded;
++for (const r of RA.prepared) {
++  if (r.uf === "PA") ufIsPA++;
++  if ((r.number_raw ?? "").includes("-")) splitApplied++;
++}
++
++const out = {
++  parser: {
++    A_rows: A.rows.length, B_rows: B.rows.length,
++    comparisons, rawDiffs, equal: rawDiffs === 0,
++    sheetName: A.sheetName, totalDataRows: A.totalDataRows,
++  },
++  adapter: {
++    A: aA, B: aB,
++    adaptComparisons, adaptDiffs, hashDiffs,
++    equal: adaptDiffs === 0 && hashDiffs === 0 &&
++      aA.totalRows === aB.totalRows && aA.prepared === aB.prepared &&
++      aA.invalidCodDiscarded === aB.invalidCodDiscarded &&
++      aA.invalidRowsDiscarded === aB.invalidRowsDiscarded &&
++      aA.warningsCount === aB.warningsCount &&
++      aA.ufFallbackWarning === aB.ufFallbackWarning,
++  },
++  aggregates_from_A: {
++    nonNullCountsNormalized: nonNullCounts(RA.prepared),
++    ufFallback_PA_count: ufIsPA,
++    numeroSplitApplied: splitApplied,
++    invalidCodDiscarded: codDiscardedSample,
++  },
++};
++console.log(JSON.stringify(out, null, 2));
+--- /dev/null	2026-07-22 13:38:36.541474504 +0000
++++ docs/implementation-reports/pcp-ingest-v1/harness-f01b/result.aggregate.json	2026-07-22 14:16:57.725918697 +0000
+@@ -0,0 +1,110 @@
++{
++  "parser": {
++    "A_rows": 352,
++    "B_rows": 352,
++    "comparisons": 5632,
++    "rawDiffs": 0,
++    "equal": true,
++    "sheetName": "Sheet1",
++    "totalDataRows": 353
++  },
++  "adapter": {
++    "A": {
++      "totalRows": 352,
++      "prepared": 20,
++      "invalidCodDiscarded": 332,
++      "invalidRowsDiscarded": 0,
++      "rejectedTotal": 332,
++      "warningsCount": 1,
++      "ufFallbackWarning": "UF ausente em 20 linha(s): usando PA como padrão.",
++      "hashes": [
++        "3b0105baf9bfb2665e0bdf9be9879415c93820b344276ef073ed3168069c4e10",
++        "fb46993b9dca504e8852e62528be88161d455bb6d01dd5a99b88fca870593f07",
++        "2eca72cc5ea091385a46457cd21db587db14247007e85e63198748f584f30ab5",
++        "b7149ce0bafd9c2dae74fa0a67addc3a7d52a417b37133027bb030e0777f3442",
++        "1af3593e808364b156aa32ec86ecfef4d02a650aeb72c6d872048339a3017048",
++        "8f5c27f81d22fb6f6f1da0a84e9c28b3ee0f2481ad1c58701a8a878617dc70f6",
++        "ed1547b31129014e4f25fe3e8ca33589df585c653d110b904602807ea2884376",
++        "a0d5d03553ff2d2278c05c858cf900fd7a6671d7f2913747624f918ef768de92",
++        "1506b45e7aa56606d1dbd1c390170a1f0772c59b2e52e428dce418826d0b8aab",
++        "fd97df1cac76a6fe7bdbbc96bfc93f094caac059e96b8833e8e63b77e0e3e61e",
++        "63867299e5775a10acb14b01e0aa955379b9fd9927bd7e28747c224d7108f548",
++        "16f5f27d11e4905404f1d3fedb12592db73b8c9b290763d5fc5536d7a7d370bc",
++        "bd9a1917d3c6b1b5149228684abf4592dfb97cabe96df82e9c7e40fc1ed7aad5",
++        "33457e97f1111ffe80d1b27dc9ec38bce21f2c0332511a7a6a7e802a649ad40a",
++        "7c84692af230d86807f1672298dfe96c5152723d4e0980a37ba738dadd592ba0",
++        "37a67a56456ef26eb7c072889dfd7df7700332322c74d0b8ec0849118d3d2cbb",
++        "d5bcf08c6c443fac18a4157307f16d34286072ec4d14bfe0e869788ef5e0a962",
++        "4dbdda30887b646e0227f27dd97125d78f4797aee244fd97831f7d9aebc3ae61",
++        "9f73159ce9518cace45b51a2966b1103c573543487960bb0f01899b9eb84e987",
++        "c59372ccd5e75089706ff7014f395415b4bc4cefc7d8105bede081d63bbdd80b"
++      ]
++    },
++    "B": {
++      "totalRows": 352,
++      "prepared": 20,
++      "invalidCodDiscarded": 332,
++      "invalidRowsDiscarded": 0,
++      "rejectedTotal": 332,
++      "warningsCount": 1,
++      "ufFallbackWarning": "UF ausente em 20 linha(s): usando PA como padrão.",
++      "hashes": [
++        "3b0105baf9bfb2665e0bdf9be9879415c93820b344276ef073ed3168069c4e10",
++        "fb46993b9dca504e8852e62528be88161d455bb6d01dd5a99b88fca870593f07",
++        "2eca72cc5ea091385a46457cd21db587db14247007e85e63198748f584f30ab5",
++        "b7149ce0bafd9c2dae74fa0a67addc3a7d52a417b37133027bb030e0777f3442",
++        "1af3593e808364b156aa32ec86ecfef4d02a650aeb72c6d872048339a3017048",
++        "8f5c27f81d22fb6f6f1da0a84e9c28b3ee0f2481ad1c58701a8a878617dc70f6",
++        "ed1547b31129014e4f25fe3e8ca33589df585c653d110b904602807ea2884376",
++        "a0d5d03553ff2d2278c05c858cf900fd7a6671d7f2913747624f918ef768de92",
++        "1506b45e7aa56606d1dbd1c390170a1f0772c59b2e52e428dce418826d0b8aab",
++        "fd97df1cac76a6fe7bdbbc96bfc93f094caac059e96b8833e8e63b77e0e3e61e",
++        "63867299e5775a10acb14b01e0aa955379b9fd9927bd7e28747c224d7108f548",
++        "16f5f27d11e4905404f1d3fedb12592db73b8c9b290763d5fc5536d7a7d370bc",
++        "bd9a1917d3c6b1b5149228684abf4592dfb97cabe96df82e9c7e40fc1ed7aad5",
++        "33457e97f1111ffe80d1b27dc9ec38bce21f2c0332511a7a6a7e802a649ad40a",
++        "7c84692af230d86807f1672298dfe96c5152723d4e0980a37ba738dadd592ba0",
++        "37a67a56456ef26eb7c072889dfd7df7700332322c74d0b8ec0849118d3d2cbb",
++        "d5bcf08c6c443fac18a4157307f16d34286072ec4d14bfe0e869788ef5e0a962",
++        "4dbdda30887b646e0227f27dd97125d78f4797aee244fd97831f7d9aebc3ae61",
++        "9f73159ce9518cace45b51a2966b1103c573543487960bb0f01899b9eb84e987",
++        "c59372ccd5e75089706ff7014f395415b4bc4cefc7d8105bede081d63bbdd80b"
++      ]
++    },
++    "adaptComparisons": 480,
++    "adaptDiffs": 0,
++    "hashDiffs": 0,
++    "equal": true
++  },
++  "aggregates_from_A": {
++    "nonNullCountsNormalized": {
++      "registration_date": 20,
++      "technician_name_original": 20,
++      "normalized_technician": 20,
++      "work_order": 20,
++      "service_order": 20,
++      "contract_number": 20,
++      "cod": 20,
++      "destination_address": 20,
++      "normalized_address": 20,
++      "numero": 20,
++      "complemento": 8,
++      "bairro": 20,
++      "cidade": 20,
++      "uf": 20,
++      "cep": 20,
++      "start_time": 20,
++      "end_time": 20,
++      "attendance_hash": 20,
++      "street_name": 20,
++      "number_raw": 20,
++      "house_number": 20,
++      "neighborhood": 20,
++      "full_geocode_address": 20,
++      "tipo_os_raw": 15
++    },
++    "ufFallback_PA_count": 20,
++    "numeroSplitApplied": 20,
++    "invalidCodDiscarded": 332
++  }
++}
