@@ -1019,19 +1019,27 @@ uma** linha em `public.data_sources` com `code='connect'` e
     -- insere automaticamente user_profiles(role=supervisor,
     -- status=pending).
     -- id é obtido via gen_random_uuid() e guardado em GUC LOCAL.
+    -- O e-mail é derivado do próprio UUID (sem hífens) para
+    -- garantir unicidade por execução — evita colisão com
+    -- execução concorrente e dependência de estado residual.
+    -- Toda a limpeza permanece no ROLLBACK externo único.
     DO $mkusr$
-    DECLARE v_uid uuid := gen_random_uuid();
+    DECLARE
+      v_uid   uuid := gen_random_uuid();
+      v_email text := format('pcp-manual-t28-%s@example.invalid',
+                             replace(v_uid::text, '-', ''));
     BEGIN
       INSERT INTO auth.users (id, email, is_sso_user, is_anonymous,
                               aud, role, raw_app_meta_data,
                               raw_user_meta_data)
       VALUES (v_uid,
-              'pcp-manual-t28@example.invalid',
+              v_email,
               false, false, 'authenticated', 'authenticated',
               '{}'::jsonb,
               jsonb_build_object('full_name','PCP T28 Fixture'));
       PERFORM set_config('pcp.t28.uid', v_uid::text, true);
     END $mkusr$;
+
 
  7) -- Fail-fast: o trigger criou EXATAMENTE uma linha em
     -- user_profiles para o auth_user_id sintético; guarda o
