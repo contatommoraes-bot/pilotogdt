@@ -282,15 +282,13 @@ CREATE TABLE public.pcp_ingestion_attempts (
     (integrity_cause IS NOT NULL AND integrity_facts IS NOT NULL
       AND integrity_detected_at IS NOT NULL)
   ),
-  -- Item 4 (B.1): integrity_cause enum não permite valor vazio; esta
-  -- constraint documenta a invariante explicitamente para inspeção
-  -- estática ("nenhuma string vazia ou desconhecida chega ao enum").
+  -- Item 4 (B.2): constraint apenas garante que o cast enum jamais
+  -- represente string vazia. A whitelist de valores textuais é
+  -- validada em pcp_finalize antes do cast; aqui apenas defendemos
+  -- a coluna contra valores degenerados sem duplicar o enum.
   CONSTRAINT pcp_attempts_integrity_cause_nonempty_chk CHECK (
     integrity_cause IS NULL
-    OR integrity_cause IN (
-      'sha_mismatch','size_mismatch','object_missing',
-      'object_path_conflict','unknown'
-    )
+    OR integrity_cause::text <> ''
   ),
   CONSTRAINT pcp_attempts_integrity_terminal_chk CHECK (
     integrity_cause IS NULL
