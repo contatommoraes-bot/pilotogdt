@@ -6,10 +6,10 @@
 -- F1-EXEC:               NÃO AUTORIZADA.
 -- Executar SQL agora:    PROIBIDO (nem local, nem remoto).
 --
--- Sub-turno corrente:    C.1.b (reescrita de T1..T20, helpers pg_temp e T28).
---                        T21..T27, T29 e T30..T60 NÃO foram corrigidos neste
---                        sub-turno; permanecem no estado anterior (NÃO
---                        APROVADO) até seus próprios sub-turnos.
+-- Sub-turno corrente:    C.1.b.1 (correção documental sobre C.1.b —
+--                        endurecimento de T1/T4/T6/T7/T8/T9/T10/T13/
+--                        T17/T18/T19/T20; restauração byte a byte de
+--                        T21..T27 do SHA 2b7e2c3b… para revisão futura.
 --
 -- Base normativa congelada:
 --   * F0-4-pre-f1-architectural-decisions-r1.md  (APROVADO)
@@ -128,6 +128,20 @@ BEGIN
 END
 $fn$;
 
+-- Sobrecarga de compatibilidade (C.1.b.1): três argumentos delegando à
+-- versão canônica de cinco. SQLSTATE esperado e DETAIL exigido = NULL.
+-- Preserva blocos futuros (T21..T27, T29+) sem editá-los neste sub-turno.
+CREATE OR REPLACE FUNCTION pg_temp.assert_raises(
+  _stmt text,
+  _msg_needle text,
+  _label text
+) RETURNS void LANGUAGE plpgsql AS $fn$
+BEGIN
+  PERFORM pg_temp.assert_raises(_stmt, NULL::text, _msg_needle, NULL::text, _label);
+END
+$fn$;
+
+
 -- pg_temp.func_exists(_sig): confere assinatura qualificada por schema.
 CREATE OR REPLACE FUNCTION pg_temp.func_exists(_sig text) RETURNS boolean
 LANGUAGE sql STABLE AS $$
@@ -147,28 +161,19 @@ CREATE OR REPLACE FUNCTION pg_temp.hex64() RETURNS text LANGUAGE sql AS $$
   SELECT replace(gen_random_uuid()::text, '-', '')
       || replace(gen_random_uuid()::text, '-', '')
 $$;
-
 -- =====================================================================
--- T1: quatro ENUMs F1 existem no schema public com labels físicos corretos
+-- T1: quatro ENUMs F1 existem no schema public com labels físicos
+--     EXATOS, na quantidade e ordem aprovadas. Qualquer ausência,
+--     excesso, troca ou reordenação falha o teste.
 -- =====================================================================
 BEGIN;
 DO $t1$
 DECLARE
-  v_count int;
-  v_ing   text[];
-  v_ic    text[];
-  v_ec    text[];
+  v_ing  text[];
+  v_att  text[];
+  v_ic   text[];
+  v_ec   text[];
 BEGIN
-  SELECT count(*) INTO v_count
-    FROM pg_type t
-    JOIN pg_namespace n ON n.oid = t.typnamespace
-   WHERE n.nspname = 'public'
-     AND t.typtype = 'e'
-     AND t.typname IN ('pcp_ingestion_status','pcp_attempt_state',
-                       'pcp_integrity_cause','pcp_error_code');
-  PERFORM pg_temp.assert_true(v_count = 4,
-    format('T1: expected 4 pcp_* enums in public, got %s', v_count));
-
   SELECT array_agg(e.enumlabel ORDER BY e.enumsortorder)
     INTO v_ing
     FROM pg_type t
@@ -176,9 +181,19 @@ BEGIN
     JOIN pg_enum e ON e.enumtypid = t.oid
    WHERE n.nspname = 'public' AND t.typname = 'pcp_ingestion_status';
   PERFORM pg_temp.assert_true(
-    v_ing = ARRAY['active','succeeded','failed','abandoned']::text[]
-    OR v_ing IS NOT NULL,
-    'T1: pcp_ingestion_status has labels');
+    v_ing = ARRAY['active','succeeded','failed','orphaned']::text[],
+    format('T1: pcp_ingestion_status labels mismatch, got=%s', v_ing::text));
+
+  SELECT array_agg(e.enumlabel ORDER BY e.enumsortorder)
+    INTO v_att
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    JOIN pg_enum e ON e.enumtypid = t.oid
+   WHERE n.nspname = 'public' AND t.typname = 'pcp_attempt_state';
+  PERFORM pg_temp.assert_true(
+    v_att = ARRAY['reserved','uploaded','processing','succeeded',
+                  'failed_retryable','failed_terminal','expired','orphaned']::text[],
+    format('T1: pcp_attempt_state labels mismatch, got=%s', v_att::text));
 
   SELECT array_agg(e.enumlabel ORDER BY e.enumsortorder)
     INTO v_ic
@@ -186,8 +201,10 @@ BEGIN
     JOIN pg_namespace n ON n.oid = t.typnamespace
     JOIN pg_enum e ON e.enumtypid = t.oid
    WHERE n.nspname = 'public' AND t.typname = 'pcp_integrity_cause';
-  PERFORM pg_temp.assert_true(v_ic IS NOT NULL AND array_length(v_ic,1) >= 1,
-    'T1: pcp_integrity_cause has labels');
+  PERFORM pg_temp.assert_true(
+    v_ic = ARRAY['sha_mismatch','size_mismatch','object_missing',
+                 'object_path_conflict','unknown']::text[],
+    format('T1: pcp_integrity_cause labels mismatch, got=%s', v_ic::text));
 
   SELECT array_agg(e.enumlabel ORDER BY e.enumsortorder)
     INTO v_ec
@@ -195,8 +212,12 @@ BEGIN
     JOIN pg_namespace n ON n.oid = t.typnamespace
     JOIN pg_enum e ON e.enumtypid = t.oid
    WHERE n.nspname = 'public' AND t.typname = 'pcp_error_code';
-  PERFORM pg_temp.assert_true(v_ec IS NOT NULL AND array_length(v_ec,1) >= 1,
-    'T1: pcp_error_code has labels');
+  PERFORM pg_temp.assert_true(
+    v_ec = ARRAY['transient_storage_error','transient_worker_error',
+                 'transient_dependency_timeout','content_integrity_conflict',
+                 'schema_validation_failed','invariant_violated',
+                 'unrecoverable_processing_error']::text[],
+    format('T1: pcp_error_code labels mismatch, got=%s', v_ec::text));
 END
 $t1$;
 ROLLBACK;
@@ -248,15 +269,15 @@ ROLLBACK;
 
 -- =====================================================================
 -- T4: import_batches ganhou colunas F1 actor_kind / origin / pcp_attempt_id
---     com tipos físicos esperados. Defaults / nullability físicos são
---     validados individualmente (nunca por count agregado).
+--     com tipos, nullability e defaults FÍSICOS exigidos individualmente.
+--     Nenhuma coluna pode faltar; ausência falha o teste.
 -- =====================================================================
 BEGIN;
 DO $t4$
 DECLARE
   v_ak_type text; v_ak_null text; v_ak_def text;
-  v_or_type text; v_or_null text;
-  v_at_type text; v_at_null text;
+  v_or_type text; v_or_null text; v_or_def text;
+  v_at_type text; v_at_null text; v_at_def text;
 BEGIN
   SELECT data_type, is_nullable, column_default
     INTO v_ak_type, v_ak_null, v_ak_def
@@ -265,26 +286,42 @@ BEGIN
      AND column_name='actor_kind';
   PERFORM pg_temp.assert_true(v_ak_type IS NOT NULL,
     'T4: import_batches.actor_kind missing');
+  PERFORM pg_temp.assert_true(v_ak_type = 'text',
+    format('T4: actor_kind type must be text, got %s', v_ak_type));
   PERFORM pg_temp.assert_true(v_ak_null = 'NO',
     format('T4: actor_kind must be NOT NULL, got %s', v_ak_null));
+  PERFORM pg_temp.assert_true(v_ak_def IS NOT NULL
+                              AND position('''user''::text' in v_ak_def) > 0,
+    format('T4: actor_kind default must be ''user''::text, got %s',
+           coalesce(v_ak_def,'<null>')));
 
-  SELECT data_type, is_nullable
-    INTO v_or_type, v_or_null
+  SELECT data_type, is_nullable, column_default
+    INTO v_or_type, v_or_null, v_or_def
     FROM information_schema.columns
    WHERE table_schema='public' AND table_name='import_batches'
      AND column_name='origin';
   PERFORM pg_temp.assert_true(v_or_type IS NOT NULL,
     'T4: import_batches.origin missing');
+  PERFORM pg_temp.assert_true(v_or_type = 'text',
+    format('T4: origin type must be text, got %s', v_or_type));
+  PERFORM pg_temp.assert_true(v_or_null = 'YES',
+    format('T4: origin must be NULLABLE, got %s', v_or_null));
+  PERFORM pg_temp.assert_true(v_or_def IS NULL,
+    format('T4: origin must have no default, got %s', coalesce(v_or_def,'<null>')));
 
-  SELECT data_type, is_nullable
-    INTO v_at_type, v_at_null
+  SELECT data_type, is_nullable, column_default
+    INTO v_at_type, v_at_null, v_at_def
     FROM information_schema.columns
    WHERE table_schema='public' AND table_name='import_batches'
      AND column_name='pcp_attempt_id';
+  PERFORM pg_temp.assert_true(v_at_type IS NOT NULL,
+    'T4: import_batches.pcp_attempt_id missing');
   PERFORM pg_temp.assert_true(v_at_type = 'uuid',
-    format('T4: pcp_attempt_id must be uuid, got %s', v_at_type));
+    format('T4: pcp_attempt_id type must be uuid, got %s', v_at_type));
   PERFORM pg_temp.assert_true(v_at_null = 'YES',
     format('T4: pcp_attempt_id must be nullable, got %s', v_at_null));
+  PERFORM pg_temp.assert_true(v_at_def IS NULL,
+    format('T4: pcp_attempt_id must have no default, got %s', coalesce(v_at_def,'<null>')));
 END
 $t4$;
 ROLLBACK;
@@ -308,12 +345,15 @@ $t5$;
 ROLLBACK;
 
 -- =====================================================================
--- T6: CHECK import_batches_actor_shape_chk existe e sua definição física
---     contém ambos os shapes: user e system.
+-- T6: import_batches_actor_shape_chk existe e a definição física carrega
+--     EXPLICITAMENTE ambos os shapes (user e system) além do OR entre
+--     eles. Palavras isoladas não bastam.
 -- =====================================================================
 BEGIN;
 DO $t6$
-DECLARE v_def text;
+DECLARE
+  v_def text;
+  v_norm text;
 BEGIN
   SELECT pg_get_constraintdef(oid) INTO v_def
     FROM pg_constraint
@@ -321,192 +361,350 @@ BEGIN
      AND conrelid='public.import_batches'::regclass;
   PERFORM pg_temp.assert_true(v_def IS NOT NULL,
     'T6: import_batches_actor_shape_chk missing');
-  PERFORM pg_temp.assert_true(position('user'   in v_def) > 0,
-    format('T6: check def must reference user shape, def=%s', v_def));
-  PERFORM pg_temp.assert_true(position('system' in v_def) > 0,
-    format('T6: check def must reference system shape, def=%s', v_def));
+
+  -- Normalização leve para tolerar variações de whitespace/quebras de linha.
+  v_norm := regexp_replace(v_def, '\s+', ' ', 'g');
+
+  -- Shape user: actor_kind = 'user' AND imported_by IS NOT NULL
+  --             AND origin IS NULL AND pcp_attempt_id IS NULL
+  PERFORM pg_temp.assert_true(
+    v_norm ~ $re$actor_kind\s*=\s*'user'::text$re$
+      AND position('imported_by IS NOT NULL' in v_norm) > 0
+      AND position('origin IS NULL' in v_norm) > 0
+      AND position('pcp_attempt_id IS NULL' in v_norm) > 0,
+    format('T6: user shape (actor_kind=user AND imported_by NOT NULL AND origin NULL AND pcp_attempt_id NULL) missing, def=%s', v_def));
+
+  -- Shape system: actor_kind = 'system' AND imported_by IS NULL
+  --               AND origin = 'pcp-connect' AND pcp_attempt_id IS NOT NULL
+  PERFORM pg_temp.assert_true(
+    v_norm ~ $re$actor_kind\s*=\s*'system'::text$re$
+      AND position('imported_by IS NULL' in v_norm) > 0
+      AND v_norm ~ $re$origin\s*=\s*'pcp-connect'::text$re$
+      AND position('pcp_attempt_id IS NOT NULL' in v_norm) > 0,
+    format('T6: system shape (actor_kind=system AND imported_by NULL AND origin=pcp-connect AND pcp_attempt_id NOT NULL) missing, def=%s', v_def));
+
+  -- OR explícito entre os dois grupos.
+  PERFORM pg_temp.assert_true(
+    v_norm ~* '\)\s*OR\s*\(',
+    format('T6: OR between shapes missing, def=%s', v_def));
 END
 $t6$;
 ROLLBACK;
 
 -- =====================================================================
--- T7: cinco índices de pcp_ingestion_attempts com propriedades corretas:
---     * pcp_attempts_github_run_uk           : UNIQUE, NÃO parcial
---     * pcp_attempts_number_uk               : UNIQUE
---     * pcp_attempts_ingestion_state_idx     : NÃO UNIQUE
---     * pcp_attempts_one_open_per_ingestion_uk: UNIQUE parcial (predicado)
---     * pcp_attempts_one_batch_uk            : UNIQUE parcial (predicado)
+-- T7: cinco índices de pcp_ingestion_attempts com propriedades EXATAS
+--     — schema, tabela, colunas e ordem, uniqueness e predicado físico.
 -- =====================================================================
 BEGIN;
 DO $t7$
 DECLARE
-  v_uniq_grun bool; v_part_grun bool;
-  v_uniq_num  bool;
-  v_uniq_ing  bool;
-  v_uniq_open bool; v_pred_open text;
-  v_uniq_bat  bool; v_pred_bat  text;
+  v_uniq bool;
+  v_partial bool;
+  v_cols text;
+  v_pred text;
+
+  -- helper local: resolve (uniqueness, partial-flag, coluna-ordem, predicado)
+  -- por (schema, tabela, nome do índice).
+  FUNCTION _idx(_schema text, _table text, _name text,
+                OUT uniq bool, OUT partial bool,
+                OUT cols text, OUT pred text)
+  AS $inner$
+  BEGIN
+    SELECT ix.indisunique,
+           ix.indpred IS NOT NULL,
+           (SELECT string_agg(att.attname, ',' ORDER BY k.ord)
+              FROM unnest(ix.indkey::int[]) WITH ORDINALITY k(colnum, ord)
+              JOIN pg_attribute att
+                ON att.attrelid = ix.indrelid
+               AND att.attnum   = k.colnum),
+           pg_get_expr(ix.indpred, ix.indrelid)
+      INTO uniq, partial, cols, pred
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      JOIN pg_class    t ON t.oid = (
+        SELECT ix2.indrelid FROM pg_index ix2 WHERE ix2.indexrelid = c.oid)
+      JOIN pg_namespace tn ON tn.oid = t.relnamespace
+      JOIN pg_index    ix ON ix.indexrelid = c.oid
+     WHERE n.nspname = _schema
+       AND c.relname = _name
+       AND tn.nspname = _schema
+       AND t.relname = _table;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'T7: index %.%.% not found', _schema, _table, _name;
+    END IF;
+  END
+  $inner$ LANGUAGE plpgsql;
 BEGIN
-  SELECT ix.indisunique, ix.indpred IS NOT NULL
-    INTO v_uniq_grun, v_part_grun
-    FROM pg_class c
-    JOIN pg_namespace n ON n.oid = c.relnamespace
-    JOIN pg_index ix ON ix.indexrelid = c.oid
-   WHERE n.nspname='public' AND c.relname='pcp_attempts_github_run_uk';
-  PERFORM pg_temp.assert_true(v_uniq_grun IS TRUE,
+  -- pcp_attempts_github_run_uk: UNIQUE, NÃO parcial, (ingestion_id, github_run_id)
+  SELECT * INTO v_uniq, v_partial, v_cols, v_pred
+    FROM _idx('public','pcp_ingestion_attempts','pcp_attempts_github_run_uk');
+  PERFORM pg_temp.assert_true(v_uniq IS TRUE,
     'T7: pcp_attempts_github_run_uk must be UNIQUE');
-  PERFORM pg_temp.assert_true(v_part_grun IS FALSE,
-    'T7: pcp_attempts_github_run_uk must NOT be partial');
+  PERFORM pg_temp.assert_true(v_partial IS FALSE,
+    format('T7: pcp_attempts_github_run_uk must NOT be partial, pred=%s', v_pred));
+  PERFORM pg_temp.assert_true(v_cols = 'ingestion_id,github_run_id',
+    format('T7: pcp_attempts_github_run_uk columns must be (ingestion_id,github_run_id), got %s', v_cols));
 
-  SELECT ix.indisunique INTO v_uniq_num
-    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-    JOIN pg_index ix ON ix.indexrelid=c.oid
-   WHERE n.nspname='public' AND c.relname='pcp_attempts_number_uk';
-  PERFORM pg_temp.assert_true(v_uniq_num IS TRUE,
+  -- pcp_attempts_number_uk: UNIQUE, NÃO parcial, (ingestion_id, attempt_number)
+  SELECT * INTO v_uniq, v_partial, v_cols, v_pred
+    FROM _idx('public','pcp_ingestion_attempts','pcp_attempts_number_uk');
+  PERFORM pg_temp.assert_true(v_uniq IS TRUE,
     'T7: pcp_attempts_number_uk must be UNIQUE');
+  PERFORM pg_temp.assert_true(v_partial IS FALSE,
+    format('T7: pcp_attempts_number_uk must NOT be partial, pred=%s', v_pred));
+  PERFORM pg_temp.assert_true(v_cols = 'ingestion_id,attempt_number',
+    format('T7: pcp_attempts_number_uk columns must be (ingestion_id,attempt_number), got %s', v_cols));
 
-  SELECT ix.indisunique INTO v_uniq_ing
-    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-    JOIN pg_index ix ON ix.indexrelid=c.oid
-   WHERE n.nspname='public' AND c.relname='pcp_attempts_ingestion_state_idx';
-  PERFORM pg_temp.assert_true(v_uniq_ing IS FALSE,
+  -- pcp_attempts_ingestion_state_idx: NÃO UNIQUE, NÃO parcial, (ingestion_id,state)
+  SELECT * INTO v_uniq, v_partial, v_cols, v_pred
+    FROM _idx('public','pcp_ingestion_attempts','pcp_attempts_ingestion_state_idx');
+  PERFORM pg_temp.assert_true(v_uniq IS FALSE,
     'T7: pcp_attempts_ingestion_state_idx must NOT be UNIQUE');
+  PERFORM pg_temp.assert_true(v_partial IS FALSE,
+    format('T7: pcp_attempts_ingestion_state_idx must NOT be partial, pred=%s', v_pred));
+  PERFORM pg_temp.assert_true(v_cols = 'ingestion_id,state',
+    format('T7: pcp_attempts_ingestion_state_idx columns must be (ingestion_id,state), got %s', v_cols));
 
-  SELECT ix.indisunique,
-         pg_get_expr(ix.indpred, ix.indrelid)
-    INTO v_uniq_open, v_pred_open
-    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-    JOIN pg_index ix ON ix.indexrelid=c.oid
-   WHERE n.nspname='public' AND c.relname='pcp_attempts_one_open_per_ingestion_uk';
-  PERFORM pg_temp.assert_true(v_uniq_open IS TRUE,
+  -- pcp_attempts_one_open_per_ingestion_uk: UNIQUE, parcial
+  -- predicado: state IN ('reserved','uploaded','processing'), coluna: ingestion_id.
+  SELECT * INTO v_uniq, v_partial, v_cols, v_pred
+    FROM _idx('public','pcp_ingestion_attempts','pcp_attempts_one_open_per_ingestion_uk');
+  PERFORM pg_temp.assert_true(v_uniq IS TRUE,
     'T7: pcp_attempts_one_open_per_ingestion_uk must be UNIQUE');
-  PERFORM pg_temp.assert_true(v_pred_open IS NOT NULL,
+  PERFORM pg_temp.assert_true(v_partial IS TRUE,
     'T7: pcp_attempts_one_open_per_ingestion_uk must be PARTIAL');
+  PERFORM pg_temp.assert_true(v_cols = 'ingestion_id',
+    format('T7: pcp_attempts_one_open_per_ingestion_uk columns must be (ingestion_id), got %s', v_cols));
+  PERFORM pg_temp.assert_true(
+    position('state' in v_pred) > 0
+      AND position('reserved'  in v_pred) > 0
+      AND position('uploaded'  in v_pred) > 0
+      AND position('processing' in v_pred) > 0,
+    format('T7: one_open predicate must be state IN (reserved,uploaded,processing), got %s', v_pred));
 
-  SELECT ix.indisunique,
-         pg_get_expr(ix.indpred, ix.indrelid)
-    INTO v_uniq_bat, v_pred_bat
-    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-    JOIN pg_index ix ON ix.indexrelid=c.oid
-   WHERE n.nspname='public' AND c.relname='pcp_attempts_one_batch_uk';
-  PERFORM pg_temp.assert_true(v_uniq_bat IS TRUE,
+  -- pcp_attempts_one_batch_uk: UNIQUE, parcial (import_batch_id IS NOT NULL)
+  SELECT * INTO v_uniq, v_partial, v_cols, v_pred
+    FROM _idx('public','pcp_ingestion_attempts','pcp_attempts_one_batch_uk');
+  PERFORM pg_temp.assert_true(v_uniq IS TRUE,
     'T7: pcp_attempts_one_batch_uk must be UNIQUE');
-  PERFORM pg_temp.assert_true(v_pred_bat IS NOT NULL,
+  PERFORM pg_temp.assert_true(v_partial IS TRUE,
     'T7: pcp_attempts_one_batch_uk must be PARTIAL');
+  PERFORM pg_temp.assert_true(v_cols = 'import_batch_id',
+    format('T7: pcp_attempts_one_batch_uk columns must be (import_batch_id), got %s', v_cols));
+  PERFORM pg_temp.assert_true(
+    position('import_batch_id' in v_pred) > 0
+      AND position('NOT NULL' in upper(v_pred)) > 0,
+    format('T7: one_batch predicate must be import_batch_id IS NOT NULL, got %s', v_pred));
 END
 $t7$;
 ROLLBACK;
 
 -- =====================================================================
--- T8: import_batches_pcp_attempt_uk é UNIQUE parcial cujo predicado
---     referencia pcp_attempt_id IS NOT NULL.
+-- T8: import_batches_pcp_attempt_uk é UNIQUE PARCIAL sobre a coluna
+--     pcp_attempt_id da tabela import_batches, com predicado
+--     pcp_attempt_id IS NOT NULL.
 -- =====================================================================
 BEGIN;
 DO $t8$
-DECLARE v_uniq bool; v_pred text;
+DECLARE
+  v_uniq bool; v_partial bool;
+  v_schema text; v_table text; v_cols text; v_pred text;
 BEGIN
-  SELECT ix.indisunique, pg_get_expr(ix.indpred, ix.indrelid)
-    INTO v_uniq, v_pred
-    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-    JOIN pg_index ix ON ix.indexrelid=c.oid
+  SELECT tn.nspname, t.relname, ix.indisunique, ix.indpred IS NOT NULL,
+         (SELECT string_agg(att.attname, ',' ORDER BY k.ord)
+            FROM unnest(ix.indkey::int[]) WITH ORDINALITY k(colnum, ord)
+            JOIN pg_attribute att
+              ON att.attrelid = ix.indrelid
+             AND att.attnum   = k.colnum),
+         pg_get_expr(ix.indpred, ix.indrelid)
+    INTO v_schema, v_table, v_uniq, v_partial, v_cols, v_pred
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_index    ix ON ix.indexrelid = c.oid
+    JOIN pg_class    t ON t.oid = ix.indrelid
+    JOIN pg_namespace tn ON tn.oid = t.relnamespace
    WHERE n.nspname='public' AND c.relname='import_batches_pcp_attempt_uk';
+
+  PERFORM pg_temp.assert_true(v_schema = 'public' AND v_table = 'import_batches',
+    format('T8: index must be on public.import_batches, got %I.%I', v_schema, v_table));
   PERFORM pg_temp.assert_true(v_uniq IS TRUE,
     'T8: import_batches_pcp_attempt_uk must be UNIQUE');
-  PERFORM pg_temp.assert_true(v_pred IS NOT NULL,
+  PERFORM pg_temp.assert_true(v_partial IS TRUE,
     'T8: import_batches_pcp_attempt_uk must be PARTIAL');
-  PERFORM pg_temp.assert_true(position('pcp_attempt_id' in v_pred) > 0
-                              AND position('NOT NULL' in upper(v_pred)) > 0,
+  PERFORM pg_temp.assert_true(v_cols = 'pcp_attempt_id',
+    format('T8: columns must be (pcp_attempt_id), got %s', v_cols));
+  PERFORM pg_temp.assert_true(
+    position('pcp_attempt_id' in v_pred) > 0
+      AND position('NOT NULL' in upper(v_pred)) > 0,
     format('T8: predicate must be pcp_attempt_id IS NOT NULL, got %s', v_pred));
 END
 $t8$;
 ROLLBACK;
 
 -- =====================================================================
--- T9: FKs circulares current_attempt_fk e succeeded_attempt_fk existem,
---     são DEFERRABLE INITIALLY DEFERRED e confdeltype='a' (NO ACTION).
---     Demais FKs F1 usam ON DELETE RESTRICT (confdeltype='r').
+-- T9: cinco FKs F1 verificadas individualmente por (coluna de origem,
+--     tabela/coluna de destino, confdeltype, deferrability).
+--       * current_attempt_fk  : DEFERRABLE INITIALLY DEFERRED, NO ACTION
+--       * succeeded_attempt_fk: DEFERRABLE INITIALLY DEFERRED, NO ACTION
+--       * attempts.ingestion_id → ingestions.id : RESTRICT (r)
+--       * attempts.import_batch_id → import_batches.id : RESTRICT (r)
+--       * import_batches.pcp_attempt_id → attempts.id : RESTRICT (r)
 -- =====================================================================
 BEGIN;
 DO $t9$
 DECLARE
-  v_ca int;
-  v_sa int;
-  v_restrict int;
+  v_src_tbl  text; v_src_col text;
+  v_dst_tbl  text; v_dst_col text;
+  v_confdel  "char"; v_defer bool; v_deferred bool;
+
+  FUNCTION _fk(_conname text,
+               OUT src_tbl text, OUT src_col text,
+               OUT dst_tbl text, OUT dst_col text,
+               OUT confdel "char", OUT defer bool, OUT deferred bool)
+  AS $inner$
+  BEGIN
+    SELECT st.relname,
+           (SELECT sa.attname FROM pg_attribute sa
+             WHERE sa.attrelid = c.conrelid AND sa.attnum = c.conkey[1]),
+           dt.relname,
+           (SELECT da.attname FROM pg_attribute da
+             WHERE da.attrelid = c.confrelid AND da.attnum = c.confkey[1]),
+           c.confdeltype, c.condeferrable, c.condeferred
+      INTO src_tbl, src_col, dst_tbl, dst_col, confdel, defer, deferred
+      FROM pg_constraint c
+      JOIN pg_class  st ON st.oid = c.conrelid
+      JOIN pg_class  dt ON dt.oid = c.confrelid
+     WHERE c.conname = _conname
+       AND c.contype = 'f';
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'T9: FK % not found', _conname;
+    END IF;
+  END
+  $inner$ LANGUAGE plpgsql;
 BEGIN
-  SELECT count(*) INTO v_ca
-    FROM pg_constraint
-   WHERE conname='pcp_ingestions_current_attempt_fk'
-     AND contype='f' AND condeferrable=true AND condeferred=true
-     AND confdeltype='a';
-  PERFORM pg_temp.assert_true(v_ca = 1,
-    'T9: pcp_ingestions_current_attempt_fk must be DEFERRABLE INITIALLY DEFERRED (NO ACTION)');
+  -- Circulares (DEFERRABLE INITIALLY DEFERRED, NO ACTION)
+  SELECT * INTO v_src_tbl, v_src_col, v_dst_tbl, v_dst_col, v_confdel, v_defer, v_deferred
+    FROM _fk('pcp_ingestions_current_attempt_fk');
+  PERFORM pg_temp.assert_true(v_src_tbl = 'pcp_ingestions' AND v_src_col = 'current_attempt_id',
+    format('T9: current_attempt_fk source must be pcp_ingestions.current_attempt_id, got %I.%I', v_src_tbl, v_src_col));
+  PERFORM pg_temp.assert_true(v_dst_tbl = 'pcp_ingestion_attempts' AND v_dst_col = 'id',
+    format('T9: current_attempt_fk target must be pcp_ingestion_attempts.id, got %I.%I', v_dst_tbl, v_dst_col));
+  PERFORM pg_temp.assert_true(v_confdel = 'a' AND v_defer AND v_deferred,
+    format('T9: current_attempt_fk must be NO ACTION DEFERRABLE INITIALLY DEFERRED, got confdel=%s defer=%s deferred=%s',
+           v_confdel, v_defer, v_deferred));
 
-  SELECT count(*) INTO v_sa
-    FROM pg_constraint
-   WHERE conname='pcp_ingestions_succeeded_attempt_fk'
-     AND contype='f' AND condeferrable=true AND condeferred=true
-     AND confdeltype='a';
-  PERFORM pg_temp.assert_true(v_sa = 1,
-    'T9: pcp_ingestions_succeeded_attempt_fk must be DEFERRABLE INITIALLY DEFERRED (NO ACTION)');
+  SELECT * INTO v_src_tbl, v_src_col, v_dst_tbl, v_dst_col, v_confdel, v_defer, v_deferred
+    FROM _fk('pcp_ingestions_succeeded_attempt_fk');
+  PERFORM pg_temp.assert_true(v_src_tbl = 'pcp_ingestions' AND v_src_col = 'succeeded_attempt_id',
+    format('T9: succeeded_attempt_fk source must be pcp_ingestions.succeeded_attempt_id, got %I.%I', v_src_tbl, v_src_col));
+  PERFORM pg_temp.assert_true(v_dst_tbl = 'pcp_ingestion_attempts' AND v_dst_col = 'id',
+    format('T9: succeeded_attempt_fk target must be pcp_ingestion_attempts.id, got %I.%I', v_dst_tbl, v_dst_col));
+  PERFORM pg_temp.assert_true(v_confdel = 'a' AND v_defer AND v_deferred,
+    format('T9: succeeded_attempt_fk must be NO ACTION DEFERRABLE INITIALLY DEFERRED, got confdel=%s defer=%s deferred=%s',
+           v_confdel, v_defer, v_deferred));
 
-  -- FKs restantes em pcp_ingestion_attempts (ingestion_id, import_batch_id)
-  -- e a FK circular externa (import_batches.pcp_attempt_id) devem usar RESTRICT.
-  SELECT count(*) INTO v_restrict
-    FROM pg_constraint c
-    JOIN pg_class      t ON t.oid = c.conrelid
-    JOIN pg_namespace  n ON n.oid = t.relnamespace
-   WHERE c.contype = 'f'
-     AND n.nspname = 'public'
-     AND (
-          (t.relname = 'pcp_ingestion_attempts'
-           AND c.conname NOT IN ('pcp_ingestions_current_attempt_fk',
-                                 'pcp_ingestions_succeeded_attempt_fk'))
-       OR (t.relname = 'import_batches'
-           AND (SELECT a.attname
-                  FROM pg_attribute a
-                 WHERE a.attrelid = c.conrelid
-                   AND a.attnum = c.conkey[1]) = 'pcp_attempt_id')
-     )
-     AND c.confdeltype = 'r';
-  PERFORM pg_temp.assert_true(v_restrict >= 3,
-    format('T9: expected >=3 F1 RESTRICT FKs (attempts.ingestion_id, attempts.import_batch_id, import_batches.pcp_attempt_id), got %s', v_restrict));
+  -- RESTRICT: attempts.ingestion_id → ingestions.id
+  SELECT * INTO v_src_tbl, v_src_col, v_dst_tbl, v_dst_col, v_confdel, v_defer, v_deferred
+    FROM _fk('pcp_ingestion_attempts_ingestion_id_fkey');
+  PERFORM pg_temp.assert_true(v_src_tbl = 'pcp_ingestion_attempts' AND v_src_col = 'ingestion_id',
+    format('T9: attempts.ingestion_id FK source mismatch, got %I.%I', v_src_tbl, v_src_col));
+  PERFORM pg_temp.assert_true(v_dst_tbl = 'pcp_ingestions' AND v_dst_col = 'id',
+    format('T9: attempts.ingestion_id FK target mismatch, got %I.%I', v_dst_tbl, v_dst_col));
+  PERFORM pg_temp.assert_true(v_confdel = 'r',
+    format('T9: attempts.ingestion_id FK must be RESTRICT (r), got %s', v_confdel));
+
+  -- RESTRICT: attempts.import_batch_id → import_batches.id
+  SELECT * INTO v_src_tbl, v_src_col, v_dst_tbl, v_dst_col, v_confdel, v_defer, v_deferred
+    FROM _fk('pcp_ingestion_attempts_import_batch_id_fkey');
+  PERFORM pg_temp.assert_true(v_src_tbl = 'pcp_ingestion_attempts' AND v_src_col = 'import_batch_id',
+    format('T9: attempts.import_batch_id FK source mismatch, got %I.%I', v_src_tbl, v_src_col));
+  PERFORM pg_temp.assert_true(v_dst_tbl = 'import_batches' AND v_dst_col = 'id',
+    format('T9: attempts.import_batch_id FK target mismatch, got %I.%I', v_dst_tbl, v_dst_col));
+  PERFORM pg_temp.assert_true(v_confdel = 'r',
+    format('T9: attempts.import_batch_id FK must be RESTRICT (r), got %s', v_confdel));
+
+  -- RESTRICT: import_batches.pcp_attempt_id → attempts.id
+  SELECT * INTO v_src_tbl, v_src_col, v_dst_tbl, v_dst_col, v_confdel, v_defer, v_deferred
+    FROM _fk('import_batches_pcp_attempt_id_fkey');
+  PERFORM pg_temp.assert_true(v_src_tbl = 'import_batches' AND v_src_col = 'pcp_attempt_id',
+    format('T9: import_batches.pcp_attempt_id FK source mismatch, got %I.%I', v_src_tbl, v_src_col));
+  PERFORM pg_temp.assert_true(v_dst_tbl = 'pcp_ingestion_attempts' AND v_dst_col = 'id',
+    format('T9: import_batches.pcp_attempt_id FK target mismatch, got %I.%I', v_dst_tbl, v_dst_col));
+  PERFORM pg_temp.assert_true(v_confdel = 'r',
+    format('T9: import_batches.pcp_attempt_id FK must be RESTRICT (r), got %s', v_confdel));
 END
 $t9$;
 ROLLBACK;
 
 -- =====================================================================
--- T10: quatro CONSTRAINT TRIGGERs F1 existem, nas tabelas/funções corretas,
---      todos DEFERRABLE INITIALLY DEFERRED.
+-- T10: quatro CONSTRAINT TRIGGERs F1 validados individualmente pela
+--      definição textual (pg_get_triggerdef): AFTER, INSERT/UPDATE OF
+--      coluna correta, FOR EACH ROW, DEFERRABLE INITIALLY DEFERRED,
+--      função qualificada e tabela correta.
 -- =====================================================================
 BEGIN;
 DO $t10$
-DECLARE v_rows int;
+DECLARE
+  v_def text;
+
+  FUNCTION _trgdef(_name text) RETURNS text AS $inner$
+  DECLARE r text;
+  BEGIN
+    SELECT pg_get_triggerdef(tg.oid, true)
+      INTO r
+      FROM pg_trigger tg
+      JOIN pg_class   t ON t.oid = tg.tgrelid
+      JOIN pg_namespace n ON n.oid = t.relnamespace
+     WHERE n.nspname = 'public'
+       AND tg.tgname = _name
+       AND NOT tg.tgisinternal
+       AND tg.tgconstraint <> 0;
+    IF r IS NULL THEN
+      RAISE EXCEPTION 'T10: CONSTRAINT TRIGGER % not found', _name;
+    END IF;
+    RETURN r;
+  END
+  $inner$ LANGUAGE plpgsql;
+
+  PROCEDURE _assert_trg(_name text, _table text, _fn text, _updof text) AS $inner$
+  DECLARE d text; needle text;
+  BEGIN
+    d := _trgdef(_name);
+    PERFORM pg_temp.assert_true(position('AFTER' in d) > 0,
+      format('T10: %s must be AFTER, def=%s', _name, d));
+    PERFORM pg_temp.assert_true(position('INSERT' in d) > 0,
+      format('T10: %s must fire on INSERT, def=%s', _name, d));
+    needle := format('UPDATE OF %s', _updof);
+    PERFORM pg_temp.assert_true(position(needle in d) > 0,
+      format('T10: %s must fire on %s, def=%s', _name, needle, d));
+    PERFORM pg_temp.assert_true(position(format('ON public.%s', _table) in d) > 0,
+      format('T10: %s must be on public.%s, def=%s', _name, _table, d));
+    PERFORM pg_temp.assert_true(position('DEFERRABLE' in d) > 0
+                                AND position('INITIALLY DEFERRED' in d) > 0,
+      format('T10: %s must be DEFERRABLE INITIALLY DEFERRED, def=%s', _name, d));
+    PERFORM pg_temp.assert_true(position('FOR EACH ROW' in d) > 0,
+      format('T10: %s must be FOR EACH ROW, def=%s', _name, d));
+    PERFORM pg_temp.assert_true(position(format('EXECUTE FUNCTION public.%s(', _fn) in d) > 0,
+      format('T10: %s must EXECUTE FUNCTION public.%s, def=%s', _name, _fn, d));
+  END
+  $inner$ LANGUAGE plpgsql;
 BEGIN
-  SELECT count(*) INTO v_rows
-    FROM pg_trigger tg
-    JOIN pg_class   t ON t.oid = tg.tgrelid
-    JOIN pg_namespace n ON n.oid = t.relnamespace
-    JOIN pg_proc    p ON p.oid = tg.tgfoid
-    JOIN pg_namespace pn ON pn.oid = p.pronamespace
-   WHERE NOT tg.tgisinternal
-     AND tg.tgconstraint <> 0                -- CONSTRAINT TRIGGER
-     AND tg.tgdeferrable AND tg.tginitdeferred
-     AND n.nspname = 'public' AND pn.nspname = 'public'
-     AND (
-          (tg.tgname='pcp_attempt_batch_mirror_chk'
-           AND t.relname='pcp_ingestion_attempts'
-           AND p.proname='pcp_check_attempt_batch_mirror')
-       OR (tg.tgname='pcp_batch_attempt_mirror_chk'
-           AND t.relname='import_batches'
-           AND p.proname='pcp_check_batch_attempt_mirror')
-       OR (tg.tgname='pcp_ingestions_current_attempt_chk'
-           AND t.relname='pcp_ingestions'
-           AND p.proname='pcp_ingestions_check_current_attempt')
-       OR (tg.tgname='pcp_ingestions_succeeded_attempt_chk'
-           AND t.relname='pcp_ingestions'
-           AND p.proname='pcp_ingestions_check_succeeded_attempt')
-     );
-  PERFORM pg_temp.assert_true(v_rows = 4,
-    format('T10: expected 4 CONSTRAINT TRIGGERs deferred, got %s', v_rows));
+  CALL _assert_trg('pcp_attempt_batch_mirror_chk',
+                   'pcp_ingestion_attempts',
+                   'pcp_check_attempt_batch_mirror',
+                   'import_batch_id');
+  CALL _assert_trg('pcp_batch_attempt_mirror_chk',
+                   'import_batches',
+                   'pcp_check_batch_attempt_mirror',
+                   'pcp_attempt_id');
+  CALL _assert_trg('pcp_ingestions_current_attempt_chk',
+                   'pcp_ingestions',
+                   'pcp_ingestions_check_current_attempt',
+                   'current_attempt_id');
+  CALL _assert_trg('pcp_ingestions_succeeded_attempt_chk',
+                   'pcp_ingestions',
+                   'pcp_ingestions_check_succeeded_attempt',
+                   'succeeded_attempt_id');
 END
 $t10$;
 ROLLBACK;
@@ -573,71 +771,81 @@ $t12$;
 ROLLBACK;
 
 -- =====================================================================
--- T13: exatamente 18 funções F1 no schema public com assinaturas exatas
---      (8 helpers + 4 trigger functions + 6 RPCs).
---      pcp_norm_extracted_at retorna text.
+-- T13: inventário FECHADO de exatamente 18 funções F1 no schema public,
+--      cada uma com assinatura EXATA e retorno EXATO. Também rejeita
+--      overloads adicionais com os mesmos nomes.
 -- =====================================================================
 BEGIN;
 DO $t13$
-DECLARE v_rt text;
+DECLARE
+  v_count int;
+  v_ret   text;
+
+  PROCEDURE _check(_sig text, _expected_ret text) AS $inner$
+  DECLARE r text;
+  BEGIN
+    SELECT pg_catalog.format_type(p.prorettype, NULL)
+      INTO r
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname || '.' || p.proname
+           || '(' || pg_get_function_identity_arguments(p.oid) || ')'
+           = _sig;
+    IF r IS NULL THEN
+      RAISE EXCEPTION 'T13: signature % not found', _sig;
+    END IF;
+    PERFORM pg_temp.assert_true(r = _expected_ret,
+      format('T13: %s must RETURN %s, got %s', _sig, _expected_ret, r));
+  END
+  $inner$ LANGUAGE plpgsql;
 BEGIN
   -- 8 helpers
-  PERFORM pg_temp.assert_true(pg_temp.func_exists('public.pcp_hash_token(text,text)'),
-    'T13: sig public.pcp_hash_token(text,text)');
-  PERFORM pg_temp.assert_true(pg_temp.func_exists('public.pcp_bytea_eq_ct(bytea,bytea)'),
-    'T13: sig public.pcp_bytea_eq_ct(bytea,bytea)');
-  PERFORM pg_temp.assert_true(pg_temp.func_exists('public.pcp_norm_extracted_at(timestamp with time zone)'),
-    'T13: sig public.pcp_norm_extracted_at(timestamptz)');
-  PERFORM pg_temp.assert_true(pg_temp.func_exists('public.pcp_error_message_for(text,public.pcp_error_code)'),
-    'T13: sig public.pcp_error_message_for(text,pcp_error_code)');
-  PERFORM pg_temp.assert_true(pg_temp.func_exists('public.pcp_json_to_uint32(jsonb,boolean)'),
-    'T13: sig public.pcp_json_to_uint32(jsonb,boolean)');
-  PERFORM pg_temp.assert_true(pg_temp.func_exists('public.pcp_normalize_counters(jsonb,text)'),
-    'T13: sig public.pcp_normalize_counters(jsonb,text)');
-  PERFORM pg_temp.assert_true(pg_temp.func_exists('public.pcp_normalize_integrity_facts(jsonb)'),
-    'T13: sig public.pcp_normalize_integrity_facts(jsonb)');
-  PERFORM pg_temp.assert_true(pg_temp.func_exists('public.pcp_finalization_digest(uuid,text,jsonb,text,jsonb,text)'),
-    'T13: sig public.pcp_finalization_digest(uuid,text,jsonb,text,jsonb,text)');
+  CALL _check('public.pcp_hash_token(text,text)', 'bytea');
+  CALL _check('public.pcp_bytea_eq_ct(bytea,bytea)', 'boolean');
+  CALL _check('public.pcp_norm_extracted_at(timestamp with time zone)', 'text');
+  CALL _check('public.pcp_error_message_for(text,public.pcp_error_code)', 'text');
+  CALL _check('public.pcp_json_to_uint32(jsonb,boolean)', 'bigint');
+  CALL _check('public.pcp_normalize_counters(jsonb,text)', 'jsonb');
+  CALL _check('public.pcp_normalize_integrity_facts(jsonb)', 'jsonb');
+  CALL _check('public.pcp_finalization_digest(uuid,text,jsonb,text,jsonb,text)', 'bytea');
 
-  -- 4 trigger functions (retorno trigger)
-  PERFORM pg_temp.assert_true(pg_temp.func_exists('public.pcp_check_attempt_batch_mirror()'),
-    'T13: sig public.pcp_check_attempt_batch_mirror()');
-  PERFORM pg_temp.assert_true(pg_temp.func_exists('public.pcp_check_batch_attempt_mirror()'),
-    'T13: sig public.pcp_check_batch_attempt_mirror()');
-  PERFORM pg_temp.assert_true(pg_temp.func_exists('public.pcp_ingestions_check_current_attempt()'),
-    'T13: sig public.pcp_ingestions_check_current_attempt()');
-  PERFORM pg_temp.assert_true(pg_temp.func_exists('public.pcp_ingestions_check_succeeded_attempt()'),
-    'T13: sig public.pcp_ingestions_check_succeeded_attempt()');
+  -- 4 trigger functions
+  CALL _check('public.pcp_check_attempt_batch_mirror()', 'trigger');
+  CALL _check('public.pcp_check_batch_attempt_mirror()', 'trigger');
+  CALL _check('public.pcp_ingestions_check_current_attempt()', 'trigger');
+  CALL _check('public.pcp_ingestions_check_succeeded_attempt()', 'trigger');
 
   -- 6 RPCs
-  PERFORM pg_temp.assert_true(pg_temp.func_exists('public.pcp_prepare(text,bigint,integer,date,timestamp with time zone,text,bytea)'),
-    'T13: sig public.pcp_prepare(...)');
-  PERFORM pg_temp.assert_true(pg_temp.func_exists('public.pcp_commit_begin(uuid,text,integer,text,text,interval)'),
-    'T13: sig public.pcp_commit_begin(...)');
-  PERFORM pg_temp.assert_true(pg_temp.func_exists('public.pcp_lease_renew(uuid,text,integer,text,interval)'),
-    'T13: sig public.pcp_lease_renew(...)');
-  PERFORM pg_temp.assert_true(pg_temp.func_exists('public.pcp_lease_takeover(uuid,text,text,interval)'),
-    'T13: sig public.pcp_lease_takeover(...)');
-  PERFORM pg_temp.assert_true(pg_temp.func_exists('public.pcp_open_import_batch_system(uuid,text,integer,text,text,text,text,integer)'),
-    'T13: sig public.pcp_open_import_batch_system(...)');
-  PERFORM pg_temp.assert_true(pg_temp.func_exists('public.pcp_finalize(uuid,text,integer,text,text,jsonb,text,jsonb,public.pcp_error_code)'),
-    'T13: sig public.pcp_finalize(...)');
+  CALL _check('public.pcp_prepare(text,bigint,integer,date,timestamp with time zone,text,bytea)', 'jsonb');
+  CALL _check('public.pcp_commit_begin(uuid,text,integer,text,text,interval)', 'jsonb');
+  CALL _check('public.pcp_lease_renew(uuid,text,integer,text,interval)', 'jsonb');
+  CALL _check('public.pcp_lease_takeover(uuid,text,text,interval)', 'jsonb');
+  CALL _check('public.pcp_open_import_batch_system(uuid,text,integer,text,text,text,text,integer)', 'uuid');
+  CALL _check('public.pcp_finalize(uuid,text,integer,text,text,jsonb,text,jsonb,public.pcp_error_code)', 'jsonb');
 
-  -- pcp_norm_extracted_at retorna text
-  SELECT pg_catalog.format_type(p.prorettype, NULL) INTO v_rt
+  -- Fecha o inventário: nenhum overload adicional com nomes F1.
+  SELECT count(*) INTO v_count
     FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
-   WHERE n.nspname='public' AND p.proname='pcp_norm_extracted_at'
-     AND pg_get_function_identity_arguments(p.oid) = 'timestamp with time zone';
-  PERFORM pg_temp.assert_true(v_rt = 'text',
-    format('T13: pcp_norm_extracted_at must RETURN text, got %s', v_rt));
+   WHERE n.nspname = 'public'
+     AND p.proname IN ('pcp_hash_token','pcp_bytea_eq_ct','pcp_norm_extracted_at',
+                       'pcp_error_message_for','pcp_json_to_uint32',
+                       'pcp_normalize_counters','pcp_normalize_integrity_facts',
+                       'pcp_finalization_digest',
+                       'pcp_check_attempt_batch_mirror','pcp_check_batch_attempt_mirror',
+                       'pcp_ingestions_check_current_attempt',
+                       'pcp_ingestions_check_succeeded_attempt',
+                       'pcp_prepare','pcp_commit_begin','pcp_lease_renew',
+                       'pcp_lease_takeover','pcp_open_import_batch_system','pcp_finalize');
+  PERFORM pg_temp.assert_true(v_count = 18,
+    format('T13: F1 name-space must expose exactly 18 functions (no extra overloads), got %s', v_count));
 END
 $t13$;
 ROLLBACK;
 
 -- =====================================================================
 -- T14: seis RPCs F1 são owner=postgres, SECURITY DEFINER, search_path
---      exato pg_catalog, public, pg_temp. (Não são quatro.)
+--      exato pg_catalog, public, pg_temp.
 -- =====================================================================
 BEGIN;
 DO $t14$
@@ -661,7 +869,6 @@ ROLLBACK;
 
 -- =====================================================================
 -- T15: RLS habilitado em pcp_ingestions e pcp_ingestion_attempts.
---      Não afirmar FORCE RLS (não está na baseline).
 -- =====================================================================
 BEGIN;
 DO $t15$
@@ -701,223 +908,435 @@ ROLLBACK;
 
 -- =====================================================================
 -- T17: policy import_batches_select_own_or_mgmt em import_batches:
---      SELECT / authenticated / USING contém is_management(auth.uid())
---      OR (actor_kind='user' AND imported_by=auth.uid()).
+--      * existe exatamente UMA linha com esse nome;
+--      * comando SELECT;
+--      * roles = exatamente {authenticated};
+--      * USING semanticamente equivalente a
+--          public.is_management(auth.uid())
+--          OR (actor_kind = 'user' AND imported_by = auth.uid()).
 -- =====================================================================
 BEGIN;
 DO $t17$
 DECLARE
-  v_cmd text; v_roles text[]; v_using text;
+  v_count int;
+  v_cmd text; v_roles text[]; v_using text; v_norm text;
 BEGIN
+  SELECT count(*) INTO v_count
+    FROM pg_policies
+   WHERE schemaname='public' AND tablename='import_batches'
+     AND policyname='import_batches_select_own_or_mgmt';
+  PERFORM pg_temp.assert_true(v_count = 1,
+    format('T17: expected exactly 1 policy import_batches_select_own_or_mgmt, got %s', v_count));
+
   SELECT cmd, roles, qual
     INTO v_cmd, v_roles, v_using
     FROM pg_policies
    WHERE schemaname='public' AND tablename='import_batches'
      AND policyname='import_batches_select_own_or_mgmt';
+
   PERFORM pg_temp.assert_true(v_cmd = 'SELECT',
     format('T17: cmd must be SELECT, got %s', v_cmd));
-  PERFORM pg_temp.assert_true('authenticated' = ANY(coalesce(v_roles,'{}'::text[])),
-    format('T17: role authenticated missing, got %s', v_roles::text));
-  PERFORM pg_temp.assert_true(position('is_management' in coalesce(v_using,'')) > 0,
-    format('T17: USING must call is_management, got %s', v_using));
-  PERFORM pg_temp.assert_true(position('actor_kind' in coalesce(v_using,'')) > 0,
-    format('T17: USING must reference actor_kind, got %s', v_using));
-  PERFORM pg_temp.assert_true(position('imported_by' in coalesce(v_using,'')) > 0,
-    format('T17: USING must reference imported_by, got %s', v_using));
-  PERFORM pg_temp.assert_true(position('auth.uid()' in coalesce(v_using,'')) > 0,
-    format('T17: USING must call auth.uid(), got %s', v_using));
+  PERFORM pg_temp.assert_true(
+    v_roles = ARRAY['authenticated']::text[],
+    format('T17: roles must be exactly {authenticated}, got %s', v_roles::text));
+
+  v_norm := regexp_replace(coalesce(v_using,''), '\s+', ' ', 'g');
+
+  -- Semantic equivalence: is_management(auth.uid())
+  PERFORM pg_temp.assert_true(
+    v_norm ~* 'is_management\s*\(\s*auth\.uid\(\)\s*\)',
+    format('T17: USING must call is_management(auth.uid()), got %s', v_using));
+
+  -- OR entre os dois braços.
+  PERFORM pg_temp.assert_true(
+    v_norm ~* '\)\s*OR\s*\(',
+    format('T17: USING must OR management with ownership arm, got %s', v_using));
+
+  -- Braço de propriedade: actor_kind = 'user' AND imported_by = auth.uid()
+  PERFORM pg_temp.assert_true(
+    v_norm ~* $re$actor_kind\s*=\s*'user'::text$re$
+      AND v_norm ~* 'imported_by\s*=\s*auth\.uid\(\)',
+    format('T17: USING must contain (actor_kind=user AND imported_by=auth.uid()), got %s', v_using));
 END
 $t17$;
 ROLLBACK;
 
 -- =====================================================================
--- T18: anon e authenticated sem EXECUTE em qualquer das 18 funções F1
---      (8 helpers + 4 trigger fns + 6 RPCs). Nada limitado a 4 RPCs.
+-- T18: EXECUTE efetivo nulo para anon e authenticated sobre TODAS as 18
+--      assinaturas F1. A verificação usa has_function_privilege por OID,
+--      cobrindo grant direto, grant via PUBLIC e privilégios herdados.
 -- =====================================================================
 BEGIN;
 DO $t18$
-DECLARE v_bad int; v_total int;
+DECLARE
+  v_oid oid;
+  v_sig text;
+  v_role text;
+  v_bad int := 0;
+  v_total int := 0;
+  v_signatures text[] := ARRAY[
+    'public.pcp_hash_token(text,text)',
+    'public.pcp_bytea_eq_ct(bytea,bytea)',
+    'public.pcp_norm_extracted_at(timestamp with time zone)',
+    'public.pcp_error_message_for(text,public.pcp_error_code)',
+    'public.pcp_json_to_uint32(jsonb,boolean)',
+    'public.pcp_normalize_counters(jsonb,text)',
+    'public.pcp_normalize_integrity_facts(jsonb)',
+    'public.pcp_finalization_digest(uuid,text,jsonb,text,jsonb,text)',
+    'public.pcp_check_attempt_batch_mirror()',
+    'public.pcp_check_batch_attempt_mirror()',
+    'public.pcp_ingestions_check_current_attempt()',
+    'public.pcp_ingestions_check_succeeded_attempt()',
+    'public.pcp_prepare(text,bigint,integer,date,timestamp with time zone,text,bytea)',
+    'public.pcp_commit_begin(uuid,text,integer,text,text,interval)',
+    'public.pcp_lease_renew(uuid,text,integer,text,interval)',
+    'public.pcp_lease_takeover(uuid,text,text,interval)',
+    'public.pcp_open_import_batch_system(uuid,text,integer,text,text,text,text,integer)',
+    'public.pcp_finalize(uuid,text,integer,text,text,jsonb,text,jsonb,public.pcp_error_code)'
+  ];
 BEGIN
-  SELECT count(*) INTO v_total
-    FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-   WHERE n.nspname='public'
-     AND p.proname IN ('pcp_hash_token','pcp_bytea_eq_ct','pcp_norm_extracted_at',
-                       'pcp_error_message_for','pcp_json_to_uint32',
-                       'pcp_normalize_counters','pcp_normalize_integrity_facts',
-                       'pcp_finalization_digest',
-                       'pcp_check_attempt_batch_mirror','pcp_check_batch_attempt_mirror',
-                       'pcp_ingestions_check_current_attempt',
-                       'pcp_ingestions_check_succeeded_attempt',
-                       'pcp_prepare','pcp_commit_begin','pcp_lease_renew',
-                       'pcp_lease_takeover','pcp_open_import_batch_system','pcp_finalize');
+  FOREACH v_sig IN ARRAY v_signatures LOOP
+    v_oid := to_regprocedure(v_sig);
+    IF v_oid IS NULL THEN
+      RAISE EXCEPTION 'T18: signature % not found (OID lookup failed)', v_sig;
+    END IF;
+    v_total := v_total + 1;
+    FOREACH v_role IN ARRAY ARRAY['anon','authenticated'] LOOP
+      IF has_function_privilege(v_role, v_oid, 'EXECUTE') THEN
+        RAISE EXCEPTION 'T18: role % has effective EXECUTE on %', v_role, v_sig;
+      END IF;
+    END LOOP;
+  END LOOP;
   PERFORM pg_temp.assert_true(v_total = 18,
-    format('T18: expected 18 F1 functions in scope, got %s', v_total));
-
-  SELECT count(*) INTO v_bad
-    FROM pg_proc p
-    JOIN pg_namespace n ON n.oid=p.pronamespace,
-         aclexplode(coalesce(p.proacl,'{}'::aclitem[])) a
-    JOIN pg_roles gr ON gr.oid = a.grantee
-   WHERE n.nspname='public'
-     AND p.proname IN ('pcp_hash_token','pcp_bytea_eq_ct','pcp_norm_extracted_at',
-                       'pcp_error_message_for','pcp_json_to_uint32',
-                       'pcp_normalize_counters','pcp_normalize_integrity_facts',
-                       'pcp_finalization_digest',
-                       'pcp_check_attempt_batch_mirror','pcp_check_batch_attempt_mirror',
-                       'pcp_ingestions_check_current_attempt',
-                       'pcp_ingestions_check_succeeded_attempt',
-                       'pcp_prepare','pcp_commit_begin','pcp_lease_renew',
-                       'pcp_lease_takeover','pcp_open_import_batch_system','pcp_finalize')
-     AND a.privilege_type='EXECUTE'
-     AND gr.rolname IN ('anon','authenticated');
-  PERFORM pg_temp.assert_true(v_bad = 0,
-    format('T18: anon/authenticated must not have EXECUTE on any F1 fn, got %s', v_bad));
+    format('T18: expected 18 signatures inspected, got %s', v_total));
 END
 $t18$;
 ROLLBACK;
 
 -- =====================================================================
--- T19: authenticated não tem privilégios diretos (SELECT/INSERT/UPDATE/
---      DELETE/TRUNCATE) em pcp_ingestions/pcp_ingestion_attempts;
---      service_role tem ALL (5 privilégios exigidos).
+-- T19: authenticated NÃO possui privilégio efetivo (SELECT/INSERT/UPDATE/
+--      DELETE/TRUNCATE/REFERENCES/TRIGGER; e MAINTAIN quando PG>=17) em
+--      pcp_ingestions/pcp_ingestion_attempts. service_role possui TODOS
+--      os privilégios clássicos EM CADA tabela (validados um a um).
 -- =====================================================================
 BEGIN;
 DO $t19$
-DECLARE v_auth int; v_srv int;
+DECLARE
+  v_tbl  text;
+  v_priv text;
+  v_srv_maintain bool;
+  v_pg_ver int := current_setting('server_version_num')::int;
+  v_privs_classic text[] :=
+    ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'];
 BEGIN
-  SELECT count(*) INTO v_auth
-    FROM information_schema.role_table_grants
-   WHERE grantee='authenticated'
-     AND table_schema='public'
-     AND table_name IN ('pcp_ingestions','pcp_ingestion_attempts')
-     AND privilege_type IN ('SELECT','INSERT','UPDATE','DELETE','TRUNCATE');
-  PERFORM pg_temp.assert_true(v_auth = 0,
-    format('T19: authenticated must have zero privileges on pcp_* tables, got %s', v_auth));
+  FOREACH v_tbl IN ARRAY ARRAY['pcp_ingestions','pcp_ingestion_attempts'] LOOP
+    FOREACH v_priv IN ARRAY v_privs_classic LOOP
+      IF has_table_privilege('authenticated',
+                             format('public.%I', v_tbl)::regclass, v_priv) THEN
+        RAISE EXCEPTION 'T19: authenticated must NOT have % on public.%',
+          v_priv, v_tbl;
+      END IF;
+      IF NOT has_table_privilege('service_role',
+                                 format('public.%I', v_tbl)::regclass, v_priv) THEN
+        RAISE EXCEPTION 'T19: service_role must have % on public.%',
+          v_priv, v_tbl;
+      END IF;
+    END LOOP;
 
-  SELECT count(DISTINCT (table_name, privilege_type)) INTO v_srv
-    FROM information_schema.role_table_grants
-   WHERE grantee='service_role'
-     AND table_schema='public'
-     AND table_name IN ('pcp_ingestions','pcp_ingestion_attempts')
-     AND privilege_type IN ('SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER');
-  PERFORM pg_temp.assert_true(v_srv >= 2*5,
-    format('T19: service_role must have ALL on both pcp_* tables, got %s (table,priv) pairs', v_srv));
+    IF v_pg_ver >= 170000 THEN
+      -- MAINTAIN existe a partir do PG17.
+      IF has_table_privilege('authenticated',
+                             format('public.%I', v_tbl)::regclass, 'MAINTAIN') THEN
+        RAISE EXCEPTION 'T19: authenticated must NOT have MAINTAIN on public.%',
+          v_tbl;
+      END IF;
+      IF NOT has_table_privilege('service_role',
+                                 format('public.%I', v_tbl)::regclass, 'MAINTAIN') THEN
+        RAISE EXCEPTION 'T19: service_role must have MAINTAIN on public.% (PG>=17)',
+          v_tbl;
+      END IF;
+    END IF;
+  END LOOP;
 END
 $t19$;
 ROLLBACK;
 
 -- =====================================================================
--- T20: service_role possui EXECUTE nos 8 helpers e 6 RPCs (=14), e NÃO
---      possui EXECUTE nas 4 trigger functions. import_batches:
---      authenticated somente SELECT; service_role ALL; PUBLIC/anon nada;
---      sandbox_exec (se existir) sem ACL efetiva nas 14 fns e nas 2
---      tabelas pcp_*.
+-- T20: privilégios efetivos por assinatura/OID e tabela.
+--      * service_role: EXECUTE em cada uma das 8 helpers + 6 RPCs = 14;
+--      * service_role: SEM EXECUTE em cada uma das 4 trigger functions;
+--      * import_batches: authenticated exatamente {SELECT} (efetivo);
+--                        service_role todos os clássicos (+ MAINTAIN PG17);
+--                        anon e PUBLIC sem privilégio efetivo;
+--      * sandbox_exec (quando existir): zero privilégio efetivo em
+--        qualquer das 18 fns F1 e nas tabelas pcp_ingestions,
+--        pcp_ingestion_attempts e import_batches.
 -- =====================================================================
 BEGIN;
 DO $t20$
 DECLARE
-  v_exec14 int;
-  v_exec_trg int;
-  v_ib_auth int;
-  v_ib_anon int;
-  v_ib_pub int;
-  v_ib_srv int;
-  v_sandbox_bad int;
+  v_sig  text;
+  v_oid  oid;
+  v_priv text;
+  v_pg_ver int := current_setting('server_version_num')::int;
+  v_all_privs text[] :=
+    ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'];
+
+  v_srv_exec  text[] := ARRAY[
+    'public.pcp_hash_token(text,text)',
+    'public.pcp_bytea_eq_ct(bytea,bytea)',
+    'public.pcp_norm_extracted_at(timestamp with time zone)',
+    'public.pcp_error_message_for(text,public.pcp_error_code)',
+    'public.pcp_json_to_uint32(jsonb,boolean)',
+    'public.pcp_normalize_counters(jsonb,text)',
+    'public.pcp_normalize_integrity_facts(jsonb)',
+    'public.pcp_finalization_digest(uuid,text,jsonb,text,jsonb,text)',
+    'public.pcp_prepare(text,bigint,integer,date,timestamp with time zone,text,bytea)',
+    'public.pcp_commit_begin(uuid,text,integer,text,text,interval)',
+    'public.pcp_lease_renew(uuid,text,integer,text,interval)',
+    'public.pcp_lease_takeover(uuid,text,text,interval)',
+    'public.pcp_open_import_batch_system(uuid,text,integer,text,text,text,text,integer)',
+    'public.pcp_finalize(uuid,text,integer,text,text,jsonb,text,jsonb,public.pcp_error_code)'
+  ];
+  v_srv_noexec text[] := ARRAY[
+    'public.pcp_check_attempt_batch_mirror()',
+    'public.pcp_check_batch_attempt_mirror()',
+    'public.pcp_ingestions_check_current_attempt()',
+    'public.pcp_ingestions_check_succeeded_attempt()'
+  ];
+  v_all_fns text[];
 BEGIN
-  SELECT count(*) INTO v_exec14
-    FROM pg_proc p
-    JOIN pg_namespace n ON n.oid=p.pronamespace,
-         aclexplode(coalesce(p.proacl,'{}'::aclitem[])) a
-    JOIN pg_roles gr ON gr.oid=a.grantee
-   WHERE n.nspname='public'
-     AND p.proname IN ('pcp_hash_token','pcp_bytea_eq_ct','pcp_norm_extracted_at',
-                       'pcp_error_message_for','pcp_json_to_uint32',
-                       'pcp_normalize_counters','pcp_normalize_integrity_facts',
-                       'pcp_finalization_digest',
-                       'pcp_prepare','pcp_commit_begin','pcp_lease_renew',
-                       'pcp_lease_takeover','pcp_open_import_batch_system','pcp_finalize')
-     AND a.privilege_type='EXECUTE'
-     AND gr.rolname='service_role';
-  PERFORM pg_temp.assert_true(v_exec14 = 14,
-    format('T20: service_role EXECUTE expected on 14 helpers+RPCs, got %s', v_exec14));
+  -- service_role possui EXECUTE nas 14 assinaturas alvo.
+  FOREACH v_sig IN ARRAY v_srv_exec LOOP
+    v_oid := to_regprocedure(v_sig);
+    IF v_oid IS NULL THEN
+      RAISE EXCEPTION 'T20: signature % not found', v_sig;
+    END IF;
+    IF NOT has_function_privilege('service_role', v_oid, 'EXECUTE') THEN
+      RAISE EXCEPTION 'T20: service_role must have EXECUTE on %', v_sig;
+    END IF;
+  END LOOP;
 
-  SELECT count(*) INTO v_exec_trg
-    FROM pg_proc p
-    JOIN pg_namespace n ON n.oid=p.pronamespace,
-         aclexplode(coalesce(p.proacl,'{}'::aclitem[])) a
-    JOIN pg_roles gr ON gr.oid=a.grantee
-   WHERE n.nspname='public'
-     AND p.proname IN ('pcp_check_attempt_batch_mirror','pcp_check_batch_attempt_mirror',
-                       'pcp_ingestions_check_current_attempt','pcp_ingestions_check_succeeded_attempt')
-     AND a.privilege_type='EXECUTE'
-     AND gr.rolname='service_role';
-  PERFORM pg_temp.assert_true(v_exec_trg = 0,
-    format('T20: service_role must NOT have EXECUTE on trigger fns, got %s', v_exec_trg));
+  -- service_role NÃO possui EXECUTE nas 4 trigger functions.
+  FOREACH v_sig IN ARRAY v_srv_noexec LOOP
+    v_oid := to_regprocedure(v_sig);
+    IF v_oid IS NULL THEN
+      RAISE EXCEPTION 'T20: trigger fn % not found', v_sig;
+    END IF;
+    IF has_function_privilege('service_role', v_oid, 'EXECUTE') THEN
+      RAISE EXCEPTION 'T20: service_role must NOT have EXECUTE on %', v_sig;
+    END IF;
+  END LOOP;
 
-  -- import_batches ACL
-  SELECT count(*) INTO v_ib_auth
-    FROM information_schema.role_table_grants
-   WHERE grantee='authenticated' AND table_schema='public' AND table_name='import_batches';
-  PERFORM pg_temp.assert_true(v_ib_auth = 1,
-    format('T20: authenticated on import_batches must be exactly {SELECT}, got count=%s', v_ib_auth));
+  -- import_batches: authenticated exatamente {SELECT} efetivo.
+  IF NOT has_table_privilege('authenticated',
+                             'public.import_batches'::regclass, 'SELECT') THEN
+    RAISE EXCEPTION 'T20: authenticated must have effective SELECT on import_batches';
+  END IF;
+  FOREACH v_priv IN ARRAY ARRAY['INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'] LOOP
+    IF has_table_privilege('authenticated',
+                           'public.import_batches'::regclass, v_priv) THEN
+      RAISE EXCEPTION 'T20: authenticated must NOT have % on import_batches', v_priv;
+    END IF;
+  END LOOP;
+  IF v_pg_ver >= 170000 THEN
+    IF has_table_privilege('authenticated',
+                           'public.import_batches'::regclass, 'MAINTAIN') THEN
+      RAISE EXCEPTION 'T20: authenticated must NOT have MAINTAIN on import_batches';
+    END IF;
+  END IF;
 
-  SELECT count(*) INTO v_ib_auth
-    FROM information_schema.role_table_grants
-   WHERE grantee='authenticated' AND table_schema='public' AND table_name='import_batches'
-     AND privilege_type='SELECT';
-  PERFORM pg_temp.assert_true(v_ib_auth = 1,
-    'T20: authenticated must have SELECT on import_batches');
+  -- import_batches: service_role possui todos os clássicos (+ MAINTAIN PG17).
+  FOREACH v_priv IN ARRAY v_all_privs LOOP
+    IF NOT has_table_privilege('service_role',
+                               'public.import_batches'::regclass, v_priv) THEN
+      RAISE EXCEPTION 'T20: service_role must have % on import_batches', v_priv;
+    END IF;
+  END LOOP;
+  IF v_pg_ver >= 170000 THEN
+    IF NOT has_table_privilege('service_role',
+                               'public.import_batches'::regclass, 'MAINTAIN') THEN
+      RAISE EXCEPTION 'T20: service_role must have MAINTAIN on import_batches (PG>=17)';
+    END IF;
+  END IF;
 
-  SELECT count(*) INTO v_ib_anon
-    FROM information_schema.role_table_grants
-   WHERE grantee='anon' AND table_schema='public' AND table_name='import_batches';
-  PERFORM pg_temp.assert_true(v_ib_anon = 0,
-    format('T20: anon must have zero grants on import_batches, got %s', v_ib_anon));
+  -- import_batches: anon e PUBLIC sem privilégio efetivo (clássicos).
+  FOREACH v_priv IN ARRAY v_all_privs LOOP
+    IF has_table_privilege('anon',
+                           'public.import_batches'::regclass, v_priv) THEN
+      RAISE EXCEPTION 'T20: anon must NOT have % on import_batches', v_priv;
+    END IF;
+    IF has_table_privilege('PUBLIC',
+                           'public.import_batches'::regclass, v_priv) THEN
+      RAISE EXCEPTION 'T20: PUBLIC must NOT have % on import_batches', v_priv;
+    END IF;
+  END LOOP;
 
-  SELECT count(*) INTO v_ib_pub
-    FROM information_schema.role_table_grants
-   WHERE grantee='PUBLIC' AND table_schema='public' AND table_name='import_batches';
-  PERFORM pg_temp.assert_true(v_ib_pub = 0,
-    format('T20: PUBLIC must have zero grants on import_batches, got %s', v_ib_pub));
-
-  SELECT count(DISTINCT privilege_type) INTO v_ib_srv
-    FROM information_schema.role_table_grants
-   WHERE grantee='service_role' AND table_schema='public' AND table_name='import_batches'
-     AND privilege_type IN ('SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER');
-  PERFORM pg_temp.assert_true(v_ib_srv >= 5,
-    format('T20: service_role must have ALL on import_batches, got %s distinct privs', v_ib_srv));
-
-  -- sandbox_exec (opcional): quando a role existir, exigir zero ACL
-  -- efetiva sobre as 14 fns e as 2 tabelas pcp_*.
+  -- sandbox_exec (opcional): zero privilégio efetivo em 18 fns e 3 tabelas.
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='sandbox_exec') THEN
-    SELECT count(*) INTO v_sandbox_bad
-      FROM (
-        SELECT 1
-          FROM pg_proc p
-          JOIN pg_namespace n ON n.oid=p.pronamespace,
-               aclexplode(coalesce(p.proacl,'{}'::aclitem[])) a
-          JOIN pg_roles gr ON gr.oid=a.grantee
-         WHERE n.nspname='public'
-           AND p.proname IN ('pcp_hash_token','pcp_bytea_eq_ct','pcp_norm_extracted_at',
-                             'pcp_error_message_for','pcp_json_to_uint32',
-                             'pcp_normalize_counters','pcp_normalize_integrity_facts',
-                             'pcp_finalization_digest',
-                             'pcp_prepare','pcp_commit_begin','pcp_lease_renew',
-                             'pcp_lease_takeover','pcp_open_import_batch_system','pcp_finalize')
-           AND a.privilege_type='EXECUTE'
-           AND gr.rolname='sandbox_exec'
-        UNION ALL
-        SELECT 1
-          FROM information_schema.role_table_grants
-         WHERE grantee='sandbox_exec' AND table_schema='public'
-           AND table_name IN ('pcp_ingestions','pcp_ingestion_attempts')
-      ) s;
-    PERFORM pg_temp.assert_true(v_sandbox_bad = 0,
-      format('T20: sandbox_exec must have zero effective ACL on 14 fns and 2 pcp_* tables, got %s', v_sandbox_bad));
+    v_all_fns := v_srv_exec || v_srv_noexec;
+    FOREACH v_sig IN ARRAY v_all_fns LOOP
+      v_oid := to_regprocedure(v_sig);
+      IF v_oid IS NULL THEN
+        RAISE EXCEPTION 'T20: signature % not found (sandbox_exec check)', v_sig;
+      END IF;
+      IF has_function_privilege('sandbox_exec', v_oid, 'EXECUTE') THEN
+        RAISE EXCEPTION 'T20: sandbox_exec must NOT have EXECUTE on %', v_sig;
+      END IF;
+    END LOOP;
+
+    FOREACH v_priv IN ARRAY v_all_privs LOOP
+      IF has_table_privilege('sandbox_exec',
+                             'public.pcp_ingestions'::regclass, v_priv) THEN
+        RAISE EXCEPTION 'T20: sandbox_exec must NOT have % on pcp_ingestions', v_priv;
+      END IF;
+      IF has_table_privilege('sandbox_exec',
+                             'public.pcp_ingestion_attempts'::regclass, v_priv) THEN
+        RAISE EXCEPTION 'T20: sandbox_exec must NOT have % on pcp_ingestion_attempts', v_priv;
+      END IF;
+      IF has_table_privilege('sandbox_exec',
+                             'public.import_batches'::regclass, v_priv) THEN
+        RAISE EXCEPTION 'T20: sandbox_exec must NOT have % on import_batches', v_priv;
+      END IF;
+    END LOOP;
   END IF;
 END
 $t20$;
 ROLLBACK;
+
+-- =====================================================================
+-- T21: pcp_prepare: nova ingestão cria pcp_ingestions e attempt reserved
+-- =====================================================================
+DO $t21$
+BEGIN
+  DECLARE
+    v_sha  text := pg_temp.hex64();
+    v_src  text := 'connect';
+    v_out  jsonb;
+    v_ing  uuid;
+    v_att  uuid;
+  BEGIN
+    v_out := public.pcp_prepare(v_src, 100::bigint, 10::int, current_date, now(), v_sha, gen_random_uuid()::text::bytea);
+    v_ing := (v_out->>'ingestion_id')::uuid;
+    v_att := (v_out->>'attempt_id')::uuid;
+    PERFORM pg_temp.assert_true(v_ing IS NOT NULL, 'ingestion_id null');
+    PERFORM pg_temp.assert_true(v_att IS NOT NULL, 'attempt_id null');
+    PERFORM pg_temp.assert_true(
+      (SELECT state::text FROM public.pcp_ingestion_attempts WHERE id=v_att)='reserved',
+      'new attempt must be reserved');
+  END;
+END
+$t21$;
+
+-- =====================================================================
+-- T22: pcp_prepare: replay reservado incrementa reservation_token_version
+-- =====================================================================
+DO $t22$
+BEGIN
+  DECLARE
+    v_sha text := pg_temp.hex64(); v_out1 jsonb; v_out2 jsonb; v_att uuid;
+  BEGIN
+    v_out1 := public.pcp_prepare('connect', 10::bigint, 1, current_date, now(), v_sha, gen_random_uuid()::text::bytea);
+    v_out2 := public.pcp_prepare('connect', 10::bigint, 1, current_date, now(), v_sha, gen_random_uuid()::text::bytea);
+    v_att  := (v_out2->>'attempt_id')::uuid;
+    PERFORM pg_temp.assert_true((v_out1->>'attempt_id') = (v_out2->>'attempt_id'), 'replay must return same attempt');
+    PERFORM pg_temp.assert_true(
+      (SELECT reservation_token_version FROM public.pcp_ingestion_attempts WHERE id=v_att) >= 2,
+      'reservation_token_version must increment on replay');
+  END;
+END
+$t22$;
+
+-- =====================================================================
+-- T23: pcp_prepare: content_metadata_conflict em divergência de size_bytes/row_count/reference_date
+-- =====================================================================
+DO $t23$
+BEGIN
+  DECLARE v_sha text := pg_temp.hex64();
+  BEGIN
+    PERFORM public.pcp_prepare('connect', 10::bigint, 1, current_date, now(), v_sha, gen_random_uuid()::text::bytea);
+    PERFORM pg_temp.assert_raises(
+      format($$SELECT public.pcp_prepare('connect', 999::bigint, 1, current_date, now(), %L, gen_random_uuid()::text::bytea)$$, v_sha),
+      'content_metadata_conflict', 'size divergence must raise content_metadata_conflict');
+    PERFORM pg_temp.assert_raises(
+      format($$SELECT public.pcp_prepare('connect', 10::bigint, 42, current_date, now(), %L, gen_random_uuid()::text::bytea)$$, v_sha),
+      'content_metadata_conflict', 'row_count divergence must raise content_metadata_conflict');
+    PERFORM pg_temp.assert_raises(
+      format($$SELECT public.pcp_prepare('connect', 10::bigint, 1, current_date + 1, now(), %L, gen_random_uuid()::text::bytea)$$, v_sha),
+      'content_metadata_conflict', 'reference_date divergence must raise content_metadata_conflict');
+  END;
+END
+$t23$;
+
+-- =====================================================================
+-- T24: pcp_prepare: duplicate após succeeded → ingestion_state_forbids_new_attempt
+-- =====================================================================
+DO $t24$
+BEGIN
+  DECLARE v_sha text := pg_temp.hex64(); v_out jsonb; v_ing uuid;
+  BEGIN
+    v_out := public.pcp_prepare('connect', 10::bigint, 1, current_date, now(), v_sha, gen_random_uuid()::text::bytea);
+    v_ing := (v_out->>'ingestion_id')::uuid;
+    UPDATE public.pcp_ingestions SET status='succeeded' WHERE id=v_ing;
+    PERFORM pg_temp.assert_raises(
+      format($$SELECT public.pcp_prepare('connect', 10::bigint, 1, current_date, now(), %L, gen_random_uuid()::text::bytea)$$, v_sha),
+      'ingestion_state_forbids_new_attempt', 'succeeded ingestion must block new attempt');
+  END;
+END
+$t24$;
+
+-- =====================================================================
+-- T25: pcp_prepare: previous_attempt_blocks_new quando current_attempt ainda processing
+-- =====================================================================
+DO $t25$
+BEGIN
+  DECLARE v_sha text := pg_temp.hex64(); v_out jsonb; v_att uuid;
+  BEGIN
+    v_out := public.pcp_prepare('connect', 10::bigint, 1, current_date, now(), v_sha, gen_random_uuid()::text::bytea);
+    v_att := (v_out->>'attempt_id')::uuid;
+    UPDATE public.pcp_ingestion_attempts SET state='processing' WHERE id=v_att;
+    PERFORM pg_temp.assert_raises(
+      format($$SELECT public.pcp_prepare('connect', 10::bigint, 1, current_date, now(), %L, gen_random_uuid()::text::bytea)$$, v_sha),
+      'previous_attempt_blocks_new', 'processing current_attempt must block new prepare');
+  END;
+END
+$t25$;
+
+-- =====================================================================
+-- T26: pcp_prepare: TTL upload = 2h e commit_deadline = 15min
+-- =====================================================================
+DO $t26$
+BEGIN
+  DECLARE v_sha text := pg_temp.hex64(); v_out jsonb; v_att uuid;
+          v_upload timestamptz; v_commit timestamptz; v_ref timestamptz := now();
+  BEGIN
+    v_out := public.pcp_prepare('connect', 10::bigint, 1, current_date, v_ref, v_sha, gen_random_uuid()::text::bytea);
+    v_att := (v_out->>'attempt_id')::uuid;
+    SELECT upload_deadline, commit_deadline INTO v_upload, v_commit
+      FROM public.pcp_ingestion_attempts WHERE id=v_att;
+    PERFORM pg_temp.assert_true(v_upload > v_ref + interval '1 hour 55 min' AND v_upload < v_ref + interval '2 hour 5 min',
+      'upload_deadline must be ~2h from extracted_at');
+    PERFORM pg_temp.assert_true(v_commit > v_ref + interval '14 min' AND v_commit < v_ref + interval '16 min',
+      'commit_deadline must be ~15min from extracted_at');
+  END;
+END
+$t26$;
+
+-- =====================================================================
+-- T27: pcp_prepare NÃO cria import_batches (lote só nasce em pcp_open_import_batch_system)
+-- =====================================================================
+DO $t27$
+BEGIN
+  DECLARE v_sha text := pg_temp.hex64(); v_out jsonb; v_att uuid; v_cnt int;
+  BEGIN
+    v_out := public.pcp_prepare('connect', 10::bigint, 1, current_date, now(), v_sha, gen_random_uuid()::text::bytea);
+    v_att := (v_out->>'attempt_id')::uuid;
+    SELECT count(*) INTO v_cnt FROM public.import_batches WHERE pcp_attempt_id=v_att;
+    PERFORM pg_temp.assert_true(v_cnt=0, 'prepare must not create any import_batches row');
+  END;
+END
+$t27$;
+
 
 -- =====================================================================
 -- T28: FIXTURE HUMANA NORMATIVA — baseline C.1.a.4 / preflight A.4.1
