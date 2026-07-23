@@ -613,17 +613,25 @@ BEGIN
   PERFORM pg_temp.assert_true(v_pred ~ '\ystate\y',
     format('T7: one_open predicate must reference column state, got %s', v_pred));
 
-  -- Extrai TODOS os literais 'xxx' do predicado e valida conjunto/qtd exatos.
-  SELECT array(
-    SELECT (regexp_matches(v_pred, $$'([a-z_][a-z0-9_]*)'$$, 'g'))[1]
-  ) INTO v_state_lits;
-  PERFORM pg_temp.assert_true(
-    array_length(v_state_lits, 1) = 3
-      AND 'reserved'   = ANY(v_state_lits)
-      AND 'uploaded'   = ANY(v_state_lits)
-      AND 'processing' = ANY(v_state_lits),
-    format('T7: one_open predicate must reference EXACTLY {reserved,uploaded,processing}, got literals=%s pred=%s',
-           v_state_lits::text, v_pred));
+  -- Comparação INTEGRAL do predicado one_open. Aceita apenas diferenças
+  -- mecânicas do deparser (whitespace, parênteses redundantes, casts
+  -- ::pcp_attempt_state / ::pcp_attempt_state[], qualificação public.).
+  -- Rejeita AND/OR adicional, coluna adicional, literal a mais/menos,
+  -- NOT, comparação divergente ou qualquer expressão fora do conjunto
+  -- fechado {reserved,uploaded,processing}.
+  DECLARE
+    v_pred_int_norm text;
+    c_expected_one_open constant text :=
+      'state=ANYARRAY[''reserved'',''uploaded'',''processing'']';
+  BEGIN
+    v_pred_int_norm := regexp_replace(coalesce(v_pred,''), '::(public\.)?pcp_attempt_state(\[\])?', '', 'g');
+    v_pred_int_norm := regexp_replace(v_pred_int_norm, 'public\.', '', 'g');
+    v_pred_int_norm := regexp_replace(v_pred_int_norm, '[\s()]+', '', 'g');
+    PERFORM pg_temp.assert_true(
+      v_pred_int_norm = c_expected_one_open,
+      format('T7: one_open predicate must be canonically equivalent to state = ANY (ARRAY[''reserved'',''uploaded'',''processing'']::pcp_attempt_state[]). expected_norm=%L got_norm=%L raw=%L',
+             c_expected_one_open, v_pred_int_norm, v_pred));
+  END;
 
   -- one_batch_uk: UNIQUE, parcial; predicado semanticamente
   -- equivalente somente a (import_batch_id IS NOT NULL).
