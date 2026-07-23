@@ -1655,9 +1655,18 @@ ao pacote F1-DOC.
 | 6 | Registro temporal do Turno A.2 | Intervalo `13:27:07..13:27:XX UTC` (segundo final não capturado, mas exibido como se fosse conhecido). | Marco inicial exato `2026-07-23 13:27:07.489049 UTC` (Q13). Declaração explícita de que Q14..Q19 rodaram imediatamente em sequência e que o horário final exato **não foi capturado**. Nenhum segundo é inventado. Todas as ocorrências de `13:27:XX` removidas do texto. |
 | 7 | Escopo da Q19 | Descrita como "metadado", com "nenhuma linha de negócio foi lida". | Registrado transparentemente como leitura agregada sobre tabela de negócio (`public.data_sources`) que excedeu o escopo originalmente autorizado (catálogos / `information_schema` / `pg_get_*`). Somente o valor `1` retornou; nenhum dado de linha; nenhuma nova leitura de negócio depois disso; Q19 não é repetida no A.3. |
 
+### E.1 Inventário de alterações frente ao Turno A.3 (Turno A.4)
+
+| # | Ponto | Antes (Turno A.3) | Agora (Turno A.4) |
+|---|---|---|---|
+| A4-1 | SQL literal de Q2, Q5, Q6, Q8, Q9, Q10, Q11, Q12 | Versões semanticamente alteradas (colunas extras, `ORDER BY` inexistente na execução original, `WHERE`s enriquecidos, filtro por `pg_namespace`) apresentadas como se tivessem sido executadas. | SQL exato do Turno A.1 restaurado em §A.2. Q3/Q4 já coincidiam. Cobertura estendida permanece atribuída a Q17 (`relforcerowsecurity`, `rolbypassrls`) e Q18 (`permissive`). Nenhuma consulta reconstruída é apresentada como executada. |
+| A4-2 | Autossuficiência de `auth.users` (§A.3.2) | "Colunas, constraints e índices inalterados frente ao Turno A.1". | Frase removida. §A.3.2 declara explicitamente que o conteúdo tabular exato de Q2/Q3/Q4 não está preservado literalmente nesta sessão e, portanto, não é reproduzido. Apenas o trigger `on_auth_user_created` e seu corpo (via Q14 OID 18813) permanecem fisicamente presentes. Nada é reconstruído. |
+| A4-3 | Declaração dos corpos de Q14 (§A.3.4) | Afirmação genérica de que "todos" os corpos observados por Q14 apareciam neste documento. | Nova tabela função-a-função: os corpos de `auth.uid`, `handle_new_auth_user`, `gdt_set_updated_at`, `fn_audit_user_profile_changes`, `fn_open_import_batch`, `fn_close_import_batch_success` e `fn_close_import_batch_error` estão reproduzidos integralmente. Para `can_perform_action`, `is_management`, `is_active_profile` e `user_has_extra_permission`, apenas assinatura/owner/security/`search_path` estão registrados — os corpos textuais não estão preservados e, portanto, não são reproduzidos, resumidos como se fossem literais nem inventados. |
+| A4-4 | E-mail da fixture T28 (§A.4 passo 6) | Literal fixo `pcp-manual-t28@example.invalid` (colide com execução concorrente / estado residual). | Derivado do UUID gerado: `format('pcp-manual-t28-%s@example.invalid', replace(v_uid::text,'-',''))`. Restante da sequência T28 do A.3 preservado (identidade postgres fail-fast, GUC antes do UPDATE, UPDATE como postgres, dois eventos de auditoria, `SET LOCAL ROLE authenticated`, dois batches sem savepoints, `SET CONSTRAINTS ALL IMMEDIATE`, `FOUND` + `IS DISTINCT FROM`, `actor_kind='user'`, `origin IS NULL`, `pcp_attempt_id IS NULL`, ROLLBACK externo único). |
+
 ---
 
-## F. Confirmação de zero mutação e escopo (Turnos A / A.1 / A.2 / A.3)
+## F. Confirmação de zero mutação e escopo (Turnos A / A.1 / A.2 / A.3 / A.4)
 
 - Nenhum `INSERT/UPDATE/DELETE/MERGE/TRUNCATE/CREATE/ALTER/DROP/
   GRANT/REVOKE` foi executado em nenhuma janela.
@@ -1669,7 +1678,7 @@ ao pacote F1-DOC.
   AND active=true`). Somente o valor `1` foi retornado; nenhum
   ID, texto, e-mail, chave, secret ou dado pessoal foi consultado.
   Nenhuma mutação. Nenhuma nova leitura de negócio depois de Q19.
-  Q19 **não é repetida** no A.3.
+  Q19 **não é repetida** no A.3 nem no A.4.
 - Nenhum secret, token ou credencial foi consultado.
 - Nenhum arquivo em `src/`, `supabase/migrations/`, workflows,
   Edge Functions ou `tools/` foi criado ou alterado.
@@ -1677,10 +1686,13 @@ ao pacote F1-DOC.
 - Migration não alterada. Testes não criados. Manifesto não
   criado. `tools/pcp_manifest_hash.py` não criado. Quinto arquivo
   não criado.
-- Turno A.3: **nenhuma consulta adicional ao banco**. Alteração
-  puramente textual sobre este próprio documento.
+- Turno A.3: nenhuma consulta adicional ao banco.
+- Turno A.4: **nenhuma consulta adicional ao banco**. Alteração
+  puramente documental sobre este próprio arquivo. Somente o
+  preflight foi alterado.
 - **Turno B NÃO foi iniciado.**
 - **F1-EXEC permanece NÃO AUTORIZADA.**
 
-Fim do Turno A.3. Aguardando autorização explícita para iniciar o
+Fim do Turno A.4. Aguardando autorização explícita para iniciar o
 Turno B.
+
