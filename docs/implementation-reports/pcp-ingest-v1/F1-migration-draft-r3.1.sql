@@ -1578,7 +1578,7 @@ BEGIN
   IF v_att.processing_lease_version IS DISTINCT FROM _processing_lease_version THEN
     RAISE EXCEPTION 'lease_superseded' USING ERRCODE='P0001';
   END IF;
-  IF NOT public.pcp_bytea_eq_ct(v_hash, v_att.processing_lease_token_hash) THEN
+  IF NOT public.pcp_bytea_eq_ct(v_processing_hash, v_att.processing_lease_token_hash) THEN
     RAISE EXCEPTION 'lease_invalid' USING ERRCODE='P0001',
       DETAIL='token';
   END IF;
