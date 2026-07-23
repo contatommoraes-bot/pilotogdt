@@ -1153,31 +1153,34 @@ $t16$;
 ROLLBACK;
 -- =====================================================================
 -- T17: policy import_batches_select_own_or_mgmt em import_batches:
---      * existe exatamente UMA linha com esse nome;
---      * comando SELECT;
+--      * existe EXATAMENTE UMA linha com esse nome;
+--      * cmd = SELECT;
 --      * roles = exatamente {authenticated};
 --      * USING semanticamente equivalente SOMENTE a
 --          public.is_management(auth.uid())
---          OR (actor_kind = 'user' AND imported_by = auth.uid()).
+--          OR (actor_kind = 'user' AND imported_by = auth.uid())
+--        — validado por comparação INTEGRAL do predicado após
+--        canonicalização determinística (whitespace, parênteses
+--        redundantes, casts ::text e qualificação public. tolerados).
 --      Rejeita: terceiro braço OR, condição permissiva adicional,
---      ausência do agrupamento actor_kind/imported_by, qualquer outro
---      predicado.
+--      coluna adicional, inversão de agrupamento, ausência do
+--      agrupamento actor_kind/imported_by, ou qualquer outro predicado.
 -- =====================================================================
 BEGIN;
 DO $t17$
 DECLARE
   v_count int;
   v_cmd text; v_roles text[]; v_using text; v_norm text;
-  v_or_top int;
-  v_actor_kind_hits int; v_imported_by_hits int;
-  v_is_mgmt_hits int; v_auth_uid_hits int;
+  c_expected constant text :=
+    'is_managementauth.uidORactor_kind=''user''ANDimported_by=auth.uid';
 BEGIN
   SELECT count(*) INTO v_count
     FROM pg_policies
    WHERE schemaname='public' AND tablename='import_batches'
      AND policyname='import_batches_select_own_or_mgmt';
   PERFORM pg_temp.assert_true(v_count = 1,
-    format('T17: expected exactly 1 policy import_batches_select_own_or_mgmt, got %s', v_count));
+    format('T17: expected EXACTLY 1 policy import_batches_select_own_or_mgmt, got %s',
+           v_count));
 
   SELECT cmd, roles, qual
     INTO v_cmd, v_roles, v_using
@@ -1191,50 +1194,16 @@ BEGIN
     v_roles = ARRAY['authenticated']::text[],
     format('T17: roles must be exactly {authenticated}, got %s', v_roles::text));
 
-  v_norm := regexp_replace(coalesce(v_using,''), '\s+', ' ', 'g');
+  -- Canonicalização INTEGRAL determinística da expressão USING.
+  -- Ordem: strip ::text → strip public. → strip whitespace/parênteses.
+  v_norm := regexp_replace(coalesce(v_using,''), '::text', '', 'g');
+  v_norm := regexp_replace(v_norm, 'public\.', '', 'g');
+  v_norm := regexp_replace(v_norm, '[\s()]+', '', 'g');
 
-  -- Braço "management": is_management(auth.uid()) exatamente uma vez.
   PERFORM pg_temp.assert_true(
-    v_norm ~* 'is_management\s*\(\s*auth\.uid\s*\(\s*\)\s*\)',
-    format('T17: USING must call is_management(auth.uid()), got %s', v_using));
-
-  -- Um OR de topo (exatamente um separador ") OR (").
-  SELECT count(*) INTO v_or_top
-    FROM regexp_matches(v_norm, '\)\s*OR\s*\(', 'g');
-  PERFORM pg_temp.assert_true(v_or_top = 1,
-    format('T17: USING must contain exactly one top-level OR, got %s occurrences, got %s',
-           v_or_top, v_using));
-
-  -- Nenhum OR extra em qualquer nível.
-  SELECT count(*) INTO v_or_top
-    FROM regexp_matches(v_norm, '\sOR\s', 'gi');
-  PERFORM pg_temp.assert_true(v_or_top = 1,
-    format('T17: USING must contain exactly one OR total (no third arm), got %s, got %s',
-           v_or_top, v_using));
-
-  -- Braço de propriedade: (actor_kind = 'user' AND imported_by = auth.uid())
-  PERFORM pg_temp.assert_true(
-    v_norm ~* $re$actor_kind\s*=\s*'user'::text$re$
-      AND v_norm ~* 'imported_by\s*=\s*auth\.uid\s*\(\s*\)'
-      AND v_norm ~* $re$actor_kind\s*=\s*'user'::text\s*\)?\s*AND\s*\(?\s*imported_by\s*=\s*auth\.uid$re$,
-    format('T17: USING must contain grouped (actor_kind=user AND imported_by=auth.uid()), got %s', v_using));
-
-  -- Exatamente uma ocorrência de cada termo (rejeita duplicação/terceiro braço).
-  SELECT count(*) INTO v_actor_kind_hits
-    FROM regexp_matches(v_norm, 'actor_kind', 'gi');
-  SELECT count(*) INTO v_imported_by_hits
-    FROM regexp_matches(v_norm, 'imported_by', 'gi');
-  SELECT count(*) INTO v_is_mgmt_hits
-    FROM regexp_matches(v_norm, 'is_management', 'gi');
-  SELECT count(*) INTO v_auth_uid_hits
-    FROM regexp_matches(v_norm, 'auth\.uid', 'gi');
-  PERFORM pg_temp.assert_true(
-    v_actor_kind_hits = 1
-    AND v_imported_by_hits = 1
-    AND v_is_mgmt_hits = 1
-    AND v_auth_uid_hits = 2,
-    format('T17: USING must reference each term exactly once (actor_kind=%s imported_by=%s is_management=%s auth.uid=%s), got %s',
-           v_actor_kind_hits, v_imported_by_hits, v_is_mgmt_hits, v_auth_uid_hits, v_using));
+    v_norm = c_expected,
+    format('T17: USING expression must be canonically equivalent to public.is_management(auth.uid()) OR (actor_kind = ''user'' AND imported_by = auth.uid()). expected_norm=%L got_norm=%L raw=%L',
+           c_expected, v_norm, v_using));
 END
 $t17$;
 ROLLBACK;
