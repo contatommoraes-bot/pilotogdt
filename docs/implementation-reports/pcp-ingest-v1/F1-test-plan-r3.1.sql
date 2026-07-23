@@ -789,24 +789,45 @@ $t9$;
 ROLLBACK;
 
 -- =====================================================================
--- T10: quatro CONSTRAINT TRIGGERs F1 validados individualmente por
---      pg_catalog + pg_get_triggerdef. Sem subprograma local; helper
---      utilizado: pg_temp.assert_trigger_definition. Cada trigger é
---      validado por: nome, tabela/OID, função/OID, CONSTRAINT TRIGGER,
---      AFTER, INSERT, UPDATE OF <coluna>, FOR EACH ROW, DEFERRABLE,
---      INITIALLY DEFERRED.
+-- T10: quatro CONSTRAINT TRIGGERs F1 validados por CATÁLOGO EXATO
+--      (pg_trigger.tgtype bits, tgconstraint, tgdeferrable,
+--      tginitdeferred, tgfoid, tgrelid, tgattr), com contagem global
+--      fechada = 4 sobre as quatro funções F1. pg_get_triggerdef é
+--      utilizado apenas como diagnóstico complementar. Cada trigger é
+--      resolvido pela combinação (tgrelid, tgname, NOT tgisinternal) e
+--      deve existir em EXATAMENTE uma linha.
+--
+--      Regras exigidas por trigger (via pg_trigger):
+--        * tgconstraint <> 0      (CONSTRAINT TRIGGER)
+--        * tgdeferrable = true
+--        * tginitdeferred = true
+--        * tgfoid = OID exato da função F1 alvo
+--        * tgrelid = OID exato da tabela alvo
+--        * tgtype ROW bit (1) SET     → FOR EACH ROW
+--        * tgtype BEFORE bit (2) CLEAR → AFTER
+--        * tgtype INSTEAD OF bit (64) CLEAR
+--        * tgtype INSERT bit (4) SET
+--        * tgtype UPDATE bit (16) SET
+--        * tgtype DELETE bit (8) CLEAR
+--        * tgtype TRUNCATE bit (32) CLEAR
+--        * tgattr contém EXATAMENTE 1 coluna cujo attnum = UPDATE OF
+--          esperado.
 -- =====================================================================
 BEGIN;
 DO $t10$
 DECLARE
-  v_def   text;
-  v_tgrelid oid;  v_expected_tgrelid oid;
-  v_tgfoid  oid;  v_expected_tgfoid  oid;
-  v_isconstraint bool;
-  v_tgname text; v_tblname text; v_fnname text; v_updof text;
-
-  -- Iteração inline sobre o conjunto de triggers alvo.
   c_triggers RECORD;
+  v_tgrelid oid; v_expected_tgrelid oid;
+  v_tgfoid  oid; v_expected_tgfoid  oid;
+  v_tgtype  smallint;
+  v_tgconstraint oid;
+  v_tgdeferrable bool; v_tginitdeferred bool;
+  v_tgattr  int2vector;
+  v_attnums smallint[];
+  v_expected_attnum smallint;
+  v_row_count int;
+  v_global_count int;
+  v_def_diag text;
 BEGIN
   FOR c_triggers IN
     SELECT * FROM (VALUES
@@ -828,66 +849,122 @@ BEGIN
        'succeeded_attempt_id')
     ) AS t(tg_name, tbl_schema, tbl_name, fn_schema, fn_name, upd_of_col)
   LOOP
-    v_tgname  := c_triggers.tg_name;
-    v_tblname := c_triggers.tbl_name;
-    v_fnname  := c_triggers.fn_name;
-    v_updof   := c_triggers.upd_of_col;
-
-    -- Resolve OID físico esperado da tabela e função (falha se ausentes).
     v_expected_tgrelid := format('%I.%I', c_triggers.tbl_schema, c_triggers.tbl_name)::regclass::oid;
     v_expected_tgfoid  := to_regprocedure(format('%I.%I()', c_triggers.fn_schema, c_triggers.fn_name));
     IF v_expected_tgfoid IS NULL THEN
-      RAISE EXCEPTION 'T10: trigger fn %.%() not found', c_triggers.fn_schema, c_triggers.fn_name
+      RAISE EXCEPTION 'T10: trigger fn %.%() not found',
+        c_triggers.fn_schema, c_triggers.fn_name
         USING ERRCODE = 'P0001';
     END IF;
 
-    -- Recupera catálogo real do trigger.
-    SELECT tg.tgrelid, tg.tgfoid, tg.tgconstraint <> 0
-      INTO v_tgrelid, v_tgfoid, v_isconstraint
+    -- Resolução por (tgrelid, tgname, NOT tgisinternal) — EXATAMENTE 1 linha.
+    SELECT count(*) INTO v_row_count
       FROM pg_trigger tg
-      JOIN pg_class   t ON t.oid = tg.tgrelid
-      JOIN pg_namespace n ON n.oid = t.relnamespace
-     WHERE n.nspname = 'public'
-       AND tg.tgname = v_tgname
+     WHERE tg.tgrelid = v_expected_tgrelid
+       AND tg.tgname  = c_triggers.tg_name
        AND NOT tg.tgisinternal;
-    IF NOT FOUND THEN
-      RAISE EXCEPTION 'T10: trigger % not found on public.*', v_tgname
-        USING ERRCODE = 'P0001';
-    END IF;
+    PERFORM pg_temp.assert_true(v_row_count = 1,
+      format('T10: expected EXACTLY 1 non-internal trigger % on %s, got %s',
+             c_triggers.tg_name, v_expected_tgrelid::regclass, v_row_count));
 
-    PERFORM pg_temp.assert_true(v_isconstraint,
-      format('T10: % must be a CONSTRAINT TRIGGER', v_tgname));
-    PERFORM pg_temp.assert_true(v_tgrelid = v_expected_tgrelid,
-      format('T10: % must be on public.%, got tgrelid=%s expected=%s',
-             v_tgname, v_tblname, v_tgrelid::regclass, v_expected_tgrelid::regclass));
+    SELECT tg.tgrelid, tg.tgfoid, tg.tgtype,
+           tg.tgconstraint, tg.tgdeferrable, tg.tginitdeferred,
+           tg.tgattr
+      INTO v_tgrelid, v_tgfoid, v_tgtype,
+           v_tgconstraint, v_tgdeferrable, v_tginitdeferred,
+           v_tgattr
+      FROM pg_trigger tg
+     WHERE tg.tgrelid = v_expected_tgrelid
+       AND tg.tgname  = c_triggers.tg_name
+       AND NOT tg.tgisinternal;
+
+    -- CONSTRAINT TRIGGER + deferrability por catálogo.
+    PERFORM pg_temp.assert_true(v_tgconstraint <> 0::oid,
+      format('T10: % must be a CONSTRAINT TRIGGER (pg_trigger.tgconstraint<>0), got tgconstraint=%s',
+             c_triggers.tg_name, v_tgconstraint));
+    PERFORM pg_temp.assert_true(v_tgdeferrable IS TRUE,
+      format('T10: % must be DEFERRABLE (tgdeferrable=true)', c_triggers.tg_name));
+    PERFORM pg_temp.assert_true(v_tginitdeferred IS TRUE,
+      format('T10: % must be INITIALLY DEFERRED (tginitdeferred=true)', c_triggers.tg_name));
+
+    -- Função e tabela: comparação por OID exato.
     PERFORM pg_temp.assert_true(v_tgfoid = v_expected_tgfoid,
-      format('T10: % must EXECUTE FUNCTION public.%(), got tgfoid=%s expected=%s',
-             v_tgname, v_fnname, v_tgfoid::regprocedure, v_expected_tgfoid::regprocedure));
+      format('T10: % must EXECUTE FUNCTION %s, got %s',
+             c_triggers.tg_name, v_expected_tgfoid::regprocedure, v_tgfoid::regprocedure));
+    PERFORM pg_temp.assert_true(v_tgrelid = v_expected_tgrelid,
+      format('T10: % must be on %s, got %s',
+             c_triggers.tg_name, v_expected_tgrelid::regclass, v_tgrelid::regclass));
 
-    -- Cross-check textual via pg_get_triggerdef (schema-qualificado).
-    v_def := pg_temp.assert_trigger_definition(v_tgname);
-    PERFORM pg_temp.assert_true(position('CONSTRAINT TRIGGER' in v_def) > 0,
-      format('T10: % must be CONSTRAINT TRIGGER, def=%s', v_tgname, v_def));
-    PERFORM pg_temp.assert_true(position('AFTER' in v_def) > 0,
-      format('T10: % must be AFTER, def=%s', v_tgname, v_def));
-    PERFORM pg_temp.assert_true(position('INSERT' in v_def) > 0,
-      format('T10: % must fire on INSERT, def=%s', v_tgname, v_def));
+    -- Bits de tgtype: ROW=1, BEFORE=2, INSERT=4, DELETE=8, UPDATE=16,
+    -- TRUNCATE=32, INSTEAD OF=64. Cada evento é verificado individualmente
+    -- por presença (SET) ou ausência (CLEAR) do bit correspondente.
+    PERFORM pg_temp.assert_true((v_tgtype & 1) <> 0,
+      format('T10: % must be FOR EACH ROW (tgtype ROW bit SET), tgtype=%s',
+             c_triggers.tg_name, v_tgtype));
+    PERFORM pg_temp.assert_true((v_tgtype & 2) = 0,
+      format('T10: % must be AFTER (tgtype BEFORE bit CLEAR), tgtype=%s',
+             c_triggers.tg_name, v_tgtype));
+    PERFORM pg_temp.assert_true((v_tgtype & 64) = 0,
+      format('T10: % must NOT be INSTEAD OF (tgtype INSTEAD bit CLEAR), tgtype=%s',
+             c_triggers.tg_name, v_tgtype));
+    PERFORM pg_temp.assert_true((v_tgtype & 4) <> 0,
+      format('T10: % must fire on INSERT (tgtype INSERT bit SET), tgtype=%s',
+             c_triggers.tg_name, v_tgtype));
+    PERFORM pg_temp.assert_true((v_tgtype & 16) <> 0,
+      format('T10: % must fire on UPDATE (tgtype UPDATE bit SET), tgtype=%s',
+             c_triggers.tg_name, v_tgtype));
+    PERFORM pg_temp.assert_true((v_tgtype & 8) = 0,
+      format('T10: % must NOT fire on DELETE (tgtype DELETE bit CLEAR), tgtype=%s',
+             c_triggers.tg_name, v_tgtype));
+    PERFORM pg_temp.assert_true((v_tgtype & 32) = 0,
+      format('T10: % must NOT fire on TRUNCATE (tgtype TRUNCATE bit CLEAR), tgtype=%s',
+             c_triggers.tg_name, v_tgtype));
+
+    -- tgattr: EXATAMENTE 1 coluna, cujo attnum = coluna UPDATE OF esperada.
+    v_attnums := string_to_array(btrim(v_tgattr::text), ' ')::smallint[];
     PERFORM pg_temp.assert_true(
-      position(format('UPDATE OF %s', v_updof) in v_def) > 0,
-      format('T10: % must fire on UPDATE OF %s, def=%s', v_tgname, v_updof, v_def));
+      v_attnums IS NOT NULL AND array_length(v_attnums, 1) = 1,
+      format('T10: % must reference EXACTLY ONE UPDATE OF column via tgattr, got tgattr=%L',
+             c_triggers.tg_name, v_tgattr::text));
+    SELECT att.attnum INTO v_expected_attnum
+      FROM pg_attribute att
+     WHERE att.attrelid = v_expected_tgrelid
+       AND att.attname  = c_triggers.upd_of_col
+       AND att.attnum > 0
+       AND NOT att.attisdropped;
+    PERFORM pg_temp.assert_true(v_expected_attnum IS NOT NULL,
+      format('T10: column %s.%s not found for UPDATE OF resolution',
+             c_triggers.tbl_name, c_triggers.upd_of_col));
+    PERFORM pg_temp.assert_true(v_attnums[1] = v_expected_attnum,
+      format('T10: % UPDATE OF column must be %s (attnum=%s), got tgattr=%L',
+             c_triggers.tg_name, c_triggers.upd_of_col,
+             v_expected_attnum, v_tgattr::text));
+
+    -- Diagnóstico complementar (NÃO normativo) via pg_get_triggerdef.
+    v_def_diag := pg_temp.assert_trigger_definition(c_triggers.tg_name);
     PERFORM pg_temp.assert_true(
-      position(format('ON public.%s', v_tblname) in v_def) > 0
-      OR position(format('ON %I.%I', c_triggers.tbl_schema, v_tblname) in v_def) > 0,
-      format('T10: % must reference public.%, def=%s', v_tgname, v_tblname, v_def));
-    PERFORM pg_temp.assert_true(position('DEFERRABLE' in v_def) > 0
-                                AND position('INITIALLY DEFERRED' in v_def) > 0,
-      format('T10: % must be DEFERRABLE INITIALLY DEFERRED, def=%s', v_tgname, v_def));
-    PERFORM pg_temp.assert_true(position('FOR EACH ROW' in v_def) > 0,
-      format('T10: % must be FOR EACH ROW, def=%s', v_tgname, v_def));
-    PERFORM pg_temp.assert_true(
-      position(format('EXECUTE FUNCTION public.%s(', v_fnname) in v_def) > 0,
-      format('T10: % must EXECUTE FUNCTION public.%s(), def=%s', v_tgname, v_fnname, v_def));
+      position('CONSTRAINT TRIGGER' in v_def_diag) > 0,
+      format('T10: diagnostic — pg_get_triggerdef for % must include CONSTRAINT TRIGGER, def=%s',
+             c_triggers.tg_name, v_def_diag));
   END LOOP;
+
+  -- Contagem global fechada: EXATAMENTE 4 triggers não-internos usando as
+  -- quatro funções F1 (rejeita quinto trigger reutilizando as mesmas fns).
+  SELECT count(*) INTO v_global_count
+    FROM pg_trigger tg
+    JOIN pg_proc    p ON p.oid = tg.tgfoid
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+   WHERE NOT tg.tgisinternal
+     AND n.nspname = 'public'
+     AND p.proname IN (
+       'pcp_check_attempt_batch_mirror',
+       'pcp_check_batch_attempt_mirror',
+       'pcp_ingestions_check_current_attempt',
+       'pcp_ingestions_check_succeeded_attempt'
+     );
+  PERFORM pg_temp.assert_true(v_global_count = 4,
+    format('T10: expected EXACTLY 4 non-internal triggers using the 4 F1 trigger functions, got %s',
+           v_global_count));
 END
 $t10$;
 ROLLBACK;
