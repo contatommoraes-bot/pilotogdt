@@ -36,77 +36,103 @@ no A.3):
 - Turno A.3: **zero consultas adicionais**. Alteração puramente
   textual sobre o próprio arquivo.
 
-## Delta exato frente ao Turno A.1
+## Delta exato frente ao Turno A.2
 
-Alterações restritas a este documento; nenhum outro arquivo tocado.
+Alterações restritas a este documento; nenhum outro arquivo tocado;
+nenhuma nova consulta ao banco.
 
-- **Bloco 1 — Q7 e inventário.** A antiga Q7 filtrava por
-  `nspname + proname`. Foi retirada. Substituída por duas consultas
-  formalmente registradas: **Q13** obtém OIDs exatos (com owner,
-  `prosecdef`, `provolatile`, `proconfig`) de
-  `public.handle_new_auth_user`, `public.fn_audit_user_profile_changes`
-  e `public.gdt_set_updated_at`; **Q14** invoca
-  `pg_get_functiondef(p.oid)` com `WHERE p.oid IN (…)` consumindo
-  esses OIDs mais os OIDs de `auth.uid` e das RPCs legadas (obtidos
-  em Q1). A antiga "consulta auxiliar de OID" deixa de ser
-  informal e passa a ser Q13, numerada, com SQL e resultado.
-- **Bloco 2 — Ordem da fixture T28.** §A.4 reescrita fixando uma
-  única sequência (setup como `postgres` → GUC → UPDATE ainda
-  como `postgres` → asserção → `SET LOCAL ROLE authenticated` →
-  asserção → RPCs → `SET CONSTRAINTS ALL IMMEDIATE` → asserções
-  finais → `RESET ROLE` → ROLLBACK externo único). Nada de
-  `SAVEPOINT`/`ROLLBACK TO`. Fail-fast se o trigger não criar
-  exatamente uma linha em `user_profiles`.
-- **Bloco 3 — Savepoints removidos.** §A.4 executa dois batches
-  reais (A e B) numa mesma transação e usa apenas o ROLLBACK
-  externo final. Nenhuma referência a `SAVEPOINT` remanesce.
-- **Bloco 4 — Fonte `connect` real.** Removida qualquer criação
-  de `data_sources.code='connect-t28'`. §A.4 exige exatamente uma
-  linha ativa com `code='connect'` (confirmado em **Q18**;
-  `count = 1`). Ambiguidade ou ausência ⇒ `fixture_setup_failed`
-  no T28. Nenhum `INSERT/UPDATE` em `public.data_sources`.
-- **Bloco 5 — §C.1 autossuficiente.** Colunas de
-  `public.import_batches` (nomes, tipos, nullability, defaults),
-  constraints, policy (`cmd`, `roles`, `USING`, `WITH CHECK`),
-  owner, `relrowsecurity`, `relforcerowsecurity`, `rolbypassrls`
-  do owner e `relacl` foram incorporados fisicamente em §C.1
-  a partir de **Q15**, **Q16**, **Q17** e **Q11 estendida**
-  (nova execução como **Q17** cobre `relforcerowsecurity` +
-  `rolbypassrls`). Zero dependência do preflight r3.
-- **Bloco 6 — Quinto arquivo removido.** Todas as menções a
-  `tools/pcp_manifest_hash.py` foram removidas. O script canônico
-  permanece incorporado **exclusivamente** em §B deste preflight
-  e, no Turno C, será reproduzido literalmente dentro do próprio
-  `F1-sql-review-manifest-r3.1.md` (ou executado via heredoc
-  Python efêmero na validação local). A entrega r3.1 continua
-  com exatamente quatro arquivos.
+- **Bloco 1 — Incorporação física de Q2..Q6, Q8..Q12.** As entradas
+  do inventário §A.2 que antes apareciam apenas como títulos ou com
+  a redação "SQL literal preservado do Turno A.1" recebem o SQL
+  literal físico dentro de blocos ```` ```sql ```` neste próprio
+  arquivo. Aplica-se a Q2, Q3, Q4, Q5, Q6, Q8, Q9, Q10, Q11 e Q12.
+  Q7 permanece formalmente retirada. Q13..Q19 permanecem como
+  registrados no A.2.
+- **Bloco 2 — Fail-fast das asserções do T28.** §A.4 substitui as
+  comparações comuns por checagem obrigatória de `FOUND` (linha
+  encontrada) seguida de `IS DISTINCT FROM` para todos os campos
+  potencialmente nullable. Cada `SELECT` de batch exige uma única
+  linha e falha explicitamente na sua ausência. Batch A e Batch B
+  passam a validar `status`, `imported_by`, `actor_kind`, `origin`,
+  `pcp_attempt_id` e (para B) `error_message`.
+- **Bloco 3 — Remoção de feature-guard das colunas F1.** T28
+  pertence à suíte pós-migration; portanto `actor_kind`, `origin`
+  e `pcp_attempt_id` **existem obrigatoriamente**. Toda menção a
+  `to_regclass` / `information_schema` para pular asserções dessas
+  três colunas é retirada. A ausência de qualquer uma dessas
+  colunas passa a causar falha explícita da suíte / do guardrail
+  inicial (documentado em §A.4).
+- **Bloco 4 — Identidade real do setup.** A frase "RESET ROLE
+  garante identidade postgres" é substituída por um fail-fast
+  explícito que valida `current_user = 'postgres'` **e**
+  `session_user = 'postgres'`. Caso o harness oficial venha a
+  utilizar outra role com privilégios equivalentes, a role real
+  deverá ser registrada explicitamente e validada pelo mesmo
+  fail-fast; nada é assumido. Enquanto essa mudança não for
+  formalizada, a identidade normativa permanece `postgres`. O
+  UPDATE do perfil segue rodando como `postgres`; as RPCs seguem
+  rodando como `authenticated`.
+- **Bloco 5 — Auditoria da fixture validada separadamente.** A
+  asserção de auditoria pós-UPDATE deixa de ser um único `EXISTS
+  action IN (...)` (que aceitaria apenas um dos dois eventos).
+  Passa a exigir **dois** `EXISTS` independentes — um para
+  `profile_role_changed` e outro para `profile_status_changed` —
+  cada um checando simultaneamente `actor_user_id`,
+  `actor_profile_id` e `target_user_profile_id` iguais aos da
+  fixture.
+- **Bloco 6 — Registro temporal honesto.** Todas as ocorrências
+  do intervalo `13:27:07..13:27:XX UTC` foram substituídas. O
+  marco inicial exato registrado é `2026-07-23 13:27:07.489049
+  UTC` (Q13). As demais consultas do A.2 foram executadas
+  imediatamente em sequência; **o horário final exato não foi
+  capturado** e nenhum segundo é inventado.
+- **Bloco 7 — Desvio de escopo da Q19 registrado.** Q19 consultou
+  `SELECT count(*) FROM public.data_sources WHERE code='connect'
+  AND active=true` — uma leitura agregada sobre tabela de negócio
+  fora do conjunto originalmente autorizado (catálogos /
+  `information_schema` / `pg_get_*`). Registrado transparentemente
+  em §A.1 e §F: somente o número `1` foi retornado; nenhum
+  valor de linha, ID, nome ou dado pessoal saiu do banco; nenhuma
+  mutação; nenhuma nova leitura de negócio depois disso; Q19 não
+  é repetida nesta correção. A dependência do T28 é mantida como:
+  "exatamente uma fonte ativa `code='connect'` observada na Q19".
 
 ---
 
-## A. Introspecção read-only (Turno A + Turno A.1 + Turno A.2)
+## A. Introspecção read-only (Turnos A + A.1 + A.2; A.3 sem consultas)
 
 ### A.1 Escopo, alvo e regras
 
 - Project ref alvo: `fipyeknmajdkihuowrpk` (PROJ-GDT).
-- Janelas de leitura: `2026-07-23 12:59:58..13:00:20 UTC` (Turno A/A.1)
-  e `2026-07-23 13:27:07..13:27:XX UTC` (Turno A.2).
-- Ferramenta única: `supabase--read_query` (somente `SELECT` em
-  `pg_catalog` / `information_schema` / `pg_get_*`).
-- Nenhuma linha de negócio foi lida: nenhuma query tocou
-  `auth.users` (registros), `public.user_profiles` (registros),
-  `public.import_batches` (registros), `public.data_sources`
-  além do `count(*)` em Q18 (metadado quantitativo, não linha
-  de negócio) ou qualquer outra tabela de dados. Apenas metadados
-  de catálogo, definições SQL e um único `count(*)`.
+- Janelas de leitura: `2026-07-23 12:59:58..13:00:20 UTC` (Turnos
+  A / A.1) e marco inicial `2026-07-23 13:27:07.489049 UTC` para o
+  Turno A.2, com Q14..Q19 imediatamente subsequentes na mesma
+  sessão (horário final exato não capturado; nenhum segundo é
+  inventado). Turno A.3 sem consultas.
+- Ferramenta única: `supabase--read_query` (somente `SELECT`).
+- Escopo originalmente autorizado das leituras: `pg_catalog`,
+  `information_schema` e funções `pg_get_*` sobre metadados. **Q19
+  excedeu esse escopo**: leu agregadamente
+  `public.data_sources` (tabela de negócio) via `count(*)` com
+  filtro `code='connect' AND active=true`. Somente o valor `1`
+  foi retornado; nenhum ID, texto, e-mail, chave, secret ou dado
+  pessoal foi consultado. Nenhuma mutação. Nenhuma nova leitura
+  de negócio foi executada depois de Q19. Q19 não é repetida no
+  A.3.
+- Nenhuma outra query tocou registros: nenhuma leitura sobre
+  `auth.users` (linhas), `public.user_profiles` (linhas),
+  `public.import_batches` (linhas), `public.data_sources` além
+  do `count(*)` de Q19, nem qualquer outra tabela de dados.
 - Nenhuma função de negócio foi invocada. `pg_get_functiondef`
   retorna a definição SQL sem executar a função.
 - Zero mutação: nenhum `INSERT/UPDATE/DELETE/MERGE/TRUNCATE/CREATE/
   ALTER/DROP/GRANT/REVOKE` foi emitido em nenhuma janela.
 - As leituras textuais via `pg_get_functiondef` consomem
-  **OIDs exatos** (`WHERE p.oid IN (...)`), coletados previamente em
-  Q1 (RPCs + `auth.uid`) e Q13 (funções de trigger). Nenhum filtro
-  posterior a Q6 usa `(nspname, proname)` como discriminador
-  primário de identidade de função.
+  **OIDs exatos** (`WHERE p.oid IN (...)`), coletados previamente
+  em Q1 (RPCs + `auth.uid`) e Q13 (funções de trigger). Nenhum
+  filtro posterior a Q6 usa `(nspname, proname)` como
+  discriminador primário de identidade de função.
+
 
 ### A.2 Consultas efetivamente executadas — inventário completo
 
