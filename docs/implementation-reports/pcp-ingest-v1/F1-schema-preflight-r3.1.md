@@ -156,7 +156,7 @@ nenhuma nova consulta ao banco.
   A / A.1) e marco inicial `2026-07-23 13:27:07.489049 UTC` para o
   Turno A.2, com Q14..Q19 imediatamente subsequentes na mesma
   sessão (horário final exato não capturado; nenhum segundo é
-  inventado). Turno A.3 sem consultas.
+  inventado). Turnos A.3 e A.4 sem consultas adicionais.
 - Ferramenta única: `supabase--read_query` (somente `SELECT`).
 - Escopo originalmente autorizado das leituras: `pg_catalog`,
   `information_schema` e funções `pg_get_*` sobre metadados. **Q19
