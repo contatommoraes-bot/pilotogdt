@@ -147,7 +147,7 @@ nenhuma nova consulta ao banco.
 
 ---
 
-## A. Introspecção read-only (Turnos A + A.1 + A.2; A.3 sem consultas)
+## A. Introspecção read-only (Turnos A + A.1 + A.2; A.3 e A.4 sem consultas adicionais)
 
 ### A.1 Escopo, alvo e regras
 
