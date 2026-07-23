@@ -535,23 +535,19 @@ executada aqui**): configurar `request.jwt.claim.sub` via
 
 #### A.3.2 `auth.users` — colunas, constraints, índices, triggers
 
-Declaração honesta (Turno A.4): as leituras Q2/Q3/Q4 foram
-executadas nos Turnos A / A.1 e observaram, respectivamente, as
-colunas físicas, as constraints e os índices de `auth.users`
-(inclusive os índices únicos usados pela fixture do T28 —
-notadamente o índice único sobre `id` e o índice único sobre
-`email` mantidos pelo próprio schema `auth`, cuja existência é
-pressuposta por qualquer INSERT sintético em `auth.users`).
-**Entretanto, o conteúdo tabular completo dessas três leituras
-(nomes de coluna, tipos, `is_nullable`, `column_default`,
-definições exatas das constraints e definições exatas dos índices)
-não está preservado literalmente no histórico desta sessão** e,
-portanto, **não é reproduzido fisicamente aqui**. Nada é
-reconstruído, resumido como se fosse literal, ou inventado. Se o
-Turno B / Turno C precisar desses valores em forma tabular, uma
-nova rodada explicitamente autorizada de introspecção read-only
-deverá reexecutar Q2/Q3/Q4 e anexar as tabelas aqui — nenhuma
-outra fonte é aceita.
+As consultas Q2/Q3/Q4 foram executadas e inspecionaram as colunas,
+constraints e índices de `auth.users`. Entretanto, os resultados
+tabulares completos dessas consultas não estão preservados
+literalmente nesta sessão. Por isso, este documento não afirma
+nomes, quantidades ou definições específicas de constraints e
+índices além do que esteja fisicamente reproduzido e suportado por
+outra evidência preservada. A fixture do T28 utiliza e-mail
+derivado de UUID para reduzir risco de colisão, sem assumir uma
+constraint ou índice único sobre `email`. Se o Turno B / Turno C
+precisar desses valores em forma tabular, uma nova rodada
+explicitamente autorizada de introspecção read-only deverá
+reexecutar Q2/Q3/Q4 e anexar as tabelas aqui — nenhuma outra fonte
+é aceita.
 
 O único elemento estrutural de `auth.users` reproduzido
 integralmente neste documento é o **trigger não interno**
