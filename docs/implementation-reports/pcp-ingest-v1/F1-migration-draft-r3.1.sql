@@ -1520,62 +1520,69 @@ ALTER TABLE public.pcp_ingestions
 COMMIT;
 
 -- =============================================================================
--- ROLLBACK EXECUTÁVEL (item 9 da r3 — restaura snapshot pré-F1 completo)
--- Enviado como bloco separado envolvido em BEGIN;...COMMIT;.
--- Removido o prefixo `--` para execução direta pela auditoria.
+-- ROLLBACK EXECUTÁVEL (item 9 do Turno B — restaura snapshot pré-F1 completo).
+-- Bloco único, executável e mecanicamente extraível entre os marcadores
+-- literais abaixo. Não existe nenhum outro corpo de rollback neste arquivo.
 -- =============================================================================
--- BEGIN;
---   ALTER TABLE public.pcp_ingestions DROP CONSTRAINT pcp_ingestions_succeeded_attempt_fk;
---   ALTER TABLE public.pcp_ingestions DROP CONSTRAINT pcp_ingestions_current_attempt_fk;
---   DROP FUNCTION public.pcp_finalize(uuid,text,integer,text,text,jsonb,text,jsonb,public.pcp_error_code);
---   DROP FUNCTION public.pcp_open_import_batch_system(uuid,text,integer,text,text,text,text,integer);
---   DROP FUNCTION public.pcp_lease_takeover(uuid,text,text,interval);
---   DROP FUNCTION public.pcp_lease_renew(uuid,text,integer,text,interval);
---   DROP FUNCTION public.pcp_commit_begin(uuid,text,integer,text,text,interval);
---   DROP FUNCTION public.pcp_prepare(text,bigint,integer,date,timestamptz,text,bytea);
---   DROP FUNCTION public.pcp_finalization_digest(uuid,text,jsonb,text,jsonb,text);
---   DROP FUNCTION public.pcp_normalize_integrity_facts(jsonb);
---   DROP FUNCTION public.pcp_normalize_counters(jsonb, text);
---   DROP FUNCTION public.pcp_json_to_uint32(jsonb, boolean);
---   DROP TRIGGER pcp_batch_attempt_mirror_chk ON public.import_batches;
---   DROP FUNCTION public.pcp_check_batch_attempt_mirror();
---   DROP TRIGGER pcp_attempt_batch_mirror_chk ON public.pcp_ingestion_attempts;
---   DROP FUNCTION public.pcp_check_attempt_batch_mirror();
---   -- Restaura ACL pré-F1 (registrada em §3 do preflight r3).
---   REVOKE ALL ON public.import_batches FROM authenticated, service_role;
---   GRANT INSERT, SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
---     ON public.import_batches TO anon;
---   GRANT INSERT, SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
---     ON public.import_batches TO authenticated;
---   GRANT INSERT, SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
---     ON public.import_batches TO service_role;
---   GRANT SELECT, INSERT ON public.import_batches TO sandbox_exec;
---   DO $do$ BEGIN
---     IF current_setting('server_version_num')::int >= 160000 THEN
---       EXECUTE 'GRANT MAINTAIN ON public.import_batches TO anon, authenticated, service_role';
---     END IF;
---   END $do$;
---   DROP INDEX public.import_batches_pcp_attempt_uk;
---   DROP POLICY import_batches_select_own_or_mgmt ON public.import_batches;
---   CREATE POLICY import_batches_select_own_or_mgmt ON public.import_batches
---     FOR SELECT TO authenticated
---     USING (public.is_management(auth.uid()) OR imported_by = auth.uid());
---   ALTER TABLE public.import_batches DROP CONSTRAINT import_batches_actor_shape_chk;
---   ALTER TABLE public.import_batches
---     DROP COLUMN pcp_attempt_id, DROP COLUMN origin, DROP COLUMN actor_kind;
---   ALTER TABLE public.import_batches ALTER COLUMN imported_by SET NOT NULL;
---   DROP TRIGGER pcp_ingestions_succeeded_attempt_chk ON public.pcp_ingestions;
---   DROP FUNCTION public.pcp_ingestions_check_succeeded_attempt();
---   DROP TRIGGER pcp_ingestions_current_attempt_chk ON public.pcp_ingestions;
---   DROP FUNCTION public.pcp_ingestions_check_current_attempt();
---   DROP TABLE public.pcp_ingestion_attempts;
---   DROP TABLE public.pcp_ingestions;
---   DROP FUNCTION public.pcp_error_message_for(text, public.pcp_error_code);
---   DROP FUNCTION public.pcp_norm_extracted_at(timestamptz);
---   DROP FUNCTION public.pcp_bytea_eq_ct(bytea,bytea);
---   DROP FUNCTION public.pcp_hash_token(text,text);
---   DROP TYPE public.pcp_error_code;
---   DROP TYPE public.pcp_integrity_cause;
---   DROP TYPE public.pcp_attempt_state;
---   DROP TYPE public.pcp_ingestion_status;
--- COMMIT;
+-- >>> BEGIN F1 ROLLBACK EXECUTABLE <<<
+BEGIN;
+  ALTER TABLE public.pcp_ingestions DROP CONSTRAINT pcp_ingestions_succeeded_attempt_fk;
+  ALTER TABLE public.pcp_ingestions DROP CONSTRAINT pcp_ingestions_current_attempt_fk;
+  DROP FUNCTION public.pcp_finalize(uuid,text,integer,text,text,jsonb,text,jsonb,public.pcp_error_code);
+  DROP FUNCTION public.pcp_open_import_batch_system(uuid,text,integer,text,text,text,text,integer);
+  DROP FUNCTION public.pcp_lease_takeover(uuid,text,text,interval);
+  DROP FUNCTION public.pcp_lease_renew(uuid,text,integer,text,interval);
+  DROP FUNCTION public.pcp_commit_begin(uuid,text,integer,text,text,interval);
+  DROP FUNCTION public.pcp_prepare(text,bigint,integer,date,timestamptz,text,bytea);
+  DROP FUNCTION public.pcp_finalization_digest(uuid,text,jsonb,text,jsonb,text);
+  DROP FUNCTION public.pcp_normalize_integrity_facts(jsonb);
+  DROP FUNCTION public.pcp_normalize_counters(jsonb, text);
+  DROP FUNCTION public.pcp_json_to_uint32(jsonb, boolean);
+  DROP TRIGGER pcp_batch_attempt_mirror_chk ON public.import_batches;
+  DROP FUNCTION public.pcp_check_batch_attempt_mirror();
+  DROP TRIGGER pcp_attempt_batch_mirror_chk ON public.pcp_ingestion_attempts;
+  DROP FUNCTION public.pcp_check_attempt_batch_mirror();
+  -- Restaura ACL pré-F1 de import_batches (registrada em §3 do preflight r3.1).
+  REVOKE ALL ON public.import_batches FROM authenticated, service_role;
+  GRANT INSERT, SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
+    ON public.import_batches TO anon;
+  GRANT INSERT, SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
+    ON public.import_batches TO authenticated;
+  GRANT INSERT, SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
+    ON public.import_batches TO service_role;
+  DO $do$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sandbox_exec') THEN
+      EXECUTE 'GRANT SELECT, INSERT ON public.import_batches TO sandbox_exec';
+    END IF;
+  END $do$;
+  DO $do$ BEGIN
+    IF current_setting('server_version_num')::int >= 160000 THEN
+      EXECUTE 'GRANT MAINTAIN ON public.import_batches TO anon, authenticated, service_role';
+    END IF;
+  END $do$;
+  DROP INDEX public.import_batches_pcp_attempt_uk;
+  DROP POLICY import_batches_select_own_or_mgmt ON public.import_batches;
+  CREATE POLICY import_batches_select_own_or_mgmt ON public.import_batches
+    FOR SELECT TO authenticated
+    USING (public.is_management(auth.uid()) OR imported_by = auth.uid());
+  ALTER TABLE public.import_batches DROP CONSTRAINT import_batches_actor_shape_chk;
+  ALTER TABLE public.import_batches
+    DROP COLUMN pcp_attempt_id, DROP COLUMN origin, DROP COLUMN actor_kind;
+  ALTER TABLE public.import_batches ALTER COLUMN imported_by SET NOT NULL;
+  DROP TRIGGER pcp_ingestions_succeeded_attempt_chk ON public.pcp_ingestions;
+  DROP FUNCTION public.pcp_ingestions_check_succeeded_attempt();
+  DROP TRIGGER pcp_ingestions_current_attempt_chk ON public.pcp_ingestions;
+  DROP FUNCTION public.pcp_ingestions_check_current_attempt();
+  DROP TABLE public.pcp_ingestion_attempts;
+  DROP TABLE public.pcp_ingestions;
+  DROP FUNCTION public.pcp_error_message_for(text, public.pcp_error_code);
+  DROP FUNCTION public.pcp_norm_extracted_at(timestamptz);
+  DROP FUNCTION public.pcp_bytea_eq_ct(bytea,bytea);
+  DROP FUNCTION public.pcp_hash_token(text,text);
+  DROP TYPE public.pcp_error_code;
+  DROP TYPE public.pcp_integrity_cause;
+  DROP TYPE public.pcp_attempt_state;
+  DROP TYPE public.pcp_ingestion_status;
+COMMIT;
+-- >>> END F1 ROLLBACK EXECUTABLE <<<
+
