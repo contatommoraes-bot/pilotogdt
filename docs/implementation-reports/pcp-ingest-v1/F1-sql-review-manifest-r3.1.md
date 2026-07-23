@@ -655,12 +655,12 @@ R2 ocorre apenas com `state='uploaded'`.
 - **Origem única:** `F1-schema-preflight-r3.1.md`, seção `### A.4`,
   linhas **957..1241** inclusivas (fences ```` ``` ```` inclusive).
 - **Localização física após a gravação deste manifesto:** linhas
-  **662..946** inclusivas.
+  **667..951** inclusivas.
 - SHA-256 do slice de origem (preflight 957..1241, LF, sem BOM):
   **`538ff68dd20b32f9c93ff0495e124ba65eb2c0ba808961fb7ddc7e19eac78dbf`**.
-- SHA-256 do slice embutido (manifesto 662..946):
+- SHA-256 do slice embutido (manifesto 667..951):
   **`538ff68dd20b32f9c93ff0495e124ba65eb2c0ba808961fb7ddc7e19eac78dbf`**.
-- Método: `diff <(sed -n '662,946p' manifest) <(sed -n '957,1241p' preflight)`
+- Método: `diff <(sed -n '667,951p' manifest) <(sed -n '957,1241p' preflight)`
   — resultado: **sem saída, match byte a byte**.
 
 <!-- BEGIN T28 EMBEDDED FROM PREFLIGHT A.4 (lines 957..1241) -->
