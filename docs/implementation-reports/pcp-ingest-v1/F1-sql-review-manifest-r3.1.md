@@ -100,22 +100,33 @@ RPCs:
 17. `pcp_open_import_batch_system(uuid,text,integer,text,text,text,text,integer) → uuid`
 18. `pcp_finalize(uuid,text,integer,text,text,jsonb,text,jsonb,pcp_error_code) → jsonb`
 
-Todas as 4 RPCs (13..14, 17..18 + 15..16) são `SECURITY DEFINER` com
-`SET search_path=public,pg_temp`, `REVOKE EXECUTE FROM PUBLIC, anon,
+Todas as **6 RPCs** (13. `pcp_prepare`, 14. `pcp_commit_begin`,
+15. `pcp_lease_renew`, 16. `pcp_lease_takeover`,
+17. `pcp_open_import_batch_system`, 18. `pcp_finalize`) são
+`SECURITY DEFINER` com `SET search_path = pg_catalog, public, pg_temp`
+(exatamente como aplicado na migration B.2, verificável em
+`F1-migration-draft-r3.1.sql`), `REVOKE EXECUTE FROM PUBLIC, anon,
 authenticated` e `GRANT EXECUTE TO service_role`.
 
 ### 3.7 Policies
-- `pcp_ingestions_select_mgmt` (SELECT ... TO authenticated USING is_management(auth.uid()))
-- `pcp_ingestion_attempts_select_mgmt` (idem)
-- `import_batches_select_own_or_mgmt` (reescrita: preserva escopo
-  legado e admite pcp_attempt_id via is_management)
+
+**Zero policies criadas em `public.pcp_ingestions` e
+`public.pcp_ingestion_attempts`.** Ambas as tabelas têm RLS ativa
+(`ENABLE ROW LEVEL SECURITY`) porém nenhuma policy — o acesso é
+integralmente mediado pelas RPCs `SECURITY DEFINER` executando como
+`service_role`. Nem `anon` nem `authenticated` recebem qualquer grant
+direto nessas tabelas.
+
+- `import_batches_select_own_or_mgmt` (única policy F1 — reescrita
+  em `import_batches`: preserva escopo legado e admite `pcp_attempt_id`
+  via `is_management`).
 
 ### 3.8 ACL consolidada
 
 | Objeto | anon | authenticated | service_role |
 |---|---|---|---|
-| pcp_ingestions | — | SELECT (policy is_management) | ALL |
-| pcp_ingestion_attempts | — | SELECT (policy is_management) | ALL |
+| pcp_ingestions | — | — (RLS ativa, sem policies) | ALL |
+| pcp_ingestion_attempts | — | — (RLS ativa, sem policies) | ALL |
 | import_batches | — | SELECT (policy own_or_mgmt) | ALL |
 | RPCs pcp_prepare / pcp_commit_begin / pcp_lease_renew / pcp_lease_takeover / pcp_open_import_batch_system / pcp_finalize | — | — | EXECUTE |
 | Trigger functions pcp_* | — | — | — (nenhum GRANT — invocadas pelo owner via trigger SECURITY DEFINER) |
