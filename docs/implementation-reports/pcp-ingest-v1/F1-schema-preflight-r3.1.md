@@ -169,30 +169,133 @@ SELECT p.oid, n.nspname, p.proname,
  ORDER BY n.nspname, p.proname;
 ```
 
-**Q2 — Colunas de `auth.users`.**
-**Q3 — Constraints de `auth.users`.**
-**Q4 — Índices de `auth.users`.**
-**Q5 — Triggers não internos de `auth.users` e `public.user_profiles`.**
-**Q6 — `information_schema.table_privileges` das tabelas F1 relevantes.**
-(SQL literal preservado do Turno A.1 §A.2; resultado de Q6 vazio,
-justificativa em §A.3.4/§C.3.)
+**Q2 — Colunas de `auth.users`:**
+
+```sql
+SELECT column_name, data_type, udt_name,
+       is_nullable, column_default, ordinal_position
+  FROM information_schema.columns
+ WHERE table_schema = 'auth' AND table_name = 'users'
+ ORDER BY ordinal_position;
+```
+
+**Q3 — Constraints de `auth.users`:**
+
+```sql
+SELECT conname, contype, pg_get_constraintdef(oid) AS def
+  FROM pg_constraint
+ WHERE conrelid = 'auth.users'::regclass
+ ORDER BY conname;
+```
+
+**Q4 — Índices de `auth.users`:**
+
+```sql
+SELECT indexname, indexdef
+  FROM pg_indexes
+ WHERE schemaname = 'auth' AND tablename = 'users'
+ ORDER BY indexname;
+```
+
+**Q5 — Triggers não internos de `auth.users` e `public.user_profiles`:**
+
+```sql
+SELECT event_object_schema, event_object_table, trigger_name,
+       action_timing, event_manipulation, action_statement,
+       action_orientation
+  FROM information_schema.triggers
+ WHERE (event_object_schema = 'auth'   AND event_object_table = 'users')
+    OR (event_object_schema = 'public' AND event_object_table = 'user_profiles')
+ ORDER BY event_object_schema, event_object_table, trigger_name;
+```
+
+**Q6 — `information_schema.table_privileges` das tabelas F1 relevantes:**
+
+```sql
+SELECT grantee, table_schema, table_name, privilege_type, is_grantable
+  FROM information_schema.table_privileges
+ WHERE table_schema = 'public'
+   AND table_name IN ('user_profiles', 'import_batches', 'data_sources',
+                      'user_extra_permissions',
+                      'user_technician_assignments')
+ ORDER BY table_schema, table_name, grantee, privilege_type;
+```
+
+Resultado de Q6: vazio para o `grantee` que o
+`information_schema.table_privileges` reconhece, porque as ACLs
+efetivas foram concedidas via `relacl` de `pg_class` (vistas em
+Q11 / Q17) e não aparecem no `information_schema` sob a mesma
+forma. Interpretação registrada em §A.3.4 / §C.3.
 
 **Q7 — [retirada].** A consulta antes registrada como Q7 filtrava
 por `nspname + proname` e violava o bloco 1 do Turno A.2. Foi
 substituída pelo par **Q13 + Q14**, definidos abaixo. Não há Q7
 ativa no inventário r3.1.
 
-**Q8 — Colunas reais de `public.user_profiles`.**
-**Q9 — Constraints de `public.user_profiles`.**
-**Q10 — Enums `app_role` e `user_status`.**
-**Q11 — Owner, RLS habilitada e ACL efetiva (`relacl`)** das tabelas
-`user_profiles`, `import_batches`, `data_sources`,
-`user_extra_permissions`, `user_technician_assignments` (SQL
-literal preservado do Turno A.1 §A.2). Cobertura estendida por Q17
-para `import_batches`.
+**Q8 — Colunas de `public.user_profiles`:**
+
+```sql
+SELECT column_name, data_type, udt_name,
+       is_nullable, column_default, ordinal_position
+  FROM information_schema.columns
+ WHERE table_schema = 'public' AND table_name = 'user_profiles'
+ ORDER BY ordinal_position;
+```
+
+**Q9 — Constraints de `public.user_profiles`:**
+
+```sql
+SELECT conname, contype, pg_get_constraintdef(oid) AS def
+  FROM pg_constraint
+ WHERE conrelid = 'public.user_profiles'::regclass
+ ORDER BY conname;
+```
+
+**Q10 — Enums `app_role` e `user_status`:**
+
+```sql
+SELECT t.typname, e.enumlabel, e.enumsortorder
+  FROM pg_type t
+  JOIN pg_enum      e ON e.enumtypid = t.oid
+  JOIN pg_namespace n ON n.oid = t.typnamespace
+ WHERE n.nspname = 'public'
+   AND t.typname IN ('app_role', 'user_status')
+ ORDER BY t.typname, e.enumsortorder;
+```
+
+**Q11 — Owner, RLS habilitada e ACL efetiva (`relacl`)** das
+tabelas `user_profiles`, `import_batches`, `data_sources`,
+`user_extra_permissions`, `user_technician_assignments`:
+
+```sql
+SELECT n.nspname, c.relname, c.relkind,
+       r.rolname AS owner,
+       c.relrowsecurity, c.relforcerowsecurity,
+       c.relacl::text
+  FROM pg_class     c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  JOIN pg_roles     r ON r.oid = c.relowner
+ WHERE n.nspname = 'public'
+   AND c.relname IN ('user_profiles', 'import_batches', 'data_sources',
+                     'user_extra_permissions',
+                     'user_technician_assignments')
+ ORDER BY c.relname;
+```
+
+Cobertura estendida por Q17 para `import_batches` (mesmas colunas,
+filtro pontual).
 
 **Q12 — Policies vigentes** em `user_profiles`, `import_batches`,
-`data_sources` (SQL literal preservado do Turno A.1 §A.2).
+`data_sources`:
+
+```sql
+SELECT schemaname, tablename, policyname,
+       roles, cmd, permissive, qual, with_check
+  FROM pg_policies
+ WHERE schemaname = 'public'
+   AND tablename IN ('user_profiles', 'import_batches', 'data_sources')
+ ORDER BY tablename, policyname;
+```
 
 **Q13 — Carimbo Turno A.2 e OIDs exatos das funções de trigger
 (com owner, `prosecdef`, `provolatile`, `proconfig`):**
