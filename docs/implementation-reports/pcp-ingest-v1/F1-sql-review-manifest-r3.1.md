@@ -59,201 +59,40 @@ Métricas complementares (fora da tabela normativa, apenas informativas):
 - Test Plan: 64.981 bytes, 1.371 linhas.
 - Manifesto: bytes e linhas variam a cada revisão; ver §14.
 
-## 3. Inventário de objetos aprovados
+## 3–8, 15 — HISTÓRICO NÃO NORMATIVO (opção B, C.1.a.2)
 
-### 3.1 Tipos (4)
-- `public.pcp_ingestion_status` (active, failed, succeeded, orphaned)
-- `public.pcp_attempt_state` (reserved, uploaded, processing, succeeded,
-  failed_retryable, failed_terminal, expired, orphaned)
-- `public.pcp_integrity_cause` (sha_mismatch, size_mismatch,
-  object_missing, object_path_conflict, unknown)
-- `public.pcp_error_code` (whitelist neutra de códigos externos)
+Todo o conteúdo das antigas seções §3, §4, §5, §6, §7, §8 e §15
+deste manifesto fica **explicitamente marcado como HISTÓRICO NÃO
+NORMATIVO** e é integralmente substituído pelo **APÊNDICE C.1.a
+— BASELINE MECÂNICA CONGELADA** (final deste arquivo), conforme
+atualizado no sub-turno **C.1.a.2**. Onde houver conflito entre
+qualquer afirmação anterior e o apêndice, prevalece o apêndice.
+Este manifesto passa a possuir **uma única baseline normativa**:
+o apêndice.
 
-### 3.2 Tabelas
-- `public.pcp_ingestions` (nova)
-- `public.pcp_ingestion_attempts` (nova)
-- `public.import_batches` (alterada: +actor_kind, +origin, +pcp_attempt_id;
-  imported_by nullable; CHECK actor_shape; policy SELECT reescrita; grants
-  ajustados)
+- **§3 (Inventário de objetos aprovados)** — HISTÓRICO NÃO
+  NORMATIVO. Baseline atual: ap-1 (funções), ap-3 (colunas/
+  constraints/índices).
+- **§4 (Matriz de estados)** — HISTÓRICO NÃO NORMATIVO. Baseline
+  atual: ap-5.
+- **§5 (Matriz de replay)** — HISTÓRICO NÃO NORMATIVO. Baseline
+  atual: ap-5.
+- **§6 (Matriz de erros neutros)** — HISTÓRICO NÃO NORMATIVO.
+  Contém códigos consolidados (`lease_holder_mismatch`,
+  `snapshot_conflict`, `integrity_facts_invalid`) que **não
+  existem literalmente** na migration B.2. Baseline atual: ap-4.
+- **§7 (Cobertura T1..T60)** — HISTÓRICO NÃO NORMATIVO. Test plan
+  permanece **NÃO APROVADO**. Nada aqui é evidência de cobertura.
+- **§8 (Rollback — extração mecânica)** — HISTÓRICO NÃO
+  NORMATIVO. Baseline atual: ap-7 (metadados sem duplicar o corpo).
+- **§15 (Conclusão de "Turno C entregue")** — HISTÓRICO NÃO
+  NORMATIVO. Turno C permanece em andamento; C.1.b/c/d não
+  começaram; test plan não aprovado.
 
-### 3.3 Índices F1
-- `pcp_attempts_github_run_uk` (único parcial)
-- `pcp_attempts_number_uk`
-- `pcp_attempts_ingestion_state_idx`
-- `pcp_attempts_one_open_per_ingestion_uk` (único parcial)
-- `pcp_attempts_one_batch_uk` (único parcial)
-- `import_batches_pcp_attempt_uk` (único parcial)
-
-### 3.4 Constraints
-- `import_batches_actor_shape_chk`
-- `pcp_attempts_integrity_cause_nonempty_chk`
-  (CHECK integrity_cause IS NULL OR integrity_cause::text <> '')
-- FKs circulares `pcp_ingestions_current_attempt_fk` e
-  `pcp_ingestions_succeeded_attempt_fk` (DEFERRABLE INITIALLY DEFERRED)
-
-### 3.5 Triggers (4)
-- `pcp_attempt_batch_mirror_chk` ON `pcp_ingestion_attempts`
-- `pcp_batch_attempt_mirror_chk` ON `import_batches`
-- `pcp_ingestions_current_attempt_chk` ON `pcp_ingestions`
-- `pcp_ingestions_succeeded_attempt_chk` ON `pcp_ingestions`
-
-Todas as trigger functions são `SECURITY DEFINER`, `SET search_path`
-fixado e `REVOKE ALL ... FROM PUBLIC, anon, authenticated, service_role`.
-
-### 3.6 Funções F1 (18)
-
-Helpers:
-1. `pcp_hash_token(text,text) → bytea`
-2. `pcp_bytea_eq_ct(bytea,bytea) → boolean`
-3. `pcp_norm_extracted_at(timestamptz) → timestamptz`
-4. `pcp_error_message_for(text,pcp_error_code) → text`
-5. `pcp_json_to_uint32(jsonb,boolean) → bigint`
-6. `pcp_normalize_counters(jsonb,text) → jsonb`
-7. `pcp_normalize_integrity_facts(jsonb) → jsonb`
-8. `pcp_finalization_digest(uuid,text,jsonb,text,jsonb,text) → bytea`
-
-Trigger functions:
-9.  `pcp_ingestions_check_current_attempt() → trigger`
-10. `pcp_ingestions_check_succeeded_attempt() → trigger`
-11. `pcp_check_attempt_batch_mirror() → trigger`
-12. `pcp_check_batch_attempt_mirror() → trigger`
-
-RPCs:
-13. `pcp_prepare(text,bigint,integer,date,timestamptz,text,bytea) → jsonb`
-14. `pcp_commit_begin(uuid,text,integer,text,text,interval) → jsonb`
-15. `pcp_lease_renew(uuid,text,integer,text,interval) → jsonb`
-16. `pcp_lease_takeover(uuid,text,text,interval) → jsonb`
-17. `pcp_open_import_batch_system(uuid,text,integer,text,text,text,text,integer) → uuid`
-18. `pcp_finalize(uuid,text,integer,text,text,jsonb,text,jsonb,pcp_error_code) → jsonb`
-
-Todas as **6 RPCs** (13. `pcp_prepare`, 14. `pcp_commit_begin`,
-15. `pcp_lease_renew`, 16. `pcp_lease_takeover`,
-17. `pcp_open_import_batch_system`, 18. `pcp_finalize`) são
-`SECURITY DEFINER` com `SET search_path = pg_catalog, public, pg_temp`
-(exatamente como aplicado na migration B.2, verificável em
-`F1-migration-draft-r3.1.sql`), `REVOKE EXECUTE FROM PUBLIC, anon,
-authenticated` e `GRANT EXECUTE TO service_role`.
-
-### 3.7 Policies
-
-**Zero policies criadas em `public.pcp_ingestions` e
-`public.pcp_ingestion_attempts`.** Ambas as tabelas têm RLS ativa
-(`ENABLE ROW LEVEL SECURITY`) porém nenhuma policy — o acesso é
-integralmente mediado pelas RPCs `SECURITY DEFINER` executando como
-`service_role`. Nem `anon` nem `authenticated` recebem qualquer grant
-direto nessas tabelas.
-
-- `import_batches_select_own_or_mgmt` (única policy F1 — reescrita
-  em `import_batches`: preserva escopo legado e admite `pcp_attempt_id`
-  via `is_management`).
-
-### 3.8 ACL consolidada
-
-| Objeto | anon | authenticated | service_role |
-|---|---|---|---|
-| pcp_ingestions | — | — (RLS ativa, sem policies) | ALL |
-| pcp_ingestion_attempts | — | — (RLS ativa, sem policies) | ALL |
-| import_batches | — | SELECT (policy own_or_mgmt) | ALL |
-| RPCs pcp_prepare / pcp_commit_begin / pcp_lease_renew / pcp_lease_takeover / pcp_open_import_batch_system / pcp_finalize | — | — | EXECUTE |
-| Trigger functions pcp_* | — | — | — (nenhum GRANT — invocadas pelo owner via trigger SECURITY DEFINER) |
-| RPCs legadas fn_open_import_batch, fn_close_import_batch_success, fn_close_import_batch_error | — | EXECUTE (inalterado) | EXECUTE |
-| sandbox_exec | REVOGADO no main (F1) | — | — |
-
-## 4. Matriz de estados (attempt)
-
-| origem \ destino | reserved | uploaded | processing | succeeded | failed_retryable | failed_terminal | expired | orphaned |
-|---|---|---|---|---|---|---|---|---|
-| (novo)     | pcp_prepare | — | — | — | — | — | — | — |
-| reserved   | (replay = mesma) | commit_begin | commit_begin | — | — | — | watchdog | reconcile |
-| uploaded   | — | (replay) | commit_begin | — | — | — | watchdog | reconcile |
-| processing | — | — | (renew/takeover) | pcp_finalize | pcp_finalize | pcp_finalize | watchdog | reconcile |
-| succeeded / failed_* / expired / orphaned | — | — | — | — | — | — | — | — (terminais) |
-
-## 5. Matriz de replay
-
-| RPC | Chave de idempotência | Validação obrigatória | Retorno em replay |
-|---|---|---|---|
-| pcp_prepare | (source_code, sha256_hex) | metadados iguais (size, row_count, reference_date) | mesmo attempt; version bump |
-| pcp_commit_begin | (attempt_id, reservation_token_version) | hash + versão + deadline + state ∈ {reserved,uploaded} | mesmo estado; sem rotacionar lease |
-| pcp_lease_renew | (attempt_id, processing_lease_version) | hash + versão + holder + prazo | mesmo estado; deadline nunca encurta |
-| pcp_open_import_batch_system | (attempt_id, snapshot) | lease vigente + linha real de import_batches + snapshot idêntico | mesmo batch_id |
-| pcp_finalize | (attempt_id, finalization_lease_token_hash, versão, digest) | domínio finalization-lease:v1; digest server-side; hash persistido | mesmo estado; expiração de lease ignorada em replay idêntico |
-
-## 6. Matriz de erros neutros
-
-| Código | Emitido por | Contexto |
-|---|---|---|
-| content_metadata_conflict     | pcp_prepare | size/row_count/reference_date divergentes |
-| ingestion_state_forbids_new_attempt | pcp_prepare | status ∉ (active, failed) |
-| previous_attempt_blocks_new   | pcp_prepare | current_attempt não é failed_retryable/expired |
-| attempt_not_found             | commit_begin / lease_* / open / finalize | id inexistente |
-| invalid_state                 | commit_begin / open / finalize | estado corrente incompatível |
-| reservation_expired           | commit_begin | commit_deadline passado |
-| reservation_token_invalid     | commit_begin | hash não confere |
-| reservation_token_superseded  | commit_begin | versão diferente |
-| lease_expired                 | lease_* / open / finalize | prazo passado |
-| lease_invalid                 | lease_* / open / finalize | hash não confere |
-| lease_superseded              | lease_* / open / finalize | versão diferente |
-| lease_holder_mismatch         | lease_* | holder divergente |
-| snapshot_conflict             | open | snapshot divergente entre chamadas |
-| source_not_found              | open | data_sources sem code ativo |
-| invalid_result                | finalize | _result NULL ou fora do enum |
-| integrity_cause_invalid       | finalize | vazio/whitespace/desconhecido |
-| integrity_facts_invalid       | finalize | fora da whitelist; contém token/SHA/PII |
-| idempotent_conflict           | finalize | replay divergente (token/versão/resultado/digest) |
-| counters_invalid              | finalize | contadores fora do domínio uint32/soma incompatível |
-
-Externamente `content_integrity_conflict` (HTTP 409) mapeia
-`sha_mismatch` e `object_path_conflict`; responsabilidade da Edge
-Function (fora desta fatia).
-
-## 7. Cobertura T1..T60 (matriz)
-
-| Área | Testes |
-|---|---|
-| A. Schema, tipos, colunas, defaults, constraints, índices, FKs, triggers, ACL, RLS | T1..T20 |
-| B. pcp_prepare | T21..T27 |
-| T28 — fixture humana normativa (preflight A.4.1)  | T28 |
-| T29 — rollback executável extraído mecanicamente  | T29 |
-| C. pcp_commit_begin                                | T30..T35 |
-| D. Lease renew / takeover                          | T36..T40 |
-| E. pcp_open_import_batch_system                    | T41..T48 |
-| F. pcp_finalize + integridade + replay             | T49..T58 |
-| Ausência de pgcrypto/digest (verificação estática) | T59 |
-| Terminador da suíte + verificação estática final   | T60 |
-
-Verificação estática textual sobre `F1-test-plan-r3.1.sql`:
-- 60 IDs únicos T1..T60 (nenhum ausente, nenhum duplicado).
-- Nenhum TODO, placeholder ou frase substitutiva
-  (“ver versão anterior”, “inalterado”, “mantido da r3”, etc.).
-- Nenhuma assinatura antiga; nenhuma coluna `user_profiles.user_id`
-  ou `user_profiles.is_active`; T28 usa somente `auth_user_id` e `status`.
-- T28 possui dois eventos de auditoria segregados
-  (profile_role_changed + profile_status_changed) e dois batches
-  (success + error), executa `SET CONSTRAINTS ALL IMMEDIATE`, tem
-  BEGIN/ROLLBACK externos únicos e nenhum SAVEPOINT.
-- T29 contém o rollback exato (byte a byte igual ao trecho entre os
-  marcadores literais do migration draft) e não mantém segunda
-  versão divergente.
-- As 18 funções `CREATE FUNCTION` e as 4 trigger functions da
-  migration têm cobertura direta (T13/T14/T15/T16/T18..T60).
-- Nenhum `CREATE EXTENSION`, nenhum uso de `digest(...)`.
-- Domínio `finalization-lease:v1` coberto em T57; hashes distintos
-  do domínio `processing-lease:v1` verificados no runtime futuro.
-- `integrity_cause_invalid` coberto em T52.
-- `invalid_result` para `_result NULL` coberto em T50.
-- Gate `server_version_num >= 170000` coberto em T29
-  (bloco 12 do rollback).
-
-## 8. Rollback
-
-Fonte única, extraída mecanicamente para T29:
-`docs/implementation-reports/pcp-ingest-v1/F1-migration-draft-r3.1.sql`
-lines 1721..1832 (marcadores inclusive; corpo executável nas
-linhas 1722..1831).
-
-SHA-256 do migration draft usado na extração:
-`6796e0ff9649646b27303d768d5ee39385d6658e4db64143d62772ca58ee7419`.
+As seções §9 (Riscos residuais), §10 (Zero execução), §11
+(Verificação de hashes), §13 (Script canônico) e §14 (Entrega)
+permanecem operacionais e continuam válidas — não são declarações
+de baseline mecânica.
 
 ## 9. Riscos residuais
 
@@ -358,104 +197,109 @@ do arquivo:
 - `normalized_self_sha256`                  → entrega no chat
 - `replacement_count`                       → deve ser `1`
 
-## 15. Conclusão
-
-Turno C entregue como **RASCUNHO DOCUMENTAL** com T1..T60
-fisicamente presentes e T29 extraído byte a byte do migration draft
-B.2 aprovado. Nenhum SQL foi executado. F1-EXEC permanece **NÃO
-AUTORIZADA**.
 
 ---
 
-## APÊNDICE C.1.a — BASELINE MECÂNICA CONGELADA
+## APÊNDICE C.1.a — BASELINE MECÂNICA CONGELADA (atualizado em C.1.a.2)
 
-Este apêndice é o entregável central do sub-turno **C.1.a.1**. Todos os
-fatos abaixo foram extraídos mecanicamente de
+Este apêndice é a **única baseline normativa** deste manifesto. Todos
+os fatos abaixo foram extraídos mecanicamente de
 `F1-migration-draft-r3.1.sql` (SHA-256
 `6796e0ff9649646b27303d768d5ee39385d6658e4db64143d62772ca58ee7419`,
 1832 linhas) e de `F1-schema-preflight-r3.1.md` (SHA-256
 `8323560c101de1749da00b360757f0a5df7bca0a6af0d865a66a4b98bc7af0f2`,
-1705 linhas). Nenhum SQL foi executado. Nenhum outro arquivo foi
-alterado nesta fatia.
+1705 linhas). Nenhum SQL foi executado. Somente este manifesto foi
+alterado no sub-turno C.1.a.2.
 
-Convenções:
-- Owner de todas as funções F1 é `postgres` (via `ALTER FUNCTION
-  ... OWNER TO postgres`).
-- `search_path` fixado em `pg_catalog, public, pg_temp` em todas as
-  funções F1 (helpers, triggers, RPCs).
-- "REVOKE" nas 18 funções F1 se refere sempre a `REVOKE EXECUTE ...
-  FROM PUBLIC, anon, authenticated` (para helpers e RPCs); as 4
-  trigger functions **não** possuem `GRANT EXECUTE` a nenhuma role
-  comum — são invocadas pelo próprio owner sob `SECURITY DEFINER`.
-- **SECURITY DEFINER = executa com privilégios do owner `postgres`;
-  a role chamadora (`service_role` para RPCs, ninguém no caso das
-  trigger functions) precisa apenas de `EXECUTE`. `service_role`
-  possui `EXECUTE` **somente** nas RPCs.**
+**Convenções e privilégios exatos:**
+- Owner de todas as 18 funções F1 é `postgres`.
+- `search_path` fixado em `pg_catalog, public, pg_temp` em todas.
+- **SECURITY DEFINER** executa com privilégios do owner `postgres`.
+- `service_role` recebe `EXECUTE` nos **8 helpers**.
+- `service_role` recebe `EXECUTE` nas **6 RPCs**.
+- `service_role` **não** recebe `EXECUTE` nas **4 trigger functions**.
+- `anon` e `authenticated` **não** recebem `EXECUTE` em nenhuma função F1.
+- As RPCs **não executam como `service_role`** — executam como owner
+  (DEFINER); `service_role` é apenas a role chamadora com `EXECUTE`.
 
 ### ap-1. Inventário completo das 18 funções F1
 
-#### ap-1.1 Oito helpers (owner `postgres`; SECURITY INVOKER; `search_path = pg_catalog, public, pg_temp`)
+#### ap-1.1 Oito helpers (SECURITY INVOKER; owner postgres; search_path=pg_catalog,public,pg_temp; REVOKE EXECUTE FROM PUBLIC,anon,authenticated; GRANT EXECUTE TO service_role)
 
-| # | Função | Argumentos (nome ordem tipo) | Retorno | LANGUAGE | Volatility | REVOKE | GRANT | Linhas B.2 |
-|---|---|---|---|---|---|---|---|---|
-| H1 | `public.pcp_hash_token` | `_domain text`, `_token text` | `bytea` | sql | IMMUTABLE STRICT | PUBLIC, anon, authenticated | service_role | 84–98 |
-| H2 | `public.pcp_bytea_eq_ct` | `_a bytea`, `_b bytea` | `boolean` | plpgsql | IMMUTABLE | PUBLIC, anon, authenticated | service_role | 100–130 |
-| H3 | `public.pcp_norm_extracted_at` | `_ts timestamptz` | **`text`** (formato `YYYYMMDD"T"HH24MISS"Z"` UTC) | sql | IMMUTABLE STRICT | PUBLIC, anon, authenticated | service_role | 132–143 |
-| H4 | `public.pcp_error_message_for` | `_result text`, `_code public.pcp_error_code` | `text` | sql | IMMUTABLE | PUBLIC, anon, authenticated | service_role | 145–158 |
-| H5 | `public.pcp_json_to_uint32` | `_v jsonb`, `_neg_ok boolean` | `bigint` | plpgsql | IMMUTABLE | PUBLIC, anon, authenticated | service_role | 590–623 |
-| H6 | `public.pcp_normalize_counters` | `_c jsonb`, `_result text` | `jsonb` | plpgsql | IMMUTABLE | PUBLIC, anon, authenticated | service_role | 625–690 |
-| H7 | `public.pcp_normalize_integrity_facts` | `_f jsonb` | `jsonb` | plpgsql | IMMUTABLE | PUBLIC, anon, authenticated | service_role | 692–731 |
-| H8 | `public.pcp_finalization_digest` | `_attempt_id uuid`, `_result text`, `_counters_norm jsonb`, `_integrity_cause text`, `_facts_norm jsonb`, `_error_code text` | `bytea` | sql | IMMUTABLE | PUBLIC, anon, authenticated | service_role | 733–760 |
+| # | Função | Argumentos (nome ordem tipo) | Retorno | LANGUAGE | Volatility | Linhas B.2 |
+|---|---|---|---|---|---|---|
+| H1 | `public.pcp_hash_token` | `_domain text`, `_token text` | `bytea` | sql | IMMUTABLE STRICT | 84–98 |
+| H2 | `public.pcp_bytea_eq_ct` | `_a bytea`, `_b bytea` | `boolean` | plpgsql | IMMUTABLE | 100–130 |
+| H3 | `public.pcp_norm_extracted_at` | `_ts timestamptz` | **`text`** (`YYYYMMDD"T"HH24MISS"Z"` UTC) | sql | IMMUTABLE STRICT | 132–143 |
+| H4 | `public.pcp_error_message_for` | `_result text`, `_code public.pcp_error_code` | `text` | sql | IMMUTABLE | 145–158 |
+| H5 | `public.pcp_json_to_uint32` | `_v jsonb`, `_neg_ok boolean` | `bigint` | plpgsql | IMMUTABLE | 590–623 |
+| H6 | `public.pcp_normalize_counters` | `_c jsonb`, `_result text` | `jsonb` | plpgsql | IMMUTABLE | 625–690 |
+| H7 | `public.pcp_normalize_integrity_facts` | `_f jsonb` | `jsonb` | plpgsql | IMMUTABLE | 692–731 |
+| H8 | `public.pcp_finalization_digest` | `_attempt_id uuid`, `_result text`, `_counters_norm jsonb`, `_integrity_cause text`, `_facts_norm jsonb`, `_error_code text` | `bytea` | sql | IMMUTABLE | 733–760 |
 
-Correção obrigatória registrada: **`pcp_norm_extracted_at` retorna
-`text`**, não `timestamptz` (linhas B.2 132–138).
+Retificação: **H3 retorna `text`** (não `timestamptz`).
 
-#### ap-1.2 Quatro trigger functions (owner `postgres`; SECURITY DEFINER; `search_path = pg_catalog, public, pg_temp`; sem `GRANT EXECUTE` a roles comuns)
+#### ap-1.2 Quatro trigger functions (SECURITY DEFINER; owner postgres; search_path=pg_catalog,public,pg_temp; REVOKE ALL FROM PUBLIC,anon,authenticated,service_role; sem GRANT EXECUTE)
 
-| # | Função | Retorno | LANGUAGE | REVOKE | GRANT | Trigger declarado (linhas B.2) | Linhas função B.2 |
-|---|---|---|---|---|---|---|---|
-| TR1 | `public.pcp_ingestions_check_current_attempt()` | `trigger` | plpgsql | ALL FROM PUBLIC, anon, authenticated, service_role | — | `pcp_ingestions_current_attempt_chk` (AFTER INSERT OR UPDATE OF `current_attempt_id` ON `public.pcp_ingestions` DEFERRABLE INITIALLY DEFERRED) | 365–396 |
-| TR2 | `public.pcp_ingestions_check_succeeded_attempt()` | `trigger` | plpgsql | ALL FROM PUBLIC, anon, authenticated, service_role | — | `pcp_ingestions_succeeded_attempt_chk` (AFTER INSERT OR UPDATE OF `succeeded_attempt_id` ON `public.pcp_ingestions` DEFERRABLE INITIALLY DEFERRED) | 398–433 |
-| TR3 | `public.pcp_check_attempt_batch_mirror()` | `trigger` | plpgsql | ALL FROM PUBLIC, anon, authenticated, service_role | — | `pcp_attempt_batch_mirror_chk` (AFTER INSERT OR UPDATE OF `import_batch_id` ON `public.pcp_ingestion_attempts` DEFERRABLE INITIALLY DEFERRED) | 489–536 |
-| TR4 | `public.pcp_check_batch_attempt_mirror()` | `trigger` | plpgsql | ALL FROM PUBLIC, anon, authenticated, service_role | — | `pcp_batch_attempt_mirror_chk` (AFTER INSERT OR UPDATE OF `pcp_attempt_id` ON `public.import_batches` DEFERRABLE INITIALLY DEFERRED) | 538–588 |
+| # | Função | Retorno | LANGUAGE | Trigger declarado | Linhas B.2 |
+|---|---|---|---|---|---|
+| TR1 | `public.pcp_ingestions_check_current_attempt()` | `trigger` | plpgsql | `pcp_ingestions_current_attempt_chk` AFTER INSERT/UPDATE OF `current_attempt_id` ON `pcp_ingestions` DEFERRABLE INITIALLY DEFERRED | 365–396 |
+| TR2 | `public.pcp_ingestions_check_succeeded_attempt()` | `trigger` | plpgsql | `pcp_ingestions_succeeded_attempt_chk` AFTER INSERT/UPDATE OF `succeeded_attempt_id` ON `pcp_ingestions` DEFERRABLE INITIALLY DEFERRED | 398–433 |
+| TR3 | `public.pcp_check_attempt_batch_mirror()` | `trigger` | plpgsql | `pcp_attempt_batch_mirror_chk` AFTER INSERT/UPDATE OF `import_batch_id` ON `pcp_ingestion_attempts` DEFERRABLE INITIALLY DEFERRED | 489–536 |
+| TR4 | `public.pcp_check_batch_attempt_mirror()` | `trigger` | plpgsql | `pcp_batch_attempt_mirror_chk` AFTER INSERT/UPDATE OF `pcp_attempt_id` ON `import_batches` DEFERRABLE INITIALLY DEFERRED | 538–588 |
 
-#### ap-1.3 Seis RPCs (owner `postgres`; SECURITY DEFINER; `search_path = pg_catalog, public, pg_temp`)
+#### ap-1.3 Seis RPCs (SECURITY DEFINER; owner postgres; search_path=pg_catalog,public,pg_temp; REVOKE EXECUTE FROM PUBLIC,anon,authenticated; GRANT EXECUTE TO service_role)
 
-| # | RPC | Argumentos (nome ordem tipo) | Retorno | LANGUAGE | REVOKE | GRANT | Linhas B.2 |
-|---|---|---|---|---|---|---|---|
-| R1 | `public.pcp_prepare` | `_sha256 text`, `_size_bytes bigint`, `_row_count integer`, `_reference_date date`, `_extracted_at timestamptz`, `_github_run_id text`, `_reservation_token_hash bytea` | `jsonb` | plpgsql | EXECUTE FROM PUBLIC, anon, authenticated | EXECUTE TO service_role | 765–939 |
-| R2 | `public.pcp_commit_begin` | `_attempt_id uuid`, `_reservation_token text`, `_reservation_token_version integer`, `_new_processing_lease_token text`, `_holder text`, `_lease_ttl interval` | `jsonb` | plpgsql | EXECUTE FROM PUBLIC, anon, authenticated | EXECUTE TO service_role | 947–1058 |
-| R3 | `public.pcp_lease_renew` | `_attempt_id uuid`, `_lease_token text`, `_lease_version integer`, `_holder text`, `_extend_by interval` | `jsonb` | plpgsql | EXECUTE FROM PUBLIC, anon, authenticated | EXECUTE TO service_role | 1064–1125 |
-| R4 | `public.pcp_lease_takeover` | `_attempt_id uuid`, `_new_lease_token text`, `_new_holder text`, `_lease_ttl interval` | `jsonb` | plpgsql | EXECUTE FROM PUBLIC, anon, authenticated | EXECUTE TO service_role | 1127–1180 |
-| R5 | `public.pcp_open_import_batch_system` | `_attempt_id uuid`, `_processing_lease_token text`, `_processing_lease_version integer`, `_processing_lease_holder text`, `_layout_version text`, `_file_name text`, `_file_hash text`, `_total_rows integer` | `uuid` | plpgsql | EXECUTE FROM PUBLIC, anon, authenticated | EXECUTE TO service_role | 1188–1414 |
-| R6 | `public.pcp_finalize` | `_attempt_id uuid`, `_processing_lease_token text`, `_processing_lease_version integer`, `_processing_lease_holder text`, `_result text`, `_counters jsonb`, `_integrity_cause text`, `_integrity_facts jsonb`, `_error_code public.pcp_error_code` | `jsonb` | plpgsql | EXECUTE FROM PUBLIC, anon, authenticated | EXECUTE TO service_role | 1422–1692 |
+| # | RPC | Argumentos | Retorno | LANGUAGE | Linhas B.2 |
+|---|---|---|---|---|---|
+| R1 | `public.pcp_prepare` | `_sha256 text, _size_bytes bigint, _row_count integer, _reference_date date, _extracted_at timestamptz, _github_run_id text, _reservation_token_hash bytea` | `jsonb` | plpgsql | 765–939 |
+| R2 | `public.pcp_commit_begin` | `_attempt_id uuid, _reservation_token text, _reservation_token_version integer, _new_processing_lease_token text, _holder text, _lease_ttl interval` | `jsonb` | plpgsql | 947–1058 |
+| R3 | `public.pcp_lease_renew` | `_attempt_id uuid, _lease_token text, _lease_version integer, _holder text, _extend_by interval` | `jsonb` | plpgsql | 1064–1125 |
+| R4 | `public.pcp_lease_takeover` | `_attempt_id uuid, _new_lease_token text, _new_holder text, _lease_ttl interval` | `jsonb` | plpgsql | 1127–1180 |
+| R5 | `public.pcp_open_import_batch_system` | `_attempt_id uuid, _processing_lease_token text, _processing_lease_version integer, _processing_lease_holder text, _layout_version text, _file_name text, _file_hash text, _total_rows integer` | `uuid` | plpgsql | 1188–1414 |
+| R6 | `public.pcp_finalize` | `_attempt_id uuid, _processing_lease_token text, _processing_lease_version integer, _processing_lease_holder text, _result text, _counters jsonb, _integrity_cause text, _integrity_facts jsonb, _error_code public.pcp_error_code` | `jsonb` | plpgsql | 1422–1692 |
 
-Observação de segurança (repetida deliberadamente): **SECURITY DEFINER
-executa com privilégios do owner `postgres`; `service_role` recebe
-apenas `EXECUTE` nessas seis RPCs. Nenhuma role comum recebe
-`EXECUTE` nas quatro trigger functions.**
+### ap-2. Três RPCs humanas legadas — assinaturas exatas (preflight A.4.1 §A.3.4 / A.6)
 
-### ap-2. Três RPCs humanas legadas (fonte: preflight A.4.1 §A.3.4 / A.6)
+Usar literalmente estas assinaturas; nomes como `_reference_period`,
+`_row_count`, `_stats` ou `_error_message` **não pertencem** a estas RPCs.
 
-| RPC | Assinatura | Retorno | Owner | SECURITY | search_path | REVOKE | GRANT |
-|---|---|---|---|---|---|---|---|
-| `public.fn_open_import_batch` | `(_source_code text, _reference_period text, _file_name text, _file_hash text, _row_count integer)` | `uuid` | postgres | DEFINER | `public` | (padrão pré-F1) | EXECUTE a `authenticated` e `service_role` (inalterado por F1) |
-| `public.fn_close_import_batch_success` | `(_batch_id uuid, _stats jsonb)` | `void` | postgres | DEFINER | `public` | (padrão pré-F1) | EXECUTE a `authenticated` e `service_role` (inalterado por F1) |
-| `public.fn_close_import_batch_error` | `(_batch_id uuid, _error_message text, _stats jsonb)` | `void` | postgres | DEFINER | `public` | (padrão pré-F1) | EXECUTE a `authenticated` e `service_role` (inalterado por F1) |
+```sql
+fn_open_import_batch(
+  _source_code text,
+  _layout_version text,
+  _file_name text,
+  _file_hash text,
+  _total_rows integer
+) RETURNS uuid
 
-F1 **não altera** as três RPCs humanas legadas.
+fn_close_import_batch_success(
+  _batch_id uuid,
+  _report jsonb
+) RETURNS void
 
-### ap-3. Colunas físicas
+fn_close_import_batch_error(
+  _batch_id uuid,
+  _error text,
+  _partial_report jsonb
+) RETURNS void
+```
+
+Todas três: owner `postgres`, SECURITY DEFINER, `search_path=public`
+(pré-F1; **inalteradas por F1**), GRANT EXECUTE a `authenticated` e
+`service_role`.
+
+### ap-3. Colunas físicas, constraints e índices
 
 #### ap-3.1 `public.pcp_ingestions` (linhas B.2 163–183)
 
 | Coluna | Tipo | Nullable | Default |
 |---|---|---|---|
-| `id` | uuid | NOT NULL | `gen_random_uuid()` (PRIMARY KEY) |
-| `source` | text | NOT NULL | — (CHECK `source = 'pcp-connect'`) |
-| `sha256` | text | NOT NULL | — (CHECK regex `^[0-9a-f]{64}$`) |
-| `size_bytes` | bigint | NOT NULL | — (CHECK `> 0`) |
-| `row_count` | integer | NOT NULL | — (CHECK `>= 0`) |
+| `id` | uuid | NOT NULL | `gen_random_uuid()` |
+| `source` | text | NOT NULL | — |
+| `sha256` | text | NOT NULL | — |
+| `size_bytes` | bigint | NOT NULL | — |
+| `row_count` | integer | NOT NULL | — |
 | `reference_date` | date | NOT NULL | — |
 | `status` | `public.pcp_ingestion_status` | NOT NULL | `'active'` |
 | `current_attempt_id` | uuid | NULL | — |
@@ -465,31 +309,31 @@ F1 **não altera** as três RPCs humanas legadas.
 | `created_at` | timestamptz | NOT NULL | `now()` |
 | `updated_at` | timestamptz | NOT NULL | `now()` |
 
-Constraints declaradas na criação:
-- `pcp_ingestions_pkey` PRIMARY KEY (id)
-- `pcp_ingestions_source_sha_uk` UNIQUE (source, sha256)
-- `pcp_ingestions_succeeded_shape_chk` CHECK
-- FKs circulares acrescentadas depois:
-  `pcp_ingestions_current_attempt_fk` FK
-  `(current_attempt_id) REFERENCES pcp_ingestion_attempts(id)`
-  ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;
-  `pcp_ingestions_succeeded_attempt_fk` idem para
-  `succeeded_attempt_id`.
+Constraints/índices declarados:
+- **PRIMARY KEY (id)** — inline, **sem nome literal no DDL**.
+- **CHECK (source = 'pcp-connect')** — inline, sem nome literal no DDL.
+- **CHECK (sha256 ~ '^[0-9a-f]{64}$')** — inline, sem nome literal no DDL.
+- **CHECK (size_bytes > 0)** — inline, sem nome literal no DDL.
+- **CHECK (row_count >= 0)** — inline, sem nome literal no DDL.
+- `pcp_ingestions_source_sha_uk` — UNIQUE (source, sha256), nome literal.
+- `pcp_ingestions_succeeded_shape_chk` — CHECK, nome literal.
+- `pcp_ingestions_current_attempt_fk` — FK `(current_attempt_id) REFERENCES pcp_ingestion_attempts(id)` DEFERRABLE INITIALLY DEFERRED. **O DDL não declara ON DELETE**; comportamento padrão = **NO ACTION**.
+- `pcp_ingestions_succeeded_attempt_fk` — FK idem para `succeeded_attempt_id`; **sem ON DELETE explícito** (default NO ACTION).
 
-#### ap-3.2 `public.pcp_ingestion_attempts` (linhas B.2 192–338)
+#### ap-3.2 `public.pcp_ingestion_attempts` (linhas B.2 192–355)
 
 | Coluna | Tipo | Nullable | Default |
 |---|---|---|---|
-| `id` | uuid | NOT NULL | `gen_random_uuid()` (PRIMARY KEY) |
-| `ingestion_id` | uuid | NOT NULL | — (FK → `pcp_ingestions(id)` ON DELETE RESTRICT) |
-| `attempt_number` | integer | NOT NULL | — (CHECK `>= 1`) |
+| `id` | uuid | NOT NULL | `gen_random_uuid()` |
+| `ingestion_id` | uuid | NOT NULL | — |
+| `attempt_number` | integer | NOT NULL | — |
 | `state` | `public.pcp_attempt_state` | NOT NULL | `'reserved'` |
 | `github_run_id` | text | NOT NULL | — |
 | `extracted_at` | timestamptz | NOT NULL | — |
 | `internal_path` | text | NOT NULL | — |
 | `object_created_at` | timestamptz | NULL | — |
 | `reservation_token_hash` | bytea | NOT NULL | — |
-| `reservation_token_version` | integer | NOT NULL | `1` (CHECK `>= 1`) |
+| `reservation_token_version` | integer | NOT NULL | `1` |
 | `reservation_created_at` | timestamptz | NOT NULL | `now()` |
 | `commit_deadline` | timestamptz | NOT NULL | — |
 | `last_upload_token_issued_at` | timestamptz | NOT NULL | `now()` |
@@ -509,146 +353,126 @@ Constraints declaradas na criação:
 | `finalization_lease_version` | integer | NULL | — |
 | `finalization_lease_holder` | text | NULL | — |
 | `finalization_payload_digest` | bytea | NULL | — |
-| `finalization_result` | text | NULL | — (CHECK inline `IN ('succeeded','failed_retryable','failed_terminal')`) |
+| `finalization_result` | text | NULL | — |
 | `finalization_counters` | jsonb | NULL | — |
 | `finalization_error_code` | `public.pcp_error_code` | NULL | — |
 | `finalization_completed_at` | timestamptz | NULL | — |
 | `integrity_cause` | `public.pcp_integrity_cause` | NULL | — |
 | `integrity_facts` | jsonb | NULL | — |
 | `integrity_detected_at` | timestamptz | NULL | — |
-| `import_batch_id` | uuid | NULL | — (FK → `import_batches(id)` ON DELETE RESTRICT) |
+| `import_batch_id` | uuid | NULL | — |
 | `started_at` | timestamptz | NULL | — |
 | `finished_at` | timestamptz | NULL | — |
 | `created_at` | timestamptz | NOT NULL | `now()` |
 | `updated_at` | timestamptz | NOT NULL | `now()` |
 
-**Nomes reais preservados:** `token_may_remain_valid_until`,
-`processing_lease_expires_at`, `commit_deadline`. Os identificadores
-`upload_deadline` e `processing_lease_deadline` **não existem** e
-são banidos deste manifesto.
+**Identificadores banidos** (não existem na B.2): `upload_deadline`,
+`processing_lease_deadline`.
 
-Constraints nomeadas (linhas B.2 250–337):
-- `pcp_attempts_pkey` (PRIMARY KEY)
-- `pcp_attempts_lease_pair_consistency` (CHECK; consistência do par
-  processing_lease_*)
-- `pcp_attempts_final_pair_consistency` (CHECK; consistência do par
-  finalization_*)
-- `pcp_attempts_integrity_pair_chk` (CHECK; par
-  integrity_cause/integrity_facts/integrity_detected_at)
-- `pcp_attempts_integrity_cause_nonempty_chk` (CHECK; `integrity_cause
-  IS NULL OR integrity_cause::text <> ''`)
-- `pcp_attempts_integrity_terminal_chk` (CHECK; integridade só em
-  `failed_terminal`)
-- `pcp_attempts_error_code_shape_chk` (CHECK; shape do
-  finalization_error_code por resultado)
-- `pcp_attempts_open_snapshot_chk` (CHECK; snapshot open_* completo
-  quando `import_batch_id NOT NULL`)
-- `pcp_attempts_finalization_fields_gated_chk` (CHECK; gate por
-  `finalization_completed_at`)
-- `pcp_attempts_content_conflict_needs_cause_chk` (CHECK;
-  `content_integrity_conflict` exige `integrity_cause` +
-  `integrity_facts`)
+Constraints inline **sem nome literal no DDL**:
+- PRIMARY KEY (id).
+- CHECK (`attempt_number >= 1`).
+- CHECK inline em `finalization_result IN ('succeeded','failed_retryable','failed_terminal')`.
+- FK `(ingestion_id) REFERENCES pcp_ingestions(id)` — DDL sem ON DELETE explícito ⇒ **NO ACTION**.
+- FK `(import_batch_id) REFERENCES import_batches(id)` — DDL sem ON DELETE explícito ⇒ **NO ACTION**.
 
-CONSTRAINT TRIGGERs deferíveis (funções TR1..TR4 em ap-1.2):
-- `pcp_ingestions_current_attempt_chk` DEFERRABLE INITIALLY DEFERRED
-- `pcp_ingestions_succeeded_attempt_chk` DEFERRABLE INITIALLY DEFERRED
-- `pcp_attempt_batch_mirror_chk` DEFERRABLE INITIALLY DEFERRED
-- `pcp_batch_attempt_mirror_chk` DEFERRABLE INITIALLY DEFERRED
+Constraints **com nome literal no DDL** (linhas B.2 250–337):
+- `pcp_attempts_lease_pair_consistency` — CHECK par processing_lease_*.
+- `pcp_attempts_final_pair_consistency` — CHECK par finalization_*.
+- `pcp_attempts_integrity_pair_chk` — CHECK par integrity_*.
+- `pcp_attempts_integrity_cause_nonempty_chk` — CHECK `integrity_cause IS NULL OR integrity_cause::text <> ''`.
+- `pcp_attempts_integrity_terminal_chk` — CHECK integridade só em `failed_terminal`.
+- `pcp_attempts_error_code_shape_chk` — CHECK shape `finalization_error_code` por resultado.
+- `pcp_attempts_open_snapshot_chk` — CHECK snapshot open_* completo quando `import_batch_id NOT NULL`.
+- `pcp_attempts_finalization_fields_gated_chk` — CHECK gate por `finalization_completed_at`.
+- `pcp_attempts_content_conflict_needs_cause_chk` — CHECK `content_integrity_conflict` exige `integrity_cause` + `integrity_facts`.
+
+CONSTRAINT TRIGGERs deferíveis (TR1..TR4 em ap-1.2):
+`pcp_ingestions_current_attempt_chk`, `pcp_ingestions_succeeded_attempt_chk`,
+`pcp_attempt_batch_mirror_chk`, `pcp_batch_attempt_mirror_chk`.
 
 Índices (linhas B.2 340–355):
-- `pcp_attempts_github_run_uk` — **UNIQUE, NÃO parcial**
-  (`ingestion_id, github_run_id`). Correção obrigatória registrada.
-- `pcp_attempts_number_uk` — UNIQUE não parcial
-  (`ingestion_id, attempt_number`).
-- `pcp_attempts_ingestion_state_idx` — não-único, não parcial
-  (`ingestion_id, state`).
-- `pcp_attempts_one_open_per_ingestion_uk` — UNIQUE **parcial**
-  (`ingestion_id`) WHERE `state IN
-  ('reserved','uploaded','processing')`.
-- `pcp_attempts_one_batch_uk` — UNIQUE **parcial** (`import_batch_id`)
-  WHERE `import_batch_id IS NOT NULL`.
+- `pcp_attempts_github_run_uk` — **UNIQUE, NÃO parcial** (`ingestion_id, github_run_id`). Retificação obrigatória.
+- `pcp_attempts_number_uk` — UNIQUE não parcial (`ingestion_id, attempt_number`).
+- `pcp_attempts_ingestion_state_idx` — não-único, não parcial (`ingestion_id, state`).
+- `pcp_attempts_one_open_per_ingestion_uk` — UNIQUE **parcial** (`ingestion_id`) WHERE `state IN ('reserved','uploaded','processing')`.
+- `pcp_attempts_one_batch_uk` — UNIQUE **parcial** (`import_batch_id`) WHERE `import_batch_id IS NOT NULL`.
 
 #### ap-3.3 Alterações F1 em `public.import_batches` (linhas B.2 437–483)
 
-Colunas alteradas/adicionadas:
-- `imported_by` — passou a **NULLABLE** (`ALTER COLUMN ... DROP NOT
-  NULL`).
-- `actor_kind text NOT NULL DEFAULT 'user'` — CHECK inline
-  `actor_kind IN ('user','system')`.
+- `imported_by` → NULLABLE (`DROP NOT NULL`).
+- `actor_kind text NOT NULL DEFAULT 'user'`, CHECK inline `actor_kind IN ('user','system')` (sem nome literal).
 - `origin text NULL`.
-- `pcp_attempt_id uuid NULL` — FK →
-  `public.pcp_ingestion_attempts(id)` ON DELETE RESTRICT.
+- `pcp_attempt_id uuid NULL` — FK `REFERENCES pcp_ingestion_attempts(id)`; **DDL sem ON DELETE explícito** ⇒ NO ACTION.
+- `import_batches_actor_shape_chk` — CHECK nome literal.
+- `import_batches_pcp_attempt_uk` — UNIQUE **parcial** (`pcp_attempt_id`) WHERE `pcp_attempt_id IS NOT NULL`.
+- Policy reescrita: `import_batches_select_own_or_mgmt` (SELECT, `authenticated`, USING `public.is_management(auth.uid()) OR (actor_kind='user' AND imported_by = auth.uid())`).
+- ACL: `REVOKE ALL FROM PUBLIC, anon, authenticated`; `GRANT SELECT TO authenticated`; `GRANT ALL TO service_role`; bloco DO condicional revogando de `sandbox_exec` quando a role existe.
 
-Constraint adicionada:
-- `import_batches_actor_shape_chk` (CHECK; discriminador
-  `actor_kind='user'` ⇒ `imported_by NOT NULL, origin NULL,
-  pcp_attempt_id NULL`; `actor_kind='system'` ⇒ `imported_by NULL,
-  origin='pcp-connect', pcp_attempt_id NOT NULL`).
+### ap-4. Matriz literal de `RAISE EXCEPTION` — contagem e detalhamento
 
-Índice adicionado:
-- `import_batches_pcp_attempt_uk` — UNIQUE **parcial**
-  (`pcp_attempt_id`) WHERE `pcp_attempt_id IS NOT NULL`.
+**Contagem física (`grep -c "RAISE EXCEPTION" F1-migration-draft-r3.1.sql`):**
+- 110 ocorrências textuais totais.
+- 1 ocorrência em **comentário** no cabeçalho (linha 45).
+- 108 `RAISE EXCEPTION` **executáveis dentro das 13 funções F1**.
+- 1 `RAISE EXCEPTION` **executável no rollback** (linha 1780).
+- **109** `RAISE EXCEPTION` executáveis no arquivo (108 funções + 1 rollback).
 
-Policy reescrita:
-- `import_batches_select_own_or_mgmt` (SELECT, `authenticated`,
-  USING `public.is_management(auth.uid()) OR (actor_kind='user'
-  AND imported_by = auth.uid())`).
+**Distribuição por função (soma=108):**
 
-ACL após F1 (linhas B.2 476–483):
-- `REVOKE ALL ... FROM PUBLIC, anon, authenticated`
-- `GRANT SELECT ... TO authenticated`
-- `GRANT ALL    ... TO service_role`
-- Bloco DO condicional: `REVOKE ALL ... FROM sandbox_exec` quando a
-  role existe.
+| Função | Qtde |
+|---|---|
+| TR1 | 2 |
+| TR2 | 3 |
+| TR3 | 3 |
+| TR4 | 3 |
+| H5 | 5 |
+| H6 | 6 |
+| H7 | 4 |
+| R1 | 8 |
+| R2 | 11 |
+| R3 | 7 |
+| R4 | 4 |
+| R5 | 26 |
+| R6 | **26** |
+| **Total funções** | **108** |
 
-### ap-4. Matriz literal de erros — varredura completa dos 110 `RAISE EXCEPTION`
+**Rollback (separado, não contado nas funções):**
+- Linha 1780 — mensagem literal:
+  `'rollback_aborted:import_batches_still_has_null_imported_by count=%'`
+  · SQLSTATE `P0001` · condição: contagem de `import_batches` com
+  `imported_by IS NULL` diferente de zero após limpeza sistêmica.
 
-Total físico de `RAISE EXCEPTION` na migration B.2: **110**
-(comando reprodutível: `grep -c "RAISE EXCEPTION"
-F1-migration-draft-r3.1.sql`). SQLSTATE é sempre `P0001`
-(`ERRCODE='P0001'`); mensagens são literais quando entre aspas
-simples; DETAIL é literal quando idem, ou "dinâmico via `format(...)`"
-quando construído em runtime. Nenhum código consolidado ou inventado
-aparece nesta matriz. Especificamente:
+Observações de códigos que **NÃO EXISTEM** como mensagens literais na B.2
+(retirados de qualquer catálogo principal):
+- `lease_holder_mismatch` — divergência de holder em R3 é `lease_invalid` DETAIL=`holder`; em R2 aparece como `idempotent_conflict` DETAIL=`holder_mismatch`.
+- `snapshot_conflict` — divergência de snapshot em R5 é `batch_replay_incompatible` DETAIL ∈ `{batch_missing, batch_snapshot, data_source}` (também `open_snapshot` em R5.1286 e R2.1005 — ver tabelas).
+- `integrity_facts_invalid` — rejeição de facts é `integrity_facts_rejected` (H7) com DETAIL categorizado.
 
-- **`lease_holder_mismatch` NÃO existe** como mensagem literal.
-  Divergência de holder é reportada como `lease_invalid` com
-  `DETAIL='holder'`.
-- **`snapshot_conflict` NÃO existe** como mensagem literal.
-  Divergência de snapshot open é reportada como
-  `batch_replay_incompatible` com
-  `DETAIL ∈ {'batch_missing','batch_snapshot','data_source'}` ou como
-  `open_batch_content_mismatch`/`idempotent_conflict` conforme fase.
-- **`integrity_facts_invalid` NÃO existe** como mensagem literal.
-  Rejeição de integrity_facts é reportada como
-  `integrity_facts_rejected` (helper H7) com DETAIL categorizado
-  (`not_object`, `non_boolean`, `unknown_key`, `non_numeric`,
-  `fractional`, `negative`, `exceeds_int32`).
-
-#### ap-4.1 TR1 — `pcp_ingestions_check_current_attempt` (linhas 365–396)
+#### ap-4.1 TR1 — `pcp_ingestions_check_current_attempt` (365–396)
 
 | Linha | Mensagem | SQLSTATE | DETAIL | Condição imediatamente anterior |
 |---|---|---|---|---|
-| 378 | `current_attempt_not_found` | P0001 | (nenhum) | `SELECT ingestion_id INTO v_ing FROM public.pcp_ingestion_attempts WHERE id = NEW.current_attempt_id` → `NOT FOUND` |
+| 378 | `current_attempt_not_found` | P0001 | (nenhum) | `SELECT ingestion_id INTO v_ing FROM pcp_ingestion_attempts WHERE id = NEW.current_attempt_id` → `NOT FOUND` |
 | 381 | `current_attempt_ingestion_mismatch` | P0001 | (nenhum) | `v_ing IS DISTINCT FROM NEW.id` |
 
-#### ap-4.2 TR2 — `pcp_ingestions_check_succeeded_attempt` (linhas 398–433)
+#### ap-4.2 TR2 — `pcp_ingestions_check_succeeded_attempt` (398–433)
 
 | Linha | Mensagem | SQLSTATE | DETAIL | Condição |
 |---|---|---|---|---|
-| 411 | `succeeded_attempt_not_found` | P0001 | (nenhum) | `SELECT ingestion_id, state INTO v_ing, v_state FROM public.pcp_ingestion_attempts WHERE id = NEW.succeeded_attempt_id` → `NOT FOUND` |
+| 411 | `succeeded_attempt_not_found` | P0001 | (nenhum) | `SELECT ingestion_id, state INTO v_ing, v_state ...` → `NOT FOUND` |
 | 414 | `succeeded_attempt_ingestion_mismatch` | P0001 | (nenhum) | `v_ing IS DISTINCT FROM NEW.id` |
-| 417 | `succeeded_attempt_not_succeeded` | P0001 | (nenhum) | `v_state IS DISTINCT FROM 'succeeded'::public.pcp_attempt_state` |
+| 417 | `succeeded_attempt_not_succeeded` | P0001 | (nenhum) | `v_state IS DISTINCT FROM 'succeeded'::pcp_attempt_state` |
 
-#### ap-4.3 TR3 — `pcp_check_attempt_batch_mirror` (linhas 489–536)
+#### ap-4.3 TR3 — `pcp_check_attempt_batch_mirror` (489–536)
 
 | Linha | Mensagem | SQLSTATE | DETAIL | Condição |
 |---|---|---|---|---|
-| 505 | `attempt_batch_mirror_mismatch` | P0001 | (nenhum) | `NEW.import_batch_id IS NOT NULL` e batch inexistente / batch já vinculado a outra attempt |
-| 514 | `attempt_batch_mirror_mismatch` | P0001 | (nenhum) | Batch existe apontando para attempt diferente ou órfão |
-| 519 | `attempt_batch_mirror_mismatch` | P0001 | (nenhum) | `NEW.import_batch_id IS NULL` mas existe batch com `pcp_attempt_id = OLD.id` |
+| 505 | `attempt_batch_mirror_mismatch` | P0001 | (nenhum) | Batch alvo inexistente / vinculado a outra attempt |
+| 514 | `attempt_batch_mirror_mismatch` | P0001 | (nenhum) | Batch existente aponta para attempt diferente/órfão |
+| 519 | `attempt_batch_mirror_mismatch` | P0001 | (nenhum) | `NEW.import_batch_id IS NULL` mas batch com `pcp_attempt_id = OLD.id` remanescente |
 
-#### ap-4.4 TR4 — `pcp_check_batch_attempt_mirror` (linhas 538–588)
+#### ap-4.4 TR4 — `pcp_check_batch_attempt_mirror` (538–588)
 
 | Linha | Mensagem | SQLSTATE | DETAIL | Condição |
 |---|---|---|---|---|
@@ -656,41 +480,37 @@ aparece nesta matriz. Especificamente:
 | 563 | `batch_attempt_mirror_mismatch` | P0001 | (nenhum) | Attempt aponta para outro batch |
 | 568 | `batch_attempt_mirror_mismatch` | P0001 | (nenhum) | `NEW.pcp_attempt_id IS NULL` mas attempt anterior ainda aponta |
 
-#### ap-4.5 H5 — `pcp_json_to_uint32` (linhas 590–623)
+#### ap-4.5 H5 — `pcp_json_to_uint32` (590–623) — helper interno; capturado por H6/H7
 
 | Linha | Mensagem | DETAIL | Condição |
 |---|---|---|---|
-| 601 | `non_numeric` | (nenhum) | `_v IS NULL OR jsonb_typeof(_v) IS DISTINCT FROM 'number'` |
+| 601 | `non_numeric` | (nenhum) | `_v IS NULL OR jsonb_typeof(_v) <> 'number'` |
 | 606 | `non_numeric` | (nenhum) | `EXCEPTION` no cast `(_v#>>'{}')::numeric` |
 | 609 | `fractional` | (nenhum) | `nv <> trunc(nv)` |
 | 612 | `negative` | (nenhum) | `nv < 0 AND NOT _neg_ok` |
 | 615 | `exceeds_int32` | (nenhum) | `nv > int_max OR nv < int_min` |
 
-Estas exceções são **helpers internos**; `pcp_normalize_counters` e
-`pcp_normalize_integrity_facts` capturam-nas e reemitem como
-`counters_invalid` / `integrity_facts_rejected` com DETAIL preservado.
-
-#### ap-4.6 H6 — `pcp_normalize_counters` (linhas 625–690)
+#### ap-4.6 H6 — `pcp_normalize_counters` (625–690)
 
 | Linha | Mensagem | SQLSTATE | DETAIL (literal ou dinâmico) | Condição |
 |---|---|---|---|---|
-| 643 | `counters_invalid` | P0001 | `not_object` | `jsonb_typeof(_c) <> 'object'` |
-| 648 | `counters_invalid` | P0001 | `format('unknown_key:%s', k)` | Chave fora de `allowed` |
-| 654 | `counters_invalid` | P0001 | `format('%s:%s', SQLERRM, k)` | `pcp_json_to_uint32` re-raise no valor da chave |
-| 667 | `counters_invalid` | P0001 | `format('missing_%s', key_req)` | Chave requerida ausente em `_result='succeeded'` |
-| 673 | `counters_invalid` | P0001 | `sum_mismatch_total` | Soma dos contadores individuais ≠ `totalRows` |
-| 679 | `counters_invalid` | P0001 | `sum_exceeds_total` | Soma > `totalRows` |
+| 643 | `counters_invalid` | P0001 | `not_object` (literal) | `jsonb_typeof(_c) <> 'object'` |
+| 648 | `counters_invalid` | P0001 | `unknown_key` (literal) | Chave fora de `allowed` |
+| 654 | `counters_invalid` | P0001 | dinâmico `DETAIL = SQLERRM` (captura de `pcp_json_to_uint32`) | Cast numérico da chave falhou |
+| 667 | `counters_invalid` | P0001 | dinâmico `'missing_' \|\| key_req` | Chave requerida ausente em `_result='succeeded'` |
+| 673 | `counters_invalid` | P0001 | `sum_mismatch_total` (literal) | Soma dos contadores ≠ `totalRows` |
+| 679 | `counters_invalid` | P0001 | `sum_exceeds_total` (literal) | Soma > `totalRows` |
 
-#### ap-4.7 H7 — `pcp_normalize_integrity_facts` (linhas 692–731)
+#### ap-4.7 H7 — `pcp_normalize_integrity_facts` (692–731)
 
 | Linha | Mensagem | SQLSTATE | DETAIL | Condição |
 |---|---|---|---|---|
-| 701 | `integrity_facts_rejected` | P0001 | `not_object` | `jsonb_typeof(_f) <> 'object'` |
-| 708 | `integrity_facts_rejected` | P0001 | `format('non_boolean:%s', k)` | Chave booleana com tipo errado |
-| 716 | `integrity_facts_rejected` | P0001 | `format('%s:%s', SQLERRM, k)` | Chave numérica reemite erro de H5 |
-| 721 | `integrity_facts_rejected` | P0001 | `format('unknown_key:%s', k)` | Chave fora da whitelist |
+| 701 | `integrity_facts_rejected` | P0001 | `not_object` (literal) | `jsonb_typeof(_f) <> 'object'` |
+| 708 | `integrity_facts_rejected` | P0001 | `non_boolean` (literal) | Chave booleana com tipo errado |
+| 716 | `integrity_facts_rejected` | P0001 | dinâmico `DETAIL = SQLERRM` | Chave numérica reemite erro de H5 |
+| 721 | `integrity_facts_rejected` | P0001 | `unknown_key` (literal) | Chave fora da whitelist |
 
-#### ap-4.8 R1 — `pcp_prepare` (linhas 765–939)
+#### ap-4.8 R1 — `pcp_prepare` (765–939)
 
 | Linha | Mensagem | SQLSTATE | DETAIL | Condição |
 |---|---|---|---|---|
@@ -698,233 +518,479 @@ Estas exceções são **helpers internos**; `pcp_normalize_counters` e
 | 796 | `size_bytes_invalid` | P0001 | (nenhum) | `_size_bytes IS NULL OR <= 0` |
 | 799 | `row_count_invalid` | P0001 | (nenhum) | `_row_count IS NULL OR < 0` |
 | 805 | `prepare_arg_invalid` | P0001 | (nenhum) | Demais args obrigatórios NULL/vazios |
-| 824 | `content_metadata_conflict` | P0001 | dinâmico (`format('field=%s expected=%s got=%s', ...)`) | Ingestão existente com `size_bytes` / `row_count` / `reference_date` divergente |
-| 844 | `previous_attempt_blocks_new` | P0001 | dinâmico (`format('state=%s', v_prev_state)`) | Reserved existente com token diferente |
+| 824 | `content_metadata_conflict` | P0001 | **(nenhum)** | Ingestão existente com `size_bytes` / `row_count` / `reference_date` divergente |
+| 844 | `previous_attempt_blocks_new` | P0001 | **(nenhum)** | Reserved existente; **não compara token anterior** |
 | 867 | `ingestion_state_forbids_new_attempt` | P0001 | dinâmico | `status ∉ ('active','failed')` |
-| 876 | `previous_attempt_blocks_new` | P0001 | dinâmico (`format('state=%s', v_prev_state)`) | `current_attempt` em estado não retomável |
+| 876 | `previous_attempt_blocks_new` | P0001 | **(nenhum)** | `current_attempt` em estado não retomável |
 
-#### ap-4.9 R2 — `pcp_commit_begin` (linhas 947–1058)
+#### ap-4.9 R2 — `pcp_commit_begin` (947–1058)
 
 | Linha | Mensagem | SQLSTATE | DETAIL | Condição |
 |---|---|---|---|---|
-| 972 | `commit_begin_arg_invalid` | P0001 | dinâmico | Argumento obrigatório ausente/negativo |
-| 978 | `attempt_not_found` | P0001 | (nenhum) | `SELECT ... INTO v_att` → `NOT FOUND` |
-| 987 | `lease_expired` | P0001 | dinâmico (replay) | Replay com `processing_lease_expires_at < now()` |
-| 992 | `idempotent_conflict` | P0001 | `token` | Hash de lease do replay difere |
-| 997 | `idempotent_conflict` | P0001 | `holder` | Holder difere no replay |
-| 1001 | `idempotent_conflict` | P0001 | `ttl` | `processing_lease_ttl_snapshot` difere no replay |
-| 1005 | `idempotent_conflict` | P0001 | `open_snapshot` | Snapshot open já persistido com valores diferentes |
-| 1017 | `invalid_state` | P0001 | dinâmico (`format('state=%s', v_att.state)`) | `state NOT IN ('reserved','uploaded')` |
+| 972 | `commit_begin_arg_invalid` | P0001 | (nenhum) | Argumento obrigatório ausente/negativo |
+| 978 | `attempt_not_found` | P0001 | (nenhum) | `NOT FOUND` |
+| 987 | `lease_expired` | P0001 | (nenhum) | Replay com `processing_lease_expires_at < now()` |
+| 992 | `idempotent_conflict` | P0001 | **(nenhum)** | Reservation token/versão divergem (primeira guarda de replay) |
+| 997 | `idempotent_conflict` | P0001 | **`lease_token`** | Hash do novo processing-lease do replay difere |
+| 1001 | `idempotent_conflict` | P0001 | **`holder_mismatch`** | Holder difere no replay |
+| 1005 | `idempotent_conflict` | P0001 | **`lease_ttl_mismatch`** | `processing_lease_ttl_snapshot` difere no replay |
+| 1017 | `invalid_state` | P0001 | dinâmico | `state NOT IN ('reserved','uploaded')` |
 | 1021 | `reservation_expired` | P0001 | (nenhum) | `commit_deadline < now()` |
-| 1024 | `reservation_token_superseded` | P0001 | dinâmico | `reservation_token_version IS DISTINCT FROM _reservation_token_version` |
+| 1024 | `reservation_token_superseded` | P0001 | (nenhum) | Versão diverge |
 | 1027 | `reservation_token_invalid` | P0001 | (nenhum) | Hash não bate |
 
-#### ap-4.10 R3 — `pcp_lease_renew` (linhas 1064–1125)
+**`open_snapshot` NÃO existe em R2**; snapshot open é validado apenas em R5.
+
+#### ap-4.10 R3 — `pcp_lease_renew` (1064–1125)
 
 | Linha | Mensagem | SQLSTATE | DETAIL | Condição |
 |---|---|---|---|---|
 | 1082 | `lease_renew_arg_invalid` | P0001 | (nenhum) | Arg NULL/vazio/inválido |
 | 1087 | `attempt_not_found` | P0001 | (nenhum) | `NOT FOUND` |
-| 1090 | `invalid_state` | P0001 | dinâmico | `state NOT IN ('uploaded','processing')` |
+| 1090 | `invalid_state` | P0001 | (nenhum) | `state NOT IN ('uploaded','processing')` |
 | 1094 | `lease_expired` | P0001 | (nenhum) | `processing_lease_expires_at < now()` |
-| 1097 | `lease_superseded` | P0001 | dinâmico | `processing_lease_version IS DISTINCT FROM _lease_version` |
-| 1100 | `lease_invalid` | P0001 | `token` | Hash não bate |
-| 1104 | `lease_invalid` | P0001 | `holder` | Holder difere |
+| 1097 | `lease_superseded` | P0001 | (nenhum) | Versão diverge |
+| 1100 | `lease_invalid` | P0001 | **(nenhum)** | Hash não bate |
+| 1104 | `lease_invalid` | P0001 | **(nenhum)** | Holder difere |
 
-#### ap-4.11 R4 — `pcp_lease_takeover` (linhas 1127–1180)
+#### ap-4.11 R4 — `pcp_lease_takeover` (1127–1180)
 
 | Linha | Mensagem | SQLSTATE | DETAIL | Condição |
 |---|---|---|---|---|
 | 1143 | `lease_takeover_arg_invalid` | P0001 | (nenhum) | Arg NULL/vazio/negativo |
 | 1148 | `attempt_not_found` | P0001 | (nenhum) | `NOT FOUND` |
-| 1151 | `invalid_state` | P0001 | dinâmico | `state NOT IN ('uploaded','processing')` |
+| 1151 | `invalid_state` | P0001 | (nenhum) | `state NOT IN ('uploaded','processing')` |
 | 1155 | `lease_not_expired` | P0001 | (nenhum) | `processing_lease_expires_at >= now()` |
 
-#### ap-4.12 R5 — `pcp_open_import_batch_system` (linhas 1188–1414)
+#### ap-4.12 R5 — `pcp_open_import_batch_system` (1188–1414) — 26 RAISE
 
-| Linha | Mensagem | SQLSTATE | DETAIL (literal ou categoria dinâmica) | Condição |
+| Linha | Mensagem | SQLSTATE | DETAIL | Condição |
 |---|---|---|---|---|
 | 1220 | `open_batch_arg_invalid` | P0001 | (nenhum) | Argumentos de identidade NULL/vazios |
-| 1224 | `open_batch_arg_invalid` | P0001 | (nenhum) | Snapshot com `_total_rows < 0` |
+| 1224 | `open_batch_arg_invalid` | P0001 | **`file_hash_shape`** | `_file_hash` não bate padrão |
 | 1231 | `attempt_not_found` | P0001 | (nenhum) | `NOT FOUND` |
 | 1240 | `invalid_state` | P0001 | dinâmico | Estado fora do domínio permitido |
 | 1253 | `invalid_state` | P0001 | dinâmico | Replay com estado alterado |
-| 1260 | `lease_expired` | P0001 | (nenhum) | Lease expirado no replay/abertura |
-| 1265 | `lease_superseded` | P0001 | dinâmico | Versão de lease difere |
-| 1268 | `lease_invalid` | P0001 | `token` | Hash não bate |
-| 1272 | `lease_invalid` | P0001 | `holder` | Holder difere |
-| 1286 | `idempotent_conflict` | P0001 | `open_snapshot` | Snapshot open divergente do persistido |
-| 1293 | `invalid_state` | P0001 | dinâmico | Replay com attempt em estado impossível |
-| 1297 | `invalid_state` | P0001 | dinâmico | Replay sem `import_batch_id` esperado |
-| 1305 | `batch_replay_incompatible` | P0001 | `batch_missing` | `import_batches` sem linha para `import_batch_id` |
-| 1317 | `batch_replay_incompatible` | P0001 | `batch_snapshot` | Linha real de `import_batches` diverge do snapshot persistido |
-| 1325 | `source_not_found` | P0001 | (nenhum) | Replay: `data_sources.code` não bate na linha real do batch |
-| 1328 | `batch_replay_incompatible` | P0001 | `data_source` | Replay: origin/actor_kind do batch difere |
+| 1260 | `lease_expired` | P0001 | (nenhum) | Replay: lease expirado |
+| 1265 | `lease_superseded` | P0001 | dinâmico | Replay: versão de lease difere |
+| 1268 | `lease_invalid` | P0001 | `token` | Replay: hash não bate |
+| 1272 | `lease_invalid` | P0001 | `holder` | Replay: holder difere |
+| 1286 | `idempotent_conflict` | P0001 | `open_snapshot` | Snapshot open persistido diverge |
+| 1293 | `invalid_state` | P0001 | `ingestion_missing` | Replay: ingestão não localizada |
+| 1297 | `invalid_state` | P0001 | `ingestion_current_attempt_moved` | Replay: `current_attempt_id` deslocou |
+| 1305 | `batch_replay_incompatible` | P0001 | `batch_missing` | `import_batches` sem linha esperada |
+| 1317 | `batch_replay_incompatible` | P0001 | `batch_snapshot` | Linha real diverge do snapshot persistido |
+| 1325 | `source_not_found` | P0001 | (nenhum) | Replay: `data_sources.code` não bate na linha real |
+| 1328 | `batch_replay_incompatible` | P0001 | `data_source` | Replay: origin/actor_kind do batch diverge |
 | 1341 | `invalid_state` | P0001 | dinâmico | Abertura nova exige `state='uploaded'` |
-| 1345 | `invalid_state` | P0001 | dinâmico | `current_attempt_id` da ingestão difere |
+| 1345 | `invalid_state` | P0001 | dinâmico | `current_attempt_id` da ingestão diverge |
 | 1350 | `invalid_state` | P0001 | dinâmico | `pcp_ingestions.status <> 'active'` |
 | 1355 | `lease_expired` | P0001 | (nenhum) | Abertura nova: lease expirado |
-| 1358 | `lease_superseded` | P0001 | dinâmico | Abertura nova: versão de lease difere |
+| 1358 | `lease_superseded` | P0001 | dinâmico | Abertura nova: versão difere |
 | 1361 | `lease_invalid` | P0001 | `token` | Abertura nova: hash não bate |
 | 1365 | `lease_invalid` | P0001 | `holder` | Abertura nova: holder difere |
-| 1370 | `open_batch_content_mismatch` | P0001 | dinâmico | Snapshot open já persistido diverge do argumento |
-| 1374 | `open_batch_content_mismatch` | P0001 | dinâmico | Idem — comparação secundária |
+| 1370 | `open_batch_content_mismatch` | P0001 | **`file_hash`** | Snapshot open persistido diverge — file_hash |
+| 1374 | `open_batch_content_mismatch` | P0001 | **`total_rows`** | Snapshot open persistido diverge — total_rows |
 | 1381 | `source_not_found` | P0001 | (nenhum) | `data_sources` sem `code='connect' AND active=true` |
 
-#### ap-4.13 R6 — `pcp_finalize` (linhas 1422–1692)
+#### ap-4.13 R6 — `pcp_finalize` (1422–1692) — **26 RAISE (não 27)**
 
-| Linha | Mensagem | SQLSTATE | DETAIL (literal / categoria) | Condição |
+| Linha | Mensagem | SQLSTATE | DETAIL | Condição |
 |---|---|---|---|---|
 | 1456 | `finalize_arg_invalid` | P0001 | dinâmico | Args de identidade/lease NULL/vazios |
 | 1468 | `invalid_result` | P0001 | dinâmico | `_result IS NULL` ou fora do enum |
 | 1472 | `error_code_not_allowed` | P0001 | dinâmico | `_result='succeeded'` com `_error_code NOT NULL` |
 | 1475 | `error_code_required` | P0001 | dinâmico | `_result='failed_*'` sem `_error_code` |
-| 1480 | `error_code_not_allowed` | P0001 | dinâmico | `_result='failed_retryable'` com code fora do subset transient_* |
-| 1486 | `error_code_not_allowed` | P0001 | dinâmico | `_result='failed_terminal'` com code fora do subset terminal |
-| 1499 | `integrity_cause_invalid` | P0001 | `empty` | `_integrity_cause` presente mas string vazia / só whitespace |
-| 1504 | `integrity_cause_invalid` | P0001 | `unknown` | Valor não pertence ao enum `pcp_integrity_cause` |
-| 1512 | `integrity_pair_invalid` | P0001 | dinâmico | `integrity_cause` e `integrity_facts` presentes/ausentes de forma inconsistente |
-| 1515 | `integrity_requires_terminal` | P0001 | dinâmico | Integridade fornecida mas `_result <> 'failed_terminal'` |
+| 1480 | `error_code_not_allowed` | P0001 | dinâmico | `failed_retryable` com code fora do subset transient |
+| 1486 | `error_code_not_allowed` | P0001 | dinâmico | `failed_terminal` com code fora do subset terminal |
+| 1499 | `integrity_cause_invalid` | P0001 | `empty` | `_integrity_cause` presente mas vazio/whitespace |
+| 1504 | `integrity_cause_invalid` | P0001 | `unknown` | Valor não pertence a `pcp_integrity_cause` |
+| 1512 | `integrity_pair_invalid` | P0001 | dinâmico | `integrity_cause`/`integrity_facts` inconsistentes |
+| 1515 | `integrity_requires_terminal` | P0001 | dinâmico | Integridade fornecida com `_result <> failed_terminal` |
 | 1519 | `integrity_requires_content_conflict` | P0001 | dinâmico | Integridade fornecida com `error_code <> content_integrity_conflict` |
-| 1523 | `content_conflict_requires_cause` | P0001 | dinâmico | `error_code = content_integrity_conflict` sem `integrity_cause`/`integrity_facts` |
+| 1523 | `content_conflict_requires_cause` | P0001 | dinâmico | `content_integrity_conflict` sem `integrity_cause`/`integrity_facts` |
 | 1538 | `attempt_not_found` | P0001 | (nenhum) | `NOT FOUND` |
-| 1554 | `idempotent_conflict` | P0001 | `digest` | Digest de finalização calculado difere do persistido |
-| 1562 | `idempotent_conflict` | P0001 | dinâmico | Metadados de finalização (result/code/counters) divergem no replay |
-| 1572 | `invalid_state` | P0001 | dinâmico | State ∉ {`uploaded`,`processing`,terminais válidos para replay} |
-| 1576 | `lease_expired` | P0001 | (nenhum) | Lease `finalization-lease:v1` expirado |
+| 1554 | `idempotent_conflict` | P0001 | **`no_prior_finalization`** | Replay em estado terminal sem finalização anterior persistida |
+| 1562 | `idempotent_conflict` | P0001 | **(nenhum)** | Replay: metadados/digest divergem |
+| 1572 | `invalid_state` | P0001 | (nenhum) | State fora do domínio permitido |
+| 1576 | `lease_expired` | P0001 | (nenhum) | `processing_lease_expires_at < now()` (**não existe expiração de `finalization-lease:v1`**) |
 | 1579 | `lease_superseded` | P0001 | dinâmico | Versão de lease difere |
 | 1582 | `lease_invalid` | P0001 | `token` | Hash não bate |
 | 1586 | `lease_invalid` | P0001 | `holder` | Holder difere |
-| 1592 | `invalid_state` | P0001 | dinâmico | Finalização exige batch quando `state='processing'` e não há `import_batch_id` |
-| 1596 | `invalid_state` | P0001 | dinâmico | Finalização de sucesso em `state='uploaded'` sem batch → proibido |
-| 1602 | `invalid_state` | P0001 | dinâmico | Terminal já persistido divergente |
+| 1592 | `invalid_state` | P0001 | **`processing_without_batch`** | `state='processing'` finalizando sem batch |
+| 1596 | `invalid_state` | P0001 | **`success_requires_processing`** | Sucesso em `state='uploaded'` |
+| 1602 | `invalid_state` | P0001 | **`batch_present_in_uploaded`** | Batch presente em `state='uploaded'` |
 | 1610 | `counters_invalid` | P0001 | delegado (H6) | Normalização de counters falhou |
-| 1618 | `counters_invalid` | P0001 | delegado | Segunda validação de counters no path de sucesso |
-| 1644 | `batch_update_row_count_mismatch` | P0001 | dinâmico | `UPDATE import_batches SET row_count = counters.totalRows` retornou linhas divergentes |
+| 1618 | `counters_invalid` | P0001 | **`total_rows_ne_ingestion_row_count`** ou **`total_rows_ne_batch_total_rows`** | Contadores/totais divergem entre ingestão/batch |
+| 1644 | `batch_update_row_count_mismatch` | P0001 | (nenhum) | `ROW_COUNT` do `UPDATE import_batches` diverge do esperado (não é `SET row_count`) |
 
-Total catalogado por função: TR1=2, TR2=3, TR3=3, TR4=3, H5=5, H6=6,
-H7=4, R1=8, R2=11, R3=7, R4=4, R5=26, R6=27 = **110** (bate com o
-total físico).
+Total R6: **26** (soma bate com R6=26 no cabeçalho).
 
 ### ap-5. Matriz real de estados (attempt) — implementação física B.2
 
 | Transição | Origem física | Destino | Notas |
 |---|---|---|---|
 | `(novo) → reserved` | `pcp_prepare` (R1) | `reserved` | Insere ingestão se ausente; cria attempt #1 |
-| `reserved → reserved` | `pcp_prepare` replay ou `pcp_commit_begin` idempotência | `reserved` | Sem mudança de estado; token/versão preservados |
+| `reserved → reserved` (replay R1) | `pcp_prepare` replay | `reserved` | **Substitui `reservation_token_hash`; incrementa `reservation_token_version`; renova `commit_deadline`, `last_upload_token_issued_at`, `token_may_remain_valid_until`** |
 | `reserved → uploaded` | `pcp_commit_begin` (R2) primeira chamada | `uploaded` | Atribui `processing_lease_*` e `processing_lease_ttl_snapshot` |
-| `uploaded → uploaded` | `pcp_commit_begin` replay válido | `uploaded` | Nunca reatribui `processing`; snapshot TTL/holder validados |
+| `uploaded → uploaded` (replay R2) | `pcp_commit_begin` replay válido | `uploaded` | **Replay de commit_begin existe SOMENTE quando `state='uploaded'`**; snapshot TTL/holder/hash validados; **não há replay reserved→reserved via commit_begin** |
 | `uploaded → processing` | `pcp_open_import_batch_system` (R5) primeira chamada | `processing` | Cria `import_batches`; grava snapshot open_* |
-| `processing → processing` | `pcp_open_import_batch_system` replay válido | `processing` | Reutiliza `import_batch_id` |
-| `uploaded / processing → uploaded / processing` | `pcp_lease_renew` (R3), `pcp_lease_takeover` (R4) | mantém estado | Renew nunca encurta prazo; takeover exige `lease_expired` |
-| `uploaded → failed_retryable / failed_terminal` | `pcp_finalize` (R6) sem batch | terminal correspondente | Exige `_result` de falha; batch não pode existir |
-| `processing → succeeded / failed_retryable / failed_terminal` | `pcp_finalize` (R6) com batch | terminal correspondente | Sucesso exige batch; falha terminal pode carregar integridade |
-| `succeeded → succeeded` | `pcp_finalize` replay idempotente | `succeeded` | Digest deve bater |
-| `failed_retryable → failed_retryable` | `pcp_finalize` replay idempotente | `failed_retryable` | Digest deve bater |
-| `failed_terminal → failed_terminal` | `pcp_finalize` replay idempotente | `failed_terminal` | Digest deve bater |
-| `expired / orphaned` (replay) | `pcp_finalize` idempotência | mantém terminal | Aceito **somente** se campos de finalização anteriores forem compatíveis (digest, counters, error_code, integrity_*) |
+| `processing → processing` (replay R5) | `pcp_open_import_batch_system` replay válido | `processing` | Reutiliza `import_batch_id` |
+| `uploaded/processing → uploaded/processing` | R3 renew / R4 takeover | mantém estado | Renew nunca encurta prazo; takeover exige `lease_expired` |
+| `uploaded → failed_retryable / failed_terminal` | R6 sem batch | terminal | Exige `_result` de falha; batch não pode existir |
+| `processing → succeeded / failed_*` | R6 com batch | terminal | Sucesso exige batch; falha terminal pode carregar integridade |
+| `succeeded → succeeded` | R6 replay idempotente | `succeeded` | Digest deve bater |
+| `failed_retryable → failed_retryable` | R6 replay | mantém terminal | Digest deve bater |
+| `failed_terminal → failed_terminal` | R6 replay | mantém terminal | Digest deve bater |
+| `expired / orphaned` (replay) | R6 idempotência | mantém terminal | Aceito **somente** se campos anteriores forem compatíveis |
 
-Retificação obrigatória: **`pcp_commit_begin` (R2) NÃO transiciona
-para `processing`.** R2 leva `reserved → uploaded` (ou mantém
-`uploaded` em replay) e apenas atribui lease `processing-lease:v1`.
-A transição para `processing` ocorre **exclusivamente** em R5
-(`pcp_open_import_batch_system`).
+**Retificações obrigatórias:** `pcp_commit_begin` (R2) **NÃO** transiciona
+para `processing`. R2 leva `reserved → uploaded` ou mantém `uploaded` em
+replay. Transição para `processing` ocorre **exclusivamente em R5**.
+**Não existe replay `reserved → reserved` via commit_begin**; o replay de
+R2 ocorre apenas com `state='uploaded'`.
 
-### ap-6. Localização física do T28 normativo
+### ap-6. T28 normativo — corpo físico embutido
 
-- **Origem única e normativa:** `F1-schema-preflight-r3.1.md`,
-  seção `### A.4 Sequência exata que o T28 deverá usar (documental)`
-  em **linha 947**, bloco ```sql``` iniciando em **linha 957** e
-  terminando em **linha 1241**.
-- A sequência normativa contém fisicamente todos os elementos
-  exigidos: `BEGIN;` externo, `RESET ROLE`, checagens de
-  `current_user`/`session_user = 'postgres'`, validação de
-  `data_sources.code='connect' AND active=true`, guardrail
-  estrutural de colunas obrigatórias em `import_batches`
-  (`actor_kind`, `origin`, `pcp_attempt_id`), `INSERT` normativo em
-  `auth.users` incluindo `is_sso_user`, `is_anonymous`,
-  `raw_app_meta_data`, `raw_user_meta_data`, `auth_user_id`, GUC
-  `request.jwt.claims`, `UPDATE` como `postgres`, inserções em
-  `public.user_audit_log` (coluna `action`,
-  `profile_role_changed`, `profile_status_changed`, sem uso das
-  tabelas `user_profile_audit` nem coluna `event`), reconfirmação
-  de `auth.uid()`, chamadas às três RPCs humanas legadas com
-  assinaturas completas, batches A e B (sem SAVEPOINT),
-  `SET CONSTRAINTS ALL IMMEDIATE`, asserções `count(*) = 1`,
-  `SELECT INTO` + `FOUND`, comparações com `IS DISTINCT FROM`,
-  `RESET ROLE` final e `ROLLBACK;` externo único.
-- **Esta é a única cópia normativa do T28 no repositório.** Nenhuma
-  duplicata é criada neste manifesto. O test plan
-  `F1-test-plan-r3.1.sql` permanece **NÃO APROVADO** e será
-  reescrito em sub-turno posterior (C.1.b) usando essa sequência
-  como fonte literal.
+- **Origem única:** `F1-schema-preflight-r3.1.md`, seção `### A.4`,
+  linhas **957..1241** inclusivas (fences ```` ``` ```` inclusive).
+- **Localização física após a gravação deste manifesto:** linhas
+  **667..951** inclusivas.
+- SHA-256 do slice de origem (preflight 957..1241, LF, sem BOM):
+  **`538ff68dd20b32f9c93ff0495e124ba65eb2c0ba808961fb7ddc7e19eac78dbf`**.
+- SHA-256 do slice embutido (manifesto 667..951):
+  **`538ff68dd20b32f9c93ff0495e124ba65eb2c0ba808961fb7ddc7e19eac78dbf`**.
+- Método: `diff <(sed -n '667,951p' manifest) <(sed -n '957,1241p' preflight)`
+  — resultado: **sem saída, match byte a byte**.
+
+<!-- BEGIN T28 EMBEDDED FROM PREFLIGHT A.4 (lines 957..1241) -->
+```
+ 1) BEGIN;
+ 2) -- Selecionar identidade postgres (owner + rolbypassrls=true).
+    --   `RESET ROLE` desfaz um eventual SET ROLE, mas **não é**
+    --   por si só prova de identidade; a asserção a seguir é
+    --   quem valida.
+    RESET ROLE;
+    SET LOCAL search_path = public, pg_catalog;
+
+ 3) -- Fail-fast de identidade do harness: exige postgres.
+    --   Caso o harness oficial venha a utilizar outra role com
+    --   privilégios equivalentes (owner de public.* e
+    --   rolbypassrls=true), esta asserção deverá ser atualizada
+    --   para a role real registrada pelo plano local — nada é
+    --   assumido implicitamente.
+    DO $ident$
+    BEGIN
+      IF current_user  IS DISTINCT FROM 'postgres'
+         OR session_user IS DISTINCT FROM 'postgres'
+      THEN
+        RAISE EXCEPTION
+          'fixture_setup_failed: T28 requires postgres harness, '
+          'current_user=%, session_user=%',
+          current_user, session_user;
+      END IF;
+    END $ident$;
+
+ 4) -- Fail-fast externo à fixture (ainda como postgres):
+    --   confirma que existe exatamente uma fonte ativa 'connect'.
+    DO $fail$ DECLARE n int; BEGIN
+      SELECT count(*) INTO n
+        FROM public.data_sources
+       WHERE code = 'connect' AND active = true;
+      IF n <> 1 THEN
+        RAISE EXCEPTION 'fixture_setup_failed: expected exactly '
+                        '1 active data_sources.code=connect, got %', n;
+      END IF;
+    END $fail$;
+
+ 5) -- Guardrail estrutural pós-migration: as três colunas F1
+    --   devem existir. Qualquer ausência é falha explícita da
+    --   suíte (NÃO é feature-guard/skip).
+    DO $cols$
+    DECLARE n int;
+    BEGIN
+      SELECT count(*) INTO n
+        FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name   = 'import_batches'
+         AND column_name IN ('actor_kind', 'origin', 'pcp_attempt_id');
+      IF n <> 3 THEN
+        RAISE EXCEPTION
+          'fixture_setup_failed: T28 é pós-migration; esperava as '
+          '3 colunas F1 (actor_kind, origin, pcp_attempt_id) em '
+          'public.import_batches, encontrou %', n;
+      END IF;
+    END $cols$;
+
+ 6) -- Cria linha sintética em auth.users. O trigger
+    -- on_auth_user_created dispara handle_new_auth_user() e
+    -- insere automaticamente user_profiles(role=supervisor,
+    -- status=pending).
+    -- id é obtido via gen_random_uuid() e guardado em GUC LOCAL.
+    -- O e-mail é derivado do próprio UUID (sem hífens) para
+    -- garantir unicidade por execução — evita colisão com
+    -- execução concorrente e dependência de estado residual.
+    -- Toda a limpeza permanece no ROLLBACK externo único.
+    DO $mkusr$
+    DECLARE
+      v_uid   uuid := gen_random_uuid();
+      v_email text := format('pcp-manual-t28-%s@example.invalid',
+                             replace(v_uid::text, '-', ''));
+    BEGIN
+      INSERT INTO auth.users (id, email, is_sso_user, is_anonymous,
+                              aud, role, raw_app_meta_data,
+                              raw_user_meta_data)
+      VALUES (v_uid,
+              v_email,
+              false, false, 'authenticated', 'authenticated',
+              '{}'::jsonb,
+              jsonb_build_object('full_name','PCP T28 Fixture'));
+      PERFORM set_config('pcp.t28.uid', v_uid::text, true);
+    END $mkusr$;
+
+
+ 7) -- Fail-fast: o trigger criou EXATAMENTE uma linha em
+    -- user_profiles para o auth_user_id sintético; guarda o
+    -- profile_id em GUC LOCAL para a auditoria pós-UPDATE.
+    DO $chk$
+    DECLARE
+      n     int;
+      v_uid uuid := current_setting('pcp.t28.uid')::uuid;
+      v_pid uuid;
+    BEGIN
+      SELECT count(*) INTO n
+        FROM public.user_profiles
+       WHERE auth_user_id = v_uid;
+      IF n <> 1 THEN
+        RAISE EXCEPTION 'fixture_setup_failed: expected exactly 1 '
+                        'user_profiles row for %, got %', v_uid, n;
+      END IF;
+      SELECT id INTO v_pid
+        FROM public.user_profiles
+       WHERE auth_user_id = v_uid;
+      IF NOT FOUND OR v_pid IS NULL THEN
+        RAISE EXCEPTION 'fixture_setup_failed: profile_id ausente '
+                        'para v_uid=%', v_uid;
+      END IF;
+      PERFORM set_config('pcp.t28.profile_id', v_pid::text, true);
+    END $chk$;
+
+ 8) -- CONFIGURAR o sub ANTES do UPDATE, para que
+    -- fn_audit_user_profile_changes registre
+    -- actor_user_id/actor_profile_id coerentes.
+    SELECT set_config('request.jwt.claim.sub',
+                      current_setting('pcp.t28.uid'), true);
+
+ 9) -- Ainda como postgres (bypassa RLS): promove o perfil
+    -- para role=gerencia, status=active. Dispara
+    -- trg_user_profiles_updated_at (BEFORE UPDATE) e
+    -- trg_audit_user_profile (AFTER UPDATE) — auditoria
+    -- gravará DUAS linhas em user_audit_log com
+    -- actor_user_id = auth.uid() = v_uid.
+    UPDATE public.user_profiles
+       SET role = 'gerencia', status = 'active'
+     WHERE auth_user_id = current_setting('pcp.t28.uid')::uuid;
+
+10) -- Confirma auth.uid() e valida os DOIS eventos de auditoria
+    -- separadamente (role + status), cada um checando ator, ator-
+    -- profile e alvo iguais aos da fixture.
+    DO $a1$
+    DECLARE
+      v_uid uuid := current_setting('pcp.t28.uid')::uuid;
+      v_pid uuid := current_setting('pcp.t28.profile_id')::uuid;
+    BEGIN
+      IF (SELECT auth.uid()) IS DISTINCT FROM v_uid THEN
+        RAISE EXCEPTION 'fixture_setup_failed: auth.uid() != v_uid';
+      END IF;
+
+      IF NOT EXISTS (
+        SELECT 1 FROM public.user_audit_log
+         WHERE action                 = 'profile_role_changed'
+           AND actor_user_id          = v_uid
+           AND actor_profile_id       = v_pid
+           AND target_user_profile_id = v_pid)
+      THEN
+        RAISE EXCEPTION
+          'fixture_setup_failed: missing audit row '
+          'profile_role_changed for v_uid=%, profile=%', v_uid, v_pid;
+      END IF;
+
+      IF NOT EXISTS (
+        SELECT 1 FROM public.user_audit_log
+         WHERE action                 = 'profile_status_changed'
+           AND actor_user_id          = v_uid
+           AND actor_profile_id       = v_pid
+           AND target_user_profile_id = v_pid)
+      THEN
+        RAISE EXCEPTION
+          'fixture_setup_failed: missing audit row '
+          'profile_status_changed for v_uid=%, profile=%', v_uid, v_pid;
+      END IF;
+    END $a1$;
+
+11) -- Somente agora troca para authenticated para exercitar RPCs.
+    SET LOCAL ROLE authenticated;
+
+12) -- Reconfirma auth.uid() sob authenticated.
+    DO $a2$
+    DECLARE v_uid uuid := current_setting('pcp.t28.uid')::uuid;
+    BEGIN
+      IF (SELECT auth.uid()) IS DISTINCT FROM v_uid THEN
+        RAISE EXCEPTION 'fixture_setup_failed: auth.uid() '
+                        'diverged under authenticated';
+      END IF;
+    END $a2$;
+
+13) -- Batch A: abre pelo fluxo humano legado (fonte real 'connect')
+    --          e fecha com success.
+    -- Batch B: abre outro batch e fecha com error.
+    -- SEM SAVEPOINTs. As duas linhas permanecem até o ROLLBACK final.
+    DO $rpc$
+    DECLARE v_batch_a uuid; v_batch_b uuid;
+    BEGIN
+      v_batch_a := public.fn_open_import_batch(
+        'connect', 'r3.1', 'fixture-t28-a.xlsx',
+        repeat('a', 64), 0);
+      PERFORM set_config('pcp.t28.batch_a', v_batch_a::text, true);
+      PERFORM public.fn_close_import_batch_success(
+        v_batch_a, '{"imported":0,"totalRows":0}'::jsonb);
+
+      v_batch_b := public.fn_open_import_batch(
+        'connect', 'r3.1', 'fixture-t28-b.xlsx',
+        repeat('b', 64), 0);
+      PERFORM set_config('pcp.t28.batch_b', v_batch_b::text, true);
+      PERFORM public.fn_close_import_batch_error(
+        v_batch_b, 'erro-fixture', '{"imported":0}'::jsonb);
+    END $rpc$;
+
+14) -- Força resolução de qualquer CONSTRAINT TRIGGER DEFERRABLE.
+    SET CONSTRAINTS ALL IMMEDIATE;
+
+15) -- Asserções finais fail-fast (ainda como authenticated).
+    -- Cada SELECT INTO usa FOUND obrigatoriamente e IS DISTINCT
+    -- FROM em todas as comparações (todas as colunas comparadas
+    -- podem ser NULL após a F1). Nenhum feature-guard: as três
+    -- colunas F1 já foram validadas no passo 5.
+    DO $asrt$
+    DECLARE
+      v_uid          uuid := current_setting('pcp.t28.uid')::uuid;
+      v_ba           uuid := current_setting('pcp.t28.batch_a')::uuid;
+      v_bb           uuid := current_setting('pcp.t28.batch_b')::uuid;
+      v_status       text;
+      v_imported_by  uuid;
+      v_actor_kind   text;
+      v_origin       text;
+      v_attempt_id   uuid;
+      v_error        text;
+      v_count        int;
+    BEGIN
+      -- BATCH A
+      SELECT count(*) INTO v_count
+        FROM public.import_batches WHERE id = v_ba;
+      IF v_count <> 1 THEN
+        RAISE EXCEPTION
+          't28_assert_failed: batch A count=% (expected 1)', v_count;
+      END IF;
+
+      SELECT status, imported_by, actor_kind, origin, pcp_attempt_id
+        INTO v_status, v_imported_by, v_actor_kind, v_origin, v_attempt_id
+        FROM public.import_batches
+       WHERE id = v_ba;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 't28_assert_failed: batch A not found';
+      END IF;
+      IF v_status       IS DISTINCT FROM 'success'
+         OR v_imported_by IS DISTINCT FROM v_uid
+         OR v_actor_kind  IS DISTINCT FROM 'user'
+         OR v_origin      IS NOT NULL
+         OR v_attempt_id  IS NOT NULL
+      THEN
+        RAISE EXCEPTION
+          't28_assert_failed: batch A wrong state '
+          '(status=%, imported_by=%, actor_kind=%, origin=%, attempt=%)',
+          v_status, v_imported_by, v_actor_kind, v_origin, v_attempt_id;
+      END IF;
+
+      -- BATCH B
+      SELECT count(*) INTO v_count
+        FROM public.import_batches WHERE id = v_bb;
+      IF v_count <> 1 THEN
+        RAISE EXCEPTION
+          't28_assert_failed: batch B count=% (expected 1)', v_count;
+      END IF;
+
+      SELECT status, imported_by, actor_kind, origin, pcp_attempt_id,
+             error_message
+        INTO v_status, v_imported_by, v_actor_kind, v_origin,
+             v_attempt_id, v_error
+        FROM public.import_batches
+       WHERE id = v_bb;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 't28_assert_failed: batch B not found';
+      END IF;
+      IF v_status       IS DISTINCT FROM 'error'
+         OR v_imported_by IS DISTINCT FROM v_uid
+         OR v_actor_kind  IS DISTINCT FROM 'user'
+         OR v_origin      IS NOT NULL
+         OR v_attempt_id  IS NOT NULL
+         OR v_error       IS DISTINCT FROM 'erro-fixture'
+      THEN
+        RAISE EXCEPTION
+          't28_assert_failed: batch B wrong state '
+          '(status=%, imported_by=%, actor_kind=%, origin=%, '
+          'attempt=%, error=%)',
+          v_status, v_imported_by, v_actor_kind, v_origin,
+          v_attempt_id, v_error;
+      END IF;
+    END $asrt$;
+
+16) RESET ROLE;
+
+17) ROLLBACK;   -- único; descarta auth.users, user_profiles,
+                -- audit rows, os dois import_batches e o GUC local.
+```
+<!-- END T28 EMBEDDED -->
 
 ### ap-7. Rollback — metadados mecânicos (sem duplicar o corpo)
 
 - Migration draft: `docs/implementation-reports/pcp-ingest-v1/F1-migration-draft-r3.1.sql`
-  SHA-256 `6796e0ff9649646b27303d768d5ee39385d6658e4db64143d62772ca58ee7419`.
-- Marcador inicial literal: `-- >>> BEGIN F1 ROLLBACK EXECUTABLE <<<`
-  — encontrado **exatamente 1 vez** na linha **1721**.
-- Marcador final literal: `-- >>> END F1 ROLLBACK EXECUTABLE <<<`
-  — encontrado **exatamente 1 vez** na linha **1832**.
-- Regra de inclusão/exclusão: os marcadores **não** fazem parte do
-  corpo do rollback. Corpo executável = intervalo aberto
-  `(1721, 1832)` = linhas **1722..1831** inclusivas.
+  · SHA-256 `6796e0ff9649646b27303d768d5ee39385d6658e4db64143d62772ca58ee7419`.
+- Marcador inicial literal: `-- >>> BEGIN F1 ROLLBACK EXECUTABLE <<<` — encontrado **1×** na linha **1721**.
+- Marcador final literal: `-- >>> END F1 ROLLBACK EXECUTABLE <<<` — encontrado **1×** na linha **1832**.
+- Regra: marcadores **não** integram o corpo. Corpo executável = `(1721, 1832)` = linhas **1722..1831**.
 - Quantidade exata de linhas internas: **110**.
-- Quantidade exata de bytes do corpo interno (LF, sem BOM,
-  extraído com `sed -n '1722,1831p'`): **5.047 bytes**.
-- SHA-256 do corpo interno (LF):
-  **`bf03791f8adb8ee7932f3517c0b7f29d142d8248fbc76442df86b0e323242505`**.
-- Comando/script efêmero utilizado (bash, sem persistência de
-  ferramenta):
+- Quantidade exata de bytes (LF, sem BOM): **5.047**.
+- SHA-256 do corpo interno: **`bf03791f8adb8ee7932f3517c0b7f29d142d8248fbc76442df86b0e323242505`**.
+- Comando reprodutível:
   ```
-  sed -n '1722,1831p' \
-    docs/implementation-reports/pcp-ingest-v1/F1-migration-draft-r3.1.sql \
-    | wc -c -l
-  sed -n '1722,1831p' \
-    docs/implementation-reports/pcp-ingest-v1/F1-migration-draft-r3.1.sql \
-    | sha256sum
+  sed -n '1722,1831p' F1-migration-draft-r3.1.sql | wc -cl
+  sed -n '1722,1831p' F1-migration-draft-r3.1.sql | sha256sum
   ```
-- **Confirmação: este manifesto NÃO contém uma segunda cópia do
-  corpo do rollback.** Apenas SHA-256, contagem de linhas, contagem
-  de bytes e localização por número de linha são registrados aqui.
-  A única cópia executável reside entre as linhas 1722..1831 do
-  próprio `F1-migration-draft-r3.1.sql`.
+- Este manifesto **não** contém uma segunda cópia do corpo do rollback.
+- **Fonte canônica única do rollback**: as linhas 1722..1831 de
+  `F1-migration-draft-r3.1.sql`. O test plan `F1-test-plan-r3.1.sql`
+  permanece **NÃO APROVADO** e sua cópia anterior de rollback (T29)
+  não é normativa. A qualificação "única cópia executável do repositório"
+  fica **retirada**.
 
-### ap-8. Script canônico `normalized_self_sha256` — localização real
+### ap-8. Script canônico `normalized_self_sha256` — localização recomputada
 
-- **Origem normativa única:** `F1-schema-preflight-r3.1.md`, seção
-  `## B. Script canônico de normalized_self_sha256`, começando na
-  linha **1248**. Bloco ```python``` do script:
-  **linhas 1271..1315** inclusivas (fences ```python``` e ```
-  incluídas).
-- SHA-256 do bloco textual extraído do preflight (linhas
-  1271..1315, LF, sem BOM):
+- Preflight: fences ```` ```python ```` ... ```` ``` ```` em
+  **linhas 1271..1315** de `F1-schema-preflight-r3.1.md`.
+- Manifesto (§13, após todas as edições C.1.a.2): fences em
+  **linhas 138..182** deste arquivo.
+- SHA-256 do slice do preflight (1271..1315, LF, sem BOM):
   **`70e55c3b401f76dce8a3d5954469b780c54dcdc4997924559abba492bedd2c2a`**.
-- Cópia deste manifesto (`F1-sql-review-manifest-r3.1.md`,
-  §13, linhas **273..317**): mesmo intervalo relativo, mesmas
-  fences. SHA-256:
+- SHA-256 do slice do manifesto (138..182):
   **`70e55c3b401f76dce8a3d5954469b780c54dcdc4997924559abba492bedd2c2a`**.
-- Método de comparação: `sha256sum` sobre cada slice extraído com
-  `sed -n '<a>,<b>p' <arquivo>` (sem normalização adicional; ambos
-  os arquivos já estão em LF sem BOM).
-- Resultado byte a byte: **`match` (0 bytes de diferença;
-  `diff` sem saída).**
+- Método: `diff <(sed -n '138,182p' manifest) <(sed -n '1271,1315p' preflight)`
+  — resultado: **sem saída, match byte a byte**.
+- **VALIDAÇÃO INTERMEDIÁRIA — NÃO É HASH FINAL DO TURNO C.**
 
-**VALIDAÇÃO INTERMEDIÁRIA — NÃO É HASH FINAL DO TURNO C.** O
-`normalized_self_sha256` só será registrado como fechamento na
-entrega final do Turno C (não neste sub-turno C.1.a.1).
+### ap-9. Estado da entrega C.1.a.2
 
-### ap-9. Estado da entrega C.1.a.1
-
-- **Somente `F1-sql-review-manifest-r3.1.md` foi alterado nesta
-  fatia.** Nenhum outro arquivo (`F1-test-plan-r3.1.sql`,
-  `F1-schema-preflight-r3.1.md`, `F1-migration-draft-r3.1.sql`,
-  `src/`, `supabase/migrations/`, workflows, Edge Functions,
-  `tools/`) foi criado ou modificado.
-- Test plan (`F1-test-plan-r3.1.sql`) permanece no estado anterior
-  **NÃO APROVADO**.
-- **C.1.b ainda não começou.** C.1.c e C.1.d **não começaram**.
-- Nenhuma consulta, execução ou mutação de banco foi realizada
-  (zero SELECT/INSERT/UPDATE/DELETE/DDL contra PROJ-GDT/PROJ-EXT).
+- **Somente `F1-sql-review-manifest-r3.1.md` foi alterado nesta fatia.**
+- Test plan (`F1-test-plan-r3.1.sql`) permanece **NÃO APROVADO**.
+- **C.1.b, C.1.c e C.1.d não começaram.**
+- Zero consulta, execução ou mutação de banco.
 - **F1-EXEC permanece NÃO AUTORIZADA.**
