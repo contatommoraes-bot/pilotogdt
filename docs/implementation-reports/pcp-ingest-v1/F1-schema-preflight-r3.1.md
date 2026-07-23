@@ -1,30 +1,40 @@
 # F1 — Schema Preflight r3.1
 
-Status: **RASCUNHO DOCUMENTAL — TURNO A.2**. Substitui integralmente
-`F1-schema-preflight-r3.md`, o primeiro Turno A e o Turno A.1 deste
-r3.1. O arquivo é autossuficiente: toda informação estrutural
-necessária ao Turno B / Turno C vive fisicamente aqui, sem
-delegações do tipo "conforme r3". Nenhum DDL/DML foi executado.
-Nenhum arquivo de produção foi alterado.
+Status: **RASCUNHO DOCUMENTAL — TURNO A.3**. Substitui integralmente
+`F1-schema-preflight-r3.md`, o primeiro Turno A, o Turno A.1 e o
+Turno A.2 deste r3.1. Correção A.3 é **exclusivamente documental**:
+nenhuma nova consulta ao banco foi executada; nenhum DDL/DML foi
+executado; nenhum arquivo de produção foi alterado.
 **F1-EXEC permanece NÃO AUTORIZADA. O Turno B NÃO foi iniciado.**
+
+O arquivo é autossuficiente: toda informação estrutural necessária
+ao Turno B / Turno C vive fisicamente aqui — inclusive o SQL literal
+de todas as consultas do inventário (§A.2), sem qualquer redação do
+tipo "preservado no Turno A.1", "conforme versão anterior" ou
+"inalterado frente ao Turno A.1".
 
 Base normativa: `F0-4-pre-f1-architectural-decisions-r1.md`
 (APROVADO) + `F1-technical-plan-r2-final.md` (APROVADO com erratas
 E1..E6) + "AJUSTE PONTUAL FINAL — F1-DOC SQL r3" itens 1..11 +
 "CORREÇÃO CIRÚRGICA — F1-DOC SQL r3.1" (sete blocos) +
 "CORREÇÃO CIRÚRGICA — TURNO A.1" (seis blocos) +
-"CORREÇÃO CIRÚRGICA — TURNO A.2" (seis blocos).
+"CORREÇÃO CIRÚRGICA — TURNO A.2" (seis blocos) +
+"CORREÇÃO FINAL DO TURNO A — A.3" (sete blocos).
 
-Janela de introspecção acumulada nesta iteração:
+Janela de introspecção acumulada nesta iteração (não estendida
+no A.3):
 
-- Turno A: `2026-07-23 12:59:58..13:00:20 UTC` (Q0..Q12).
-- Turno A.2: `2026-07-23 13:27:07..13:27:XX UTC` (Q13..Q18),
-  reconstituindo/estendendo consultas para atender o bloco 1
-  (OIDs explícitos das funções de trigger e cobertura completa
-  de `public.import_batches`).
-
-Todo timestamp acima veio de `SELECT now() AT TIME ZONE 'UTC'`
-disparado no início da respectiva sessão de leitura.
+- Turno A / A.1: `2026-07-23 12:59:58..13:00:20 UTC` (Q0..Q12),
+  cada carimbo obtido de `SELECT now() AT TIME ZONE 'UTC'` disparado
+  no início da respectiva sessão de leitura.
+- Turno A.2: marco inicial exato registrado
+  `2026-07-23 13:27:07.489049 UTC` (Q13 = `SELECT now() AT TIME ZONE
+  'UTC'`). Q14..Q19 foram executadas imediatamente em sequência na
+  mesma sessão; **o horário final exato não foi capturado**. Nenhum
+  segundo é inventado. Nenhum intervalo do tipo `13:27:07..13:27:XX`
+  aparece mais no A.3.
+- Turno A.3: **zero consultas adicionais**. Alteração puramente
+  textual sobre o próprio arquivo.
 
 ## Delta exato frente ao Turno A.1
 
