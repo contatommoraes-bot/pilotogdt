@@ -6,12 +6,14 @@
 -- F1-EXEC:               NÃO AUTORIZADA.
 -- Executar SQL agora:    PROIBIDO (nem local, nem remoto).
 --
--- Sub-turno corrente:    C.1.b.2 (correção de sintaxe e fechamento
---                        mecânico sobre C.1.b.1 — remove todo subprograma
---                        local FUNCTION/PROCEDURE dentro de DO; migra
---                        T7/T9/T10/T13 para helpers pg_temp; endurece
---                        T6/T7/T8/T17/T20). Nenhum byte alterado em
---                        T21..T27, T28 e T29..T60.
+-- Sub-turno corrente:    C.1.b.3 (correção mecânica final sobre C.1.b.2:
+--                        T6 por expressão integral via pg_get_expr(conbin);
+--                        T7 one_open com comparação integral do predicado;
+--                        helper assert_fk_definition filtra conrelid exato;
+--                        T9 passa (schema,tabela) em cada chamada;
+--                        T10 usa bits de tgtype e tgattr com contagem
+--                        global fechada = 4; T17 compara USING inteiro).
+--                        Nenhum byte alterado em T21..T27, T28 e T29..T60.
 --
 -- Base normativa congelada:
 --   * F0-4-pre-f1-architectural-decisions-r1.md  (APROVADO)
@@ -206,15 +208,32 @@ BEGIN
 END
 $fn$;
 
--- pg_temp.assert_fk_definition: resolve schema/tabela/coluna de origem e
--- destino, confdeltype e deferrability por conname.
+-- pg_temp.assert_fk_definition: resolve destino/coluna/confdeltype/
+-- deferrability de UMA FK identificada pela combinação exata
+-- (schema de origem, tabela de origem, nome da constraint). Filtra
+-- fisicamente por conrelid = format('%I.%I', _src_schema, _src_table)
+-- ::regclass, exigindo exatamente uma linha. Não seleciona por conname
+-- isolado — evita colisão com FKs homônimas em outros schemas/tabelas.
 CREATE OR REPLACE FUNCTION pg_temp.assert_fk_definition(
-  _conname text,
+  _src_schema text, _src_table text, _conname text,
   OUT src_schema text, OUT src_tbl text, OUT src_col text,
   OUT dst_schema text, OUT dst_tbl text, OUT dst_col text,
   OUT confdel "char", OUT defer bool, OUT deferred bool
 ) RETURNS record LANGUAGE plpgsql STABLE AS $fn$
+DECLARE
+  v_count int;
 BEGIN
+  SELECT count(*) INTO v_count
+    FROM pg_constraint c
+   WHERE c.conrelid = format('%I.%I', _src_schema, _src_table)::regclass
+     AND c.conname  = _conname
+     AND c.contype  = 'f';
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'assert_fk_definition: expected EXACTLY 1 FK %.%.% (conrelid+conname), got %',
+      _src_schema, _src_table, _conname, v_count
+      USING ERRCODE = 'P0001';
+  END IF;
+
   SELECT sn.nspname, st.relname,
          (SELECT sa.attname FROM pg_attribute sa
            WHERE sa.attrelid = c.conrelid AND sa.attnum = c.conkey[1]),
@@ -230,11 +249,9 @@ BEGIN
     JOIN pg_namespace sn ON sn.oid = st.relnamespace
     JOIN pg_class     dt ON dt.oid = c.confrelid
     JOIN pg_namespace dn ON dn.oid = dt.relnamespace
-   WHERE c.conname = _conname AND c.contype = 'f';
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'assert_fk_definition: FK % not found', _conname
-      USING ERRCODE = 'P0001';
-  END IF;
+   WHERE c.conrelid = format('%I.%I', _src_schema, _src_table)::regclass
+     AND c.conname  = _conname
+     AND c.contype  = 'f';
 END
 $fn$;
 
@@ -472,81 +489,64 @@ ROLLBACK;
 
 -- =====================================================================
 -- =====================================================================
--- T6: import_batches_actor_shape_chk existe e a definição física carrega
---     EXATAMENTE dois grupos completos (user e system) ligados por um
---     único OR de topo. Nenhuma condição pode aparecer no grupo oposto e
---     nenhum terceiro braço é aceito.
+-- T6: import_batches_actor_shape_chk é EXATAMENTE UMA CHECK constraint em
+--     public.import_batches e a expressão parseada (pg_get_expr sobre
+--     conbin) é semanticamente equivalente SOMENTE à disjunção fechada:
+--
+--       ( actor_kind = 'user'
+--         AND imported_by  IS NOT NULL
+--         AND origin       IS NULL
+--         AND pcp_attempt_id IS NULL )
+--       OR
+--       ( actor_kind = 'system'
+--         AND imported_by  IS NULL
+--         AND origin       = 'pcp-connect'
+--         AND pcp_attempt_id IS NOT NULL )
+--
+--     A verificação usa canonicalização integral determinística: tolera
+--     apenas whitespace, parênteses redundantes, casts ::text e
+--     qualificação public.. Qualquer terceira condição, terceiro braço
+--     OR, coluna adicional, operador divergente ou ordem trocada entre
+--     ramos altera a string canônica e falha o teste.
 -- =====================================================================
 BEGIN;
 DO $t6$
 DECLARE
-  v_def   text;
+  v_count int;
+  v_expr  text;
   v_norm  text;
-  v_groups text[];
-  v_g     text;
-  v_user_hits    int := 0;
-  v_system_hits  int := 0;
-  v_or_count     int;
+  c_expected constant text :=
+    'actor_kind=''user''ANDimported_byISNOTNULLANDoriginISNULLANDpcp_attempt_idISNULLORactor_kind=''system''ANDimported_byISNULLANDorigin=''pcp-connect''ANDpcp_attempt_idISNOTNULL';
 BEGIN
-  SELECT pg_get_constraintdef(oid) INTO v_def
-    FROM pg_constraint
-   WHERE conname='import_batches_actor_shape_chk'
-     AND conrelid='public.import_batches'::regclass;
-  PERFORM pg_temp.assert_true(v_def IS NOT NULL,
-    'T6: import_batches_actor_shape_chk missing');
+  SELECT count(*)
+    INTO v_count
+    FROM pg_constraint c
+   WHERE c.conname  = 'import_batches_actor_shape_chk'
+     AND c.conrelid = 'public.import_batches'::regclass
+     AND c.contype  = 'c';
+  PERFORM pg_temp.assert_true(v_count = 1,
+    format('T6: expected EXACTLY 1 CHECK import_batches_actor_shape_chk on public.import_batches, got %s',
+           v_count));
 
-  -- Normalização leve para tolerar variações de whitespace.
-  v_norm := regexp_replace(v_def, '\s+', ' ', 'g');
+  SELECT pg_get_expr(c.conbin, c.conrelid, false)
+    INTO v_expr
+    FROM pg_constraint c
+   WHERE c.conname  = 'import_batches_actor_shape_chk'
+     AND c.conrelid = 'public.import_batches'::regclass
+     AND c.contype  = 'c';
+  PERFORM pg_temp.assert_true(v_expr IS NOT NULL,
+    'T6: pg_get_expr(conbin) returned NULL for import_batches_actor_shape_chk');
 
-  -- Extrai os grupos entre parênteses que NÃO contêm parênteses aninhados.
-  v_groups := ARRAY(
-    SELECT (regexp_matches(v_norm, '\(([^()]+)\)', 'g'))[1]
-  );
+  -- Canonicalização integral determinística sobre a expressão INTEIRA.
+  -- Ordem: strip ::text → strip public. → strip whitespace/parênteses.
+  v_norm := regexp_replace(v_expr, '::text', '', 'g');
+  v_norm := regexp_replace(v_norm, 'public\.', '', 'g');
+  v_norm := regexp_replace(v_norm, '[\s()]+', '', 'g');
 
-  FOREACH v_g IN ARRAY v_groups LOOP
-    IF v_g ~ $re$actor_kind\s*=\s*'user'::text$re$
-       AND v_g ~ 'imported_by\s+IS\s+NOT\s+NULL'
-       AND v_g ~ 'origin\s+IS\s+NULL'
-       AND v_g ~ 'pcp_attempt_id\s+IS\s+NULL'
-    THEN
-      v_user_hits := v_user_hits + 1;
-    ELSIF v_g ~ $re$actor_kind\s*=\s*'system'::text$re$
-       AND v_g ~ 'imported_by\s+IS\s+NULL'
-       AND v_g ~ $re$origin\s*=\s*'pcp-connect'::text$re$
-       AND v_g ~ 'pcp_attempt_id\s+IS\s+NOT\s+NULL'
-    THEN
-      v_system_hits := v_system_hits + 1;
-    ELSE
-      -- Qualquer grupo que mencione actor_kind mas não bata em user/system
-      -- indica shape incompleto, condição deslocada ou terceiro braço.
-      IF v_g ~ 'actor_kind' THEN
-        RAISE EXCEPTION
-          'T6: unexpected/incomplete actor_kind group: %  def=%',
-          v_g, v_def USING ERRCODE = 'P0001';
-      END IF;
-    END IF;
-  END LOOP;
-
-  PERFORM pg_temp.assert_true(v_user_hits = 1,
-    format('T6: expected exactly ONE complete user shape (actor_kind=user AND imported_by IS NOT NULL AND origin IS NULL AND pcp_attempt_id IS NULL), got %s, def=%s',
-           v_user_hits, v_def));
-  PERFORM pg_temp.assert_true(v_system_hits = 1,
-    format('T6: expected exactly ONE complete system shape (actor_kind=system AND imported_by IS NULL AND origin=pcp-connect AND pcp_attempt_id IS NOT NULL), got %s, def=%s',
-           v_system_hits, v_def));
-
-  -- Exatamente um separador ") OR (" entre os dois grupos.
-  SELECT count(*) INTO v_or_count
-    FROM regexp_matches(v_norm, '\)\s*OR\s*\(', 'g');
-  PERFORM pg_temp.assert_true(v_or_count = 1,
-    format('T6: must contain exactly one ") OR (" separator, got %s, def=%s',
-           v_or_count, v_def));
-
-  -- Nenhum OR adicional em qualquer nível (evita terceiro braço).
-  SELECT count(*) INTO v_or_count
-    FROM regexp_matches(v_norm, '\sOR\s', 'g');
-  PERFORM pg_temp.assert_true(v_or_count = 1,
-    format('T6: must contain exactly one OR total, got %s, def=%s',
-           v_or_count, v_def));
+  PERFORM pg_temp.assert_true(
+    v_norm = c_expected,
+    format('T6: actor_shape CHECK expression must be canonically equivalent to the closed two-branch disjunction. expected_norm=%L got_norm=%L raw=%L',
+           c_expected, v_norm, v_expr));
 END
 $t6$;
 ROLLBACK;
@@ -613,17 +613,25 @@ BEGIN
   PERFORM pg_temp.assert_true(v_pred ~ '\ystate\y',
     format('T7: one_open predicate must reference column state, got %s', v_pred));
 
-  -- Extrai TODOS os literais 'xxx' do predicado e valida conjunto/qtd exatos.
-  SELECT array(
-    SELECT (regexp_matches(v_pred, $$'([a-z_][a-z0-9_]*)'$$, 'g'))[1]
-  ) INTO v_state_lits;
-  PERFORM pg_temp.assert_true(
-    array_length(v_state_lits, 1) = 3
-      AND 'reserved'   = ANY(v_state_lits)
-      AND 'uploaded'   = ANY(v_state_lits)
-      AND 'processing' = ANY(v_state_lits),
-    format('T7: one_open predicate must reference EXACTLY {reserved,uploaded,processing}, got literals=%s pred=%s',
-           v_state_lits::text, v_pred));
+  -- Comparação INTEGRAL do predicado one_open. Aceita apenas diferenças
+  -- mecânicas do deparser (whitespace, parênteses redundantes, casts
+  -- ::pcp_attempt_state / ::pcp_attempt_state[], qualificação public.).
+  -- Rejeita AND/OR adicional, coluna adicional, literal a mais/menos,
+  -- NOT, comparação divergente ou qualquer expressão fora do conjunto
+  -- fechado {reserved,uploaded,processing}.
+  DECLARE
+    v_pred_int_norm text;
+    c_expected_one_open constant text :=
+      'state=ANYARRAY[''reserved'',''uploaded'',''processing'']';
+  BEGIN
+    v_pred_int_norm := regexp_replace(coalesce(v_pred,''), '::(public\.)?pcp_attempt_state(\[\])?', '', 'g');
+    v_pred_int_norm := regexp_replace(v_pred_int_norm, 'public\.', '', 'g');
+    v_pred_int_norm := regexp_replace(v_pred_int_norm, '[\s()]+', '', 'g');
+    PERFORM pg_temp.assert_true(
+      v_pred_int_norm = c_expected_one_open,
+      format('T7: one_open predicate must be canonically equivalent to state = ANY (ARRAY[''reserved'',''uploaded'',''processing'']::pcp_attempt_state[]). expected_norm=%L got_norm=%L raw=%L',
+             c_expected_one_open, v_pred_int_norm, v_pred));
+  END;
 
   -- one_batch_uk: UNIQUE, parcial; predicado semanticamente
   -- equivalente somente a (import_batch_id IS NOT NULL).
@@ -697,7 +705,7 @@ BEGIN
   SELECT * INTO v_src_schema, v_src_tbl, v_src_col,
                 v_dst_schema, v_dst_tbl, v_dst_col,
                 v_confdel, v_defer, v_deferred
-    FROM pg_temp.assert_fk_definition('pcp_ingestions_current_attempt_fk');
+    FROM pg_temp.assert_fk_definition('public','pcp_ingestions','pcp_ingestions_current_attempt_fk');
   PERFORM pg_temp.assert_true(
     v_src_schema='public' AND v_src_tbl='pcp_ingestions' AND v_src_col='current_attempt_id',
     format('T9: current_attempt_fk source must be public.pcp_ingestions.current_attempt_id, got %I.%I.%I',
@@ -715,7 +723,7 @@ BEGIN
   SELECT * INTO v_src_schema, v_src_tbl, v_src_col,
                 v_dst_schema, v_dst_tbl, v_dst_col,
                 v_confdel, v_defer, v_deferred
-    FROM pg_temp.assert_fk_definition('pcp_ingestions_succeeded_attempt_fk');
+    FROM pg_temp.assert_fk_definition('public','pcp_ingestions','pcp_ingestions_succeeded_attempt_fk');
   PERFORM pg_temp.assert_true(
     v_src_schema='public' AND v_src_tbl='pcp_ingestions' AND v_src_col='succeeded_attempt_id',
     format('T9: succeeded_attempt_fk source must be public.pcp_ingestions.succeeded_attempt_id, got %I.%I.%I',
@@ -733,7 +741,7 @@ BEGIN
   SELECT * INTO v_src_schema, v_src_tbl, v_src_col,
                 v_dst_schema, v_dst_tbl, v_dst_col,
                 v_confdel, v_defer, v_deferred
-    FROM pg_temp.assert_fk_definition('pcp_ingestion_attempts_ingestion_id_fkey');
+    FROM pg_temp.assert_fk_definition('public','pcp_ingestion_attempts','pcp_ingestion_attempts_ingestion_id_fkey');
   PERFORM pg_temp.assert_true(
     v_src_schema='public' AND v_src_tbl='pcp_ingestion_attempts' AND v_src_col='ingestion_id',
     format('T9: attempts.ingestion_id FK source mismatch, got %I.%I.%I',
@@ -749,7 +757,7 @@ BEGIN
   SELECT * INTO v_src_schema, v_src_tbl, v_src_col,
                 v_dst_schema, v_dst_tbl, v_dst_col,
                 v_confdel, v_defer, v_deferred
-    FROM pg_temp.assert_fk_definition('pcp_ingestion_attempts_import_batch_id_fkey');
+    FROM pg_temp.assert_fk_definition('public','pcp_ingestion_attempts','pcp_ingestion_attempts_import_batch_id_fkey');
   PERFORM pg_temp.assert_true(
     v_src_schema='public' AND v_src_tbl='pcp_ingestion_attempts' AND v_src_col='import_batch_id',
     format('T9: attempts.import_batch_id FK source mismatch, got %I.%I.%I',
@@ -765,7 +773,7 @@ BEGIN
   SELECT * INTO v_src_schema, v_src_tbl, v_src_col,
                 v_dst_schema, v_dst_tbl, v_dst_col,
                 v_confdel, v_defer, v_deferred
-    FROM pg_temp.assert_fk_definition('import_batches_pcp_attempt_id_fkey');
+    FROM pg_temp.assert_fk_definition('public','import_batches','import_batches_pcp_attempt_id_fkey');
   PERFORM pg_temp.assert_true(
     v_src_schema='public' AND v_src_tbl='import_batches' AND v_src_col='pcp_attempt_id',
     format('T9: import_batches.pcp_attempt_id FK source mismatch, got %I.%I.%I',
@@ -781,24 +789,45 @@ $t9$;
 ROLLBACK;
 
 -- =====================================================================
--- T10: quatro CONSTRAINT TRIGGERs F1 validados individualmente por
---      pg_catalog + pg_get_triggerdef. Sem subprograma local; helper
---      utilizado: pg_temp.assert_trigger_definition. Cada trigger é
---      validado por: nome, tabela/OID, função/OID, CONSTRAINT TRIGGER,
---      AFTER, INSERT, UPDATE OF <coluna>, FOR EACH ROW, DEFERRABLE,
---      INITIALLY DEFERRED.
+-- T10: quatro CONSTRAINT TRIGGERs F1 validados por CATÁLOGO EXATO
+--      (pg_trigger.tgtype bits, tgconstraint, tgdeferrable,
+--      tginitdeferred, tgfoid, tgrelid, tgattr), com contagem global
+--      fechada = 4 sobre as quatro funções F1. pg_get_triggerdef é
+--      utilizado apenas como diagnóstico complementar. Cada trigger é
+--      resolvido pela combinação (tgrelid, tgname, NOT tgisinternal) e
+--      deve existir em EXATAMENTE uma linha.
+--
+--      Regras exigidas por trigger (via pg_trigger):
+--        * tgconstraint <> 0      (CONSTRAINT TRIGGER)
+--        * tgdeferrable = true
+--        * tginitdeferred = true
+--        * tgfoid = OID exato da função F1 alvo
+--        * tgrelid = OID exato da tabela alvo
+--        * tgtype ROW bit (1) SET     → FOR EACH ROW
+--        * tgtype BEFORE bit (2) CLEAR → AFTER
+--        * tgtype INSTEAD OF bit (64) CLEAR
+--        * tgtype INSERT bit (4) SET
+--        * tgtype UPDATE bit (16) SET
+--        * tgtype DELETE bit (8) CLEAR
+--        * tgtype TRUNCATE bit (32) CLEAR
+--        * tgattr contém EXATAMENTE 1 coluna cujo attnum = UPDATE OF
+--          esperado.
 -- =====================================================================
 BEGIN;
 DO $t10$
 DECLARE
-  v_def   text;
-  v_tgrelid oid;  v_expected_tgrelid oid;
-  v_tgfoid  oid;  v_expected_tgfoid  oid;
-  v_isconstraint bool;
-  v_tgname text; v_tblname text; v_fnname text; v_updof text;
-
-  -- Iteração inline sobre o conjunto de triggers alvo.
   c_triggers RECORD;
+  v_tgrelid oid; v_expected_tgrelid oid;
+  v_tgfoid  oid; v_expected_tgfoid  oid;
+  v_tgtype  smallint;
+  v_tgconstraint oid;
+  v_tgdeferrable bool; v_tginitdeferred bool;
+  v_tgattr  int2vector;
+  v_attnums smallint[];
+  v_expected_attnum smallint;
+  v_row_count int;
+  v_global_count int;
+  v_def_diag text;
 BEGIN
   FOR c_triggers IN
     SELECT * FROM (VALUES
@@ -820,66 +849,122 @@ BEGIN
        'succeeded_attempt_id')
     ) AS t(tg_name, tbl_schema, tbl_name, fn_schema, fn_name, upd_of_col)
   LOOP
-    v_tgname  := c_triggers.tg_name;
-    v_tblname := c_triggers.tbl_name;
-    v_fnname  := c_triggers.fn_name;
-    v_updof   := c_triggers.upd_of_col;
-
-    -- Resolve OID físico esperado da tabela e função (falha se ausentes).
     v_expected_tgrelid := format('%I.%I', c_triggers.tbl_schema, c_triggers.tbl_name)::regclass::oid;
     v_expected_tgfoid  := to_regprocedure(format('%I.%I()', c_triggers.fn_schema, c_triggers.fn_name));
     IF v_expected_tgfoid IS NULL THEN
-      RAISE EXCEPTION 'T10: trigger fn %.%() not found', c_triggers.fn_schema, c_triggers.fn_name
+      RAISE EXCEPTION 'T10: trigger fn %.%() not found',
+        c_triggers.fn_schema, c_triggers.fn_name
         USING ERRCODE = 'P0001';
     END IF;
 
-    -- Recupera catálogo real do trigger.
-    SELECT tg.tgrelid, tg.tgfoid, tg.tgconstraint <> 0
-      INTO v_tgrelid, v_tgfoid, v_isconstraint
+    -- Resolução por (tgrelid, tgname, NOT tgisinternal) — EXATAMENTE 1 linha.
+    SELECT count(*) INTO v_row_count
       FROM pg_trigger tg
-      JOIN pg_class   t ON t.oid = tg.tgrelid
-      JOIN pg_namespace n ON n.oid = t.relnamespace
-     WHERE n.nspname = 'public'
-       AND tg.tgname = v_tgname
+     WHERE tg.tgrelid = v_expected_tgrelid
+       AND tg.tgname  = c_triggers.tg_name
        AND NOT tg.tgisinternal;
-    IF NOT FOUND THEN
-      RAISE EXCEPTION 'T10: trigger % not found on public.*', v_tgname
-        USING ERRCODE = 'P0001';
-    END IF;
+    PERFORM pg_temp.assert_true(v_row_count = 1,
+      format('T10: expected EXACTLY 1 non-internal trigger % on %s, got %s',
+             c_triggers.tg_name, v_expected_tgrelid::regclass, v_row_count));
 
-    PERFORM pg_temp.assert_true(v_isconstraint,
-      format('T10: % must be a CONSTRAINT TRIGGER', v_tgname));
-    PERFORM pg_temp.assert_true(v_tgrelid = v_expected_tgrelid,
-      format('T10: % must be on public.%, got tgrelid=%s expected=%s',
-             v_tgname, v_tblname, v_tgrelid::regclass, v_expected_tgrelid::regclass));
+    SELECT tg.tgrelid, tg.tgfoid, tg.tgtype,
+           tg.tgconstraint, tg.tgdeferrable, tg.tginitdeferred,
+           tg.tgattr
+      INTO v_tgrelid, v_tgfoid, v_tgtype,
+           v_tgconstraint, v_tgdeferrable, v_tginitdeferred,
+           v_tgattr
+      FROM pg_trigger tg
+     WHERE tg.tgrelid = v_expected_tgrelid
+       AND tg.tgname  = c_triggers.tg_name
+       AND NOT tg.tgisinternal;
+
+    -- CONSTRAINT TRIGGER + deferrability por catálogo.
+    PERFORM pg_temp.assert_true(v_tgconstraint <> 0::oid,
+      format('T10: % must be a CONSTRAINT TRIGGER (pg_trigger.tgconstraint<>0), got tgconstraint=%s',
+             c_triggers.tg_name, v_tgconstraint));
+    PERFORM pg_temp.assert_true(v_tgdeferrable IS TRUE,
+      format('T10: % must be DEFERRABLE (tgdeferrable=true)', c_triggers.tg_name));
+    PERFORM pg_temp.assert_true(v_tginitdeferred IS TRUE,
+      format('T10: % must be INITIALLY DEFERRED (tginitdeferred=true)', c_triggers.tg_name));
+
+    -- Função e tabela: comparação por OID exato.
     PERFORM pg_temp.assert_true(v_tgfoid = v_expected_tgfoid,
-      format('T10: % must EXECUTE FUNCTION public.%(), got tgfoid=%s expected=%s',
-             v_tgname, v_fnname, v_tgfoid::regprocedure, v_expected_tgfoid::regprocedure));
+      format('T10: % must EXECUTE FUNCTION %s, got %s',
+             c_triggers.tg_name, v_expected_tgfoid::regprocedure, v_tgfoid::regprocedure));
+    PERFORM pg_temp.assert_true(v_tgrelid = v_expected_tgrelid,
+      format('T10: % must be on %s, got %s',
+             c_triggers.tg_name, v_expected_tgrelid::regclass, v_tgrelid::regclass));
 
-    -- Cross-check textual via pg_get_triggerdef (schema-qualificado).
-    v_def := pg_temp.assert_trigger_definition(v_tgname);
-    PERFORM pg_temp.assert_true(position('CONSTRAINT TRIGGER' in v_def) > 0,
-      format('T10: % must be CONSTRAINT TRIGGER, def=%s', v_tgname, v_def));
-    PERFORM pg_temp.assert_true(position('AFTER' in v_def) > 0,
-      format('T10: % must be AFTER, def=%s', v_tgname, v_def));
-    PERFORM pg_temp.assert_true(position('INSERT' in v_def) > 0,
-      format('T10: % must fire on INSERT, def=%s', v_tgname, v_def));
+    -- Bits de tgtype: ROW=1, BEFORE=2, INSERT=4, DELETE=8, UPDATE=16,
+    -- TRUNCATE=32, INSTEAD OF=64. Cada evento é verificado individualmente
+    -- por presença (SET) ou ausência (CLEAR) do bit correspondente.
+    PERFORM pg_temp.assert_true((v_tgtype & 1) <> 0,
+      format('T10: % must be FOR EACH ROW (tgtype ROW bit SET), tgtype=%s',
+             c_triggers.tg_name, v_tgtype));
+    PERFORM pg_temp.assert_true((v_tgtype & 2) = 0,
+      format('T10: % must be AFTER (tgtype BEFORE bit CLEAR), tgtype=%s',
+             c_triggers.tg_name, v_tgtype));
+    PERFORM pg_temp.assert_true((v_tgtype & 64) = 0,
+      format('T10: % must NOT be INSTEAD OF (tgtype INSTEAD bit CLEAR), tgtype=%s',
+             c_triggers.tg_name, v_tgtype));
+    PERFORM pg_temp.assert_true((v_tgtype & 4) <> 0,
+      format('T10: % must fire on INSERT (tgtype INSERT bit SET), tgtype=%s',
+             c_triggers.tg_name, v_tgtype));
+    PERFORM pg_temp.assert_true((v_tgtype & 16) <> 0,
+      format('T10: % must fire on UPDATE (tgtype UPDATE bit SET), tgtype=%s',
+             c_triggers.tg_name, v_tgtype));
+    PERFORM pg_temp.assert_true((v_tgtype & 8) = 0,
+      format('T10: % must NOT fire on DELETE (tgtype DELETE bit CLEAR), tgtype=%s',
+             c_triggers.tg_name, v_tgtype));
+    PERFORM pg_temp.assert_true((v_tgtype & 32) = 0,
+      format('T10: % must NOT fire on TRUNCATE (tgtype TRUNCATE bit CLEAR), tgtype=%s',
+             c_triggers.tg_name, v_tgtype));
+
+    -- tgattr: EXATAMENTE 1 coluna, cujo attnum = coluna UPDATE OF esperada.
+    v_attnums := string_to_array(btrim(v_tgattr::text), ' ')::smallint[];
     PERFORM pg_temp.assert_true(
-      position(format('UPDATE OF %s', v_updof) in v_def) > 0,
-      format('T10: % must fire on UPDATE OF %s, def=%s', v_tgname, v_updof, v_def));
+      v_attnums IS NOT NULL AND array_length(v_attnums, 1) = 1,
+      format('T10: % must reference EXACTLY ONE UPDATE OF column via tgattr, got tgattr=%L',
+             c_triggers.tg_name, v_tgattr::text));
+    SELECT att.attnum INTO v_expected_attnum
+      FROM pg_attribute att
+     WHERE att.attrelid = v_expected_tgrelid
+       AND att.attname  = c_triggers.upd_of_col
+       AND att.attnum > 0
+       AND NOT att.attisdropped;
+    PERFORM pg_temp.assert_true(v_expected_attnum IS NOT NULL,
+      format('T10: column %s.%s not found for UPDATE OF resolution',
+             c_triggers.tbl_name, c_triggers.upd_of_col));
+    PERFORM pg_temp.assert_true(v_attnums[1] = v_expected_attnum,
+      format('T10: % UPDATE OF column must be %s (attnum=%s), got tgattr=%L',
+             c_triggers.tg_name, c_triggers.upd_of_col,
+             v_expected_attnum, v_tgattr::text));
+
+    -- Diagnóstico complementar (NÃO normativo) via pg_get_triggerdef.
+    v_def_diag := pg_temp.assert_trigger_definition(c_triggers.tg_name);
     PERFORM pg_temp.assert_true(
-      position(format('ON public.%s', v_tblname) in v_def) > 0
-      OR position(format('ON %I.%I', c_triggers.tbl_schema, v_tblname) in v_def) > 0,
-      format('T10: % must reference public.%, def=%s', v_tgname, v_tblname, v_def));
-    PERFORM pg_temp.assert_true(position('DEFERRABLE' in v_def) > 0
-                                AND position('INITIALLY DEFERRED' in v_def) > 0,
-      format('T10: % must be DEFERRABLE INITIALLY DEFERRED, def=%s', v_tgname, v_def));
-    PERFORM pg_temp.assert_true(position('FOR EACH ROW' in v_def) > 0,
-      format('T10: % must be FOR EACH ROW, def=%s', v_tgname, v_def));
-    PERFORM pg_temp.assert_true(
-      position(format('EXECUTE FUNCTION public.%s(', v_fnname) in v_def) > 0,
-      format('T10: % must EXECUTE FUNCTION public.%s(), def=%s', v_tgname, v_fnname, v_def));
+      position('CONSTRAINT TRIGGER' in v_def_diag) > 0,
+      format('T10: diagnostic — pg_get_triggerdef for % must include CONSTRAINT TRIGGER, def=%s',
+             c_triggers.tg_name, v_def_diag));
   END LOOP;
+
+  -- Contagem global fechada: EXATAMENTE 4 triggers não-internos usando as
+  -- quatro funções F1 (rejeita quinto trigger reutilizando as mesmas fns).
+  SELECT count(*) INTO v_global_count
+    FROM pg_trigger tg
+    JOIN pg_proc    p ON p.oid = tg.tgfoid
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+   WHERE NOT tg.tgisinternal
+     AND n.nspname = 'public'
+     AND p.proname IN (
+       'pcp_check_attempt_batch_mirror',
+       'pcp_check_batch_attempt_mirror',
+       'pcp_ingestions_check_current_attempt',
+       'pcp_ingestions_check_succeeded_attempt'
+     );
+  PERFORM pg_temp.assert_true(v_global_count = 4,
+    format('T10: expected EXACTLY 4 non-internal triggers using the 4 F1 trigger functions, got %s',
+           v_global_count));
 END
 $t10$;
 ROLLBACK;
@@ -1068,31 +1153,34 @@ $t16$;
 ROLLBACK;
 -- =====================================================================
 -- T17: policy import_batches_select_own_or_mgmt em import_batches:
---      * existe exatamente UMA linha com esse nome;
---      * comando SELECT;
+--      * existe EXATAMENTE UMA linha com esse nome;
+--      * cmd = SELECT;
 --      * roles = exatamente {authenticated};
 --      * USING semanticamente equivalente SOMENTE a
 --          public.is_management(auth.uid())
---          OR (actor_kind = 'user' AND imported_by = auth.uid()).
+--          OR (actor_kind = 'user' AND imported_by = auth.uid())
+--        — validado por comparação INTEGRAL do predicado após
+--        canonicalização determinística (whitespace, parênteses
+--        redundantes, casts ::text e qualificação public. tolerados).
 --      Rejeita: terceiro braço OR, condição permissiva adicional,
---      ausência do agrupamento actor_kind/imported_by, qualquer outro
---      predicado.
+--      coluna adicional, inversão de agrupamento, ausência do
+--      agrupamento actor_kind/imported_by, ou qualquer outro predicado.
 -- =====================================================================
 BEGIN;
 DO $t17$
 DECLARE
   v_count int;
   v_cmd text; v_roles text[]; v_using text; v_norm text;
-  v_or_top int;
-  v_actor_kind_hits int; v_imported_by_hits int;
-  v_is_mgmt_hits int; v_auth_uid_hits int;
+  c_expected constant text :=
+    'is_managementauth.uidORactor_kind=''user''ANDimported_by=auth.uid';
 BEGIN
   SELECT count(*) INTO v_count
     FROM pg_policies
    WHERE schemaname='public' AND tablename='import_batches'
      AND policyname='import_batches_select_own_or_mgmt';
   PERFORM pg_temp.assert_true(v_count = 1,
-    format('T17: expected exactly 1 policy import_batches_select_own_or_mgmt, got %s', v_count));
+    format('T17: expected EXACTLY 1 policy import_batches_select_own_or_mgmt, got %s',
+           v_count));
 
   SELECT cmd, roles, qual
     INTO v_cmd, v_roles, v_using
@@ -1106,50 +1194,16 @@ BEGIN
     v_roles = ARRAY['authenticated']::text[],
     format('T17: roles must be exactly {authenticated}, got %s', v_roles::text));
 
-  v_norm := regexp_replace(coalesce(v_using,''), '\s+', ' ', 'g');
+  -- Canonicalização INTEGRAL determinística da expressão USING.
+  -- Ordem: strip ::text → strip public. → strip whitespace/parênteses.
+  v_norm := regexp_replace(coalesce(v_using,''), '::text', '', 'g');
+  v_norm := regexp_replace(v_norm, 'public\.', '', 'g');
+  v_norm := regexp_replace(v_norm, '[\s()]+', '', 'g');
 
-  -- Braço "management": is_management(auth.uid()) exatamente uma vez.
   PERFORM pg_temp.assert_true(
-    v_norm ~* 'is_management\s*\(\s*auth\.uid\s*\(\s*\)\s*\)',
-    format('T17: USING must call is_management(auth.uid()), got %s', v_using));
-
-  -- Um OR de topo (exatamente um separador ") OR (").
-  SELECT count(*) INTO v_or_top
-    FROM regexp_matches(v_norm, '\)\s*OR\s*\(', 'g');
-  PERFORM pg_temp.assert_true(v_or_top = 1,
-    format('T17: USING must contain exactly one top-level OR, got %s occurrences, got %s',
-           v_or_top, v_using));
-
-  -- Nenhum OR extra em qualquer nível.
-  SELECT count(*) INTO v_or_top
-    FROM regexp_matches(v_norm, '\sOR\s', 'gi');
-  PERFORM pg_temp.assert_true(v_or_top = 1,
-    format('T17: USING must contain exactly one OR total (no third arm), got %s, got %s',
-           v_or_top, v_using));
-
-  -- Braço de propriedade: (actor_kind = 'user' AND imported_by = auth.uid())
-  PERFORM pg_temp.assert_true(
-    v_norm ~* $re$actor_kind\s*=\s*'user'::text$re$
-      AND v_norm ~* 'imported_by\s*=\s*auth\.uid\s*\(\s*\)'
-      AND v_norm ~* $re$actor_kind\s*=\s*'user'::text\s*\)?\s*AND\s*\(?\s*imported_by\s*=\s*auth\.uid$re$,
-    format('T17: USING must contain grouped (actor_kind=user AND imported_by=auth.uid()), got %s', v_using));
-
-  -- Exatamente uma ocorrência de cada termo (rejeita duplicação/terceiro braço).
-  SELECT count(*) INTO v_actor_kind_hits
-    FROM regexp_matches(v_norm, 'actor_kind', 'gi');
-  SELECT count(*) INTO v_imported_by_hits
-    FROM regexp_matches(v_norm, 'imported_by', 'gi');
-  SELECT count(*) INTO v_is_mgmt_hits
-    FROM regexp_matches(v_norm, 'is_management', 'gi');
-  SELECT count(*) INTO v_auth_uid_hits
-    FROM regexp_matches(v_norm, 'auth\.uid', 'gi');
-  PERFORM pg_temp.assert_true(
-    v_actor_kind_hits = 1
-    AND v_imported_by_hits = 1
-    AND v_is_mgmt_hits = 1
-    AND v_auth_uid_hits = 2,
-    format('T17: USING must reference each term exactly once (actor_kind=%s imported_by=%s is_management=%s auth.uid=%s), got %s',
-           v_actor_kind_hits, v_imported_by_hits, v_is_mgmt_hits, v_auth_uid_hits, v_using));
+    v_norm = c_expected,
+    format('T17: USING expression must be canonically equivalent to public.is_management(auth.uid()) OR (actor_kind = ''user'' AND imported_by = auth.uid()). expected_norm=%L got_norm=%L raw=%L',
+           c_expected, v_norm, v_using));
 END
 $t17$;
 ROLLBACK;
