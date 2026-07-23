@@ -851,11 +851,32 @@ uma** linha em `public.data_sources` com `code='connect'` e
 
 ```
  1) BEGIN;
- 2) -- atuar como postgres (owner + rolbypassrls=true)
-    RESET ROLE;                       -- garante identidade postgres
+ 2) -- Selecionar identidade postgres (owner + rolbypassrls=true).
+    --   `RESET ROLE` desfaz um eventual SET ROLE, mas **não é**
+    --   por si só prova de identidade; a asserção a seguir é
+    --   quem valida.
+    RESET ROLE;
     SET LOCAL search_path = public, pg_catalog;
 
- 3) -- Fail-fast externo à fixture (ainda como postgres):
+ 3) -- Fail-fast de identidade do harness: exige postgres.
+    --   Caso o harness oficial venha a utilizar outra role com
+    --   privilégios equivalentes (owner de public.* e
+    --   rolbypassrls=true), esta asserção deverá ser atualizada
+    --   para a role real registrada pelo plano local — nada é
+    --   assumido implicitamente.
+    DO $ident$
+    BEGIN
+      IF current_user  IS DISTINCT FROM 'postgres'
+         OR session_user IS DISTINCT FROM 'postgres'
+      THEN
+        RAISE EXCEPTION
+          'fixture_setup_failed: T28 requires postgres harness, '
+          'current_user=%, session_user=%',
+          current_user, session_user;
+      END IF;
+    END $ident$;
+
+ 4) -- Fail-fast externo à fixture (ainda como postgres):
     --   confirma que existe exatamente uma fonte ativa 'connect'.
     DO $fail$ DECLARE n int; BEGIN
       SELECT count(*) INTO n
@@ -867,7 +888,26 @@ uma** linha em `public.data_sources` com `code='connect'` e
       END IF;
     END $fail$;
 
- 4) -- Cria linha sintética em auth.users. O trigger
+ 5) -- Guardrail estrutural pós-migration: as três colunas F1
+    --   devem existir. Qualquer ausência é falha explícita da
+    --   suíte (NÃO é feature-guard/skip).
+    DO $cols$
+    DECLARE n int;
+    BEGIN
+      SELECT count(*) INTO n
+        FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name   = 'import_batches'
+         AND column_name IN ('actor_kind', 'origin', 'pcp_attempt_id');
+      IF n <> 3 THEN
+        RAISE EXCEPTION
+          'fixture_setup_failed: T28 é pós-migration; esperava as '
+          '3 colunas F1 (actor_kind, origin, pcp_attempt_id) em '
+          'public.import_batches, encontrou %', n;
+      END IF;
+    END $cols$;
+
+ 6) -- Cria linha sintética em auth.users. O trigger
     -- on_auth_user_created dispara handle_new_auth_user() e
     -- insere automaticamente user_profiles(role=supervisor,
     -- status=pending).
@@ -886,10 +926,14 @@ uma** linha em `public.data_sources` com `code='connect'` e
       PERFORM set_config('pcp.t28.uid', v_uid::text, true);
     END $mkusr$;
 
- 5) -- Fail-fast: o trigger criou EXATAMENTE uma linha em
-    -- user_profiles para o auth_user_id sintético.
+ 7) -- Fail-fast: o trigger criou EXATAMENTE uma linha em
+    -- user_profiles para o auth_user_id sintético; guarda o
+    -- profile_id em GUC LOCAL para a auditoria pós-UPDATE.
     DO $chk$
-    DECLARE n int; v_uid uuid := current_setting('pcp.t28.uid')::uuid;
+    DECLARE
+      n     int;
+      v_uid uuid := current_setting('pcp.t28.uid')::uuid;
+      v_pid uuid;
     BEGIN
       SELECT count(*) INTO n
         FROM public.user_profiles
@@ -898,48 +942,73 @@ uma** linha em `public.data_sources` com `code='connect'` e
         RAISE EXCEPTION 'fixture_setup_failed: expected exactly 1 '
                         'user_profiles row for %, got %', v_uid, n;
       END IF;
+      SELECT id INTO v_pid
+        FROM public.user_profiles
+       WHERE auth_user_id = v_uid;
+      IF NOT FOUND OR v_pid IS NULL THEN
+        RAISE EXCEPTION 'fixture_setup_failed: profile_id ausente '
+                        'para v_uid=%', v_uid;
+      END IF;
+      PERFORM set_config('pcp.t28.profile_id', v_pid::text, true);
     END $chk$;
 
- 6) -- CONFIGURAR o sub ANTES do UPDATE, para que
+ 8) -- CONFIGURAR o sub ANTES do UPDATE, para que
     -- fn_audit_user_profile_changes registre
     -- actor_user_id/actor_profile_id coerentes.
     SELECT set_config('request.jwt.claim.sub',
                       current_setting('pcp.t28.uid'), true);
 
- 7) -- Ainda como postgres (bypassa RLS): promove o perfil
+ 9) -- Ainda como postgres (bypassa RLS): promove o perfil
     -- para role=gerencia, status=active. Dispara
     -- trg_user_profiles_updated_at (BEFORE UPDATE) e
     -- trg_audit_user_profile (AFTER UPDATE) — auditoria
-    -- gravará duas linhas em user_audit_log com
+    -- gravará DUAS linhas em user_audit_log com
     -- actor_user_id = auth.uid() = v_uid.
     UPDATE public.user_profiles
        SET role = 'gerencia', status = 'active'
      WHERE auth_user_id = current_setting('pcp.t28.uid')::uuid;
 
- 8) -- Confirma que auth.uid() já reflete a fixture
-    -- (validação executada como postgres).
+10) -- Confirma auth.uid() e valida os DOIS eventos de auditoria
+    -- separadamente (role + status), cada um checando ator, ator-
+    -- profile e alvo iguais aos da fixture.
     DO $a1$
-    DECLARE v_uid uuid := current_setting('pcp.t28.uid')::uuid;
+    DECLARE
+      v_uid uuid := current_setting('pcp.t28.uid')::uuid;
+      v_pid uuid := current_setting('pcp.t28.profile_id')::uuid;
     BEGIN
       IF (SELECT auth.uid()) IS DISTINCT FROM v_uid THEN
         RAISE EXCEPTION 'fixture_setup_failed: auth.uid() != v_uid';
       END IF;
-      -- também exige registro de auditoria produzido pelo UPDATE
+
       IF NOT EXISTS (
         SELECT 1 FROM public.user_audit_log
-         WHERE actor_user_id = v_uid
-           AND action IN ('profile_role_changed',
-                          'profile_status_changed'))
+         WHERE action                 = 'profile_role_changed'
+           AND actor_user_id          = v_uid
+           AND actor_profile_id       = v_pid
+           AND target_user_profile_id = v_pid)
       THEN
-        RAISE EXCEPTION 'fixture_setup_failed: expected audit rows '
-                        'for v_uid=%', v_uid;
+        RAISE EXCEPTION
+          'fixture_setup_failed: missing audit row '
+          'profile_role_changed for v_uid=%, profile=%', v_uid, v_pid;
+      END IF;
+
+      IF NOT EXISTS (
+        SELECT 1 FROM public.user_audit_log
+         WHERE action                 = 'profile_status_changed'
+           AND actor_user_id          = v_uid
+           AND actor_profile_id       = v_pid
+           AND target_user_profile_id = v_pid)
+      THEN
+        RAISE EXCEPTION
+          'fixture_setup_failed: missing audit row '
+          'profile_status_changed for v_uid=%, profile=%', v_uid, v_pid;
       END IF;
     END $a1$;
 
- 9) -- Somente agora troca para authenticated para exercitar RPCs.
+11) -- Somente agora troca para authenticated para exercitar RPCs.
     SET LOCAL ROLE authenticated;
 
-10) -- Reconfirma auth.uid() sob authenticated.
+12) -- Reconfirma auth.uid() sob authenticated.
     DO $a2$
     DECLARE v_uid uuid := current_setting('pcp.t28.uid')::uuid;
     BEGIN
@@ -949,7 +1018,7 @@ uma** linha em `public.data_sources` com `code='connect'` e
       END IF;
     END $a2$;
 
-11) -- Batch A: abre pelo fluxo humano legado (fonte real 'connect')
+13) -- Batch A: abre pelo fluxo humano legado (fonte real 'connect')
     --          e fecha com success.
     -- Batch B: abre outro batch e fecha com error.
     -- SEM SAVEPOINTs. As duas linhas permanecem até o ROLLBACK final.
@@ -971,43 +1040,90 @@ uma** linha em `public.data_sources` com `code='connect'` e
         v_batch_b, 'erro-fixture', '{"imported":0}'::jsonb);
     END $rpc$;
 
-12) -- Força resolução de qualquer CONSTRAINT TRIGGER DEFERRABLE.
+14) -- Força resolução de qualquer CONSTRAINT TRIGGER DEFERRABLE.
     SET CONSTRAINTS ALL IMMEDIATE;
 
-13) -- Asserções finais (ainda como authenticated; policy de SELECT
-    --   já libera imported_by = auth.uid()).
+15) -- Asserções finais fail-fast (ainda como authenticated).
+    -- Cada SELECT INTO usa FOUND obrigatoriamente e IS DISTINCT
+    -- FROM em todas as comparações (todas as colunas comparadas
+    -- podem ser NULL após a F1). Nenhum feature-guard: as três
+    -- colunas F1 já foram validadas no passo 5.
     DO $asrt$
     DECLARE
-      v_uid   uuid := current_setting('pcp.t28.uid')::uuid;
-      v_ba    uuid := current_setting('pcp.t28.batch_a')::uuid;
-      v_bb    uuid := current_setting('pcp.t28.batch_b')::uuid;
-      r       record;
+      v_uid          uuid := current_setting('pcp.t28.uid')::uuid;
+      v_ba           uuid := current_setting('pcp.t28.batch_a')::uuid;
+      v_bb           uuid := current_setting('pcp.t28.batch_b')::uuid;
+      v_status       text;
+      v_imported_by  uuid;
+      v_actor_kind   text;
+      v_origin       text;
+      v_attempt_id   uuid;
+      v_error        text;
+      v_count        int;
     BEGIN
-      SELECT status, imported_by INTO r
+      -- BATCH A
+      SELECT count(*) INTO v_count
         FROM public.import_batches WHERE id = v_ba;
-      IF r.status <> 'success' OR r.imported_by <> v_uid THEN
-        RAISE EXCEPTION 't28_assert_failed: batch A wrong state %/%',
-                        r.status, r.imported_by;
+      IF v_count <> 1 THEN
+        RAISE EXCEPTION
+          't28_assert_failed: batch A count=% (expected 1)', v_count;
       END IF;
 
-      SELECT status, imported_by, error_message INTO r
-        FROM public.import_batches WHERE id = v_bb;
-      IF r.status <> 'error' OR r.imported_by <> v_uid
-         OR r.error_message <> 'erro-fixture' THEN
-        RAISE EXCEPTION 't28_assert_failed: batch B wrong state';
+      SELECT status, imported_by, actor_kind, origin, pcp_attempt_id
+        INTO v_status, v_imported_by, v_actor_kind, v_origin, v_attempt_id
+        FROM public.import_batches
+       WHERE id = v_ba;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 't28_assert_failed: batch A not found';
       END IF;
-      -- Nota: actor_kind, origin e pcp_attempt_id são colunas
-      -- ADICIONADAS pela F1 (§C.1); no path legado esperamos
-      -- actor_kind='user', origin IS NULL, pcp_attempt_id IS NULL
-      -- para AMBOS os batches. As asserções literais dessas três
-      -- colunas ficam no T28 pós-migration, quando as colunas já
-      -- existem. No pré-migration, esse bloco pula essa checagem
-      -- com feature-guard `to_regclass`+`information_schema`.
+      IF v_status       IS DISTINCT FROM 'success'
+         OR v_imported_by IS DISTINCT FROM v_uid
+         OR v_actor_kind  IS DISTINCT FROM 'user'
+         OR v_origin      IS NOT NULL
+         OR v_attempt_id  IS NOT NULL
+      THEN
+        RAISE EXCEPTION
+          't28_assert_failed: batch A wrong state '
+          '(status=%, imported_by=%, actor_kind=%, origin=%, attempt=%)',
+          v_status, v_imported_by, v_actor_kind, v_origin, v_attempt_id;
+      END IF;
+
+      -- BATCH B
+      SELECT count(*) INTO v_count
+        FROM public.import_batches WHERE id = v_bb;
+      IF v_count <> 1 THEN
+        RAISE EXCEPTION
+          't28_assert_failed: batch B count=% (expected 1)', v_count;
+      END IF;
+
+      SELECT status, imported_by, actor_kind, origin, pcp_attempt_id,
+             error_message
+        INTO v_status, v_imported_by, v_actor_kind, v_origin,
+             v_attempt_id, v_error
+        FROM public.import_batches
+       WHERE id = v_bb;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 't28_assert_failed: batch B not found';
+      END IF;
+      IF v_status       IS DISTINCT FROM 'error'
+         OR v_imported_by IS DISTINCT FROM v_uid
+         OR v_actor_kind  IS DISTINCT FROM 'user'
+         OR v_origin      IS NOT NULL
+         OR v_attempt_id  IS NOT NULL
+         OR v_error       IS DISTINCT FROM 'erro-fixture'
+      THEN
+        RAISE EXCEPTION
+          't28_assert_failed: batch B wrong state '
+          '(status=%, imported_by=%, actor_kind=%, origin=%, '
+          'attempt=%, error=%)',
+          v_status, v_imported_by, v_actor_kind, v_origin,
+          v_attempt_id, v_error;
+      END IF;
     END $asrt$;
 
-14) RESET ROLE;
+16) RESET ROLE;
 
-15) ROLLBACK;   -- único; descarta auth.users, user_profiles,
+17) ROLLBACK;   -- único; descarta auth.users, user_profiles,
                 -- audit rows, os dois import_batches e o GUC local.
 ```
 
