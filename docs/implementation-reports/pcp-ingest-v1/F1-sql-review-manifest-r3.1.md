@@ -546,7 +546,7 @@ C.1.a.3:
 | 799 | `row_count_invalid` | P0001 | (nenhum) | `_row_count IS NULL OR < 0` |
 | 805 | `prepare_arg_invalid` | P0001 | (nenhum) | Demais args obrigatórios NULL/vazios |
 | 824 | `content_metadata_conflict` | P0001 | (nenhum) | Ingestão existente com `size_bytes` / `row_count` / `reference_date` divergente |
-| 844 | `previous_attempt_blocks_new` | P0001 | (nenhum) | Reserved existente; **não compara token anterior** |
+| 844 | `previous_attempt_blocks_new` | P0001 | (nenhum) | Existe tentativa para o mesmo `github_run_id`, mas `v_att.state <> 'reserved'`. Quando `state='reserved'`, `pcp_prepare` substitui `reservation_token_hash`, incrementa `reservation_token_version` e retorna replay; **não compara o token anterior**. |
 | 867 | `ingestion_state_forbids_new_attempt` | P0001 | (nenhum) | `status ∉ ('active','failed')` |
 | 876 | `previous_attempt_blocks_new` | P0001 | (nenhum) | `current_attempt` em estado não retomável |
 
