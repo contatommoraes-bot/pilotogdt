@@ -264,28 +264,64 @@ sha256sum \
 
 ## 13. normalized_self_sha256 — script canônico
 
-Reproduzir literalmente (nenhum arquivo `tools/pcp_manifest_hash.py`
-é criado; execução por heredoc efêmero local):
+Script transcrito **verbatim** do preflight A.4.1
+(`F1-schema-preflight-r3.1.md` §B, linhas 1289–1314). Reproduzir
+localmente por heredoc/comando efêmero em qualquer caminho volátil
+(ex.: `/tmp/hash.py`). **Nenhum arquivo `tools/pcp_manifest_hash.py`
+é criado.**
 
 ```python
-#!/usr/bin/env python3
-# normalized_self_sha256 — script canônico incorporado no manifesto.
-# Reproduzir localmente por heredoc/comando efêmero. NÃO criar tools/.
-import hashlib, re, sys
-p = sys.argv[1] if len(sys.argv) > 1 else 'docs/implementation-reports/pcp-ingest-v1/F1-sql-review-manifest-r3.1.md'
-raw = open(p, 'rb').read()
-pat = re.compile(rb'(?m)^(\| Manifesto \(self\) *\| )[0-9a-f]{64}( *\|)')
-new, n = pat.subn(lambda m: m.group(1) + b'(self)' + m.group(2), raw)
-assert n == 1, f'replacement_count must be 1; got {n}'
-print(hashlib.sha256(new).hexdigest())
-print('replacement_count', n)
+# Uso: python3 <script> <caminho-do-manifesto.md>
+#
+# Regras:
+#   1) Localizar a linha da tabela §1 que descreve o próprio
+#      manifesto — cujo path literal é
+#      docs/implementation-reports/pcp-ingest-v1/F1-sql-review-manifest-r3.1.md
+#      e cuja segunda coluna já é o marcador literal "(self)" —
+#      e substituí-la, exatamente uma vez, por "| ... | (self) |"
+#      (literal, sem alteração de espaços fora dos campos).
+#   2) Normalizar quebras de linha para "\n" (LF).
+#   3) Remover BOM UTF-8 inicial se presente.
+#   4) sha256(hexlower) do resultado.
+#
+# O script FALHA (exit 2) se a substituição não ocorrer exatamente
+# uma vez (replacement_count != 1). Isso garante que o manifesto
+# publicado contenha o marcador (self) na linha própria da §1.
+
+import hashlib, re, sys, pathlib
+
+TARGET_RE = re.compile(
+    r'^\|\s*`docs/implementation-reports/pcp-ingest-v1/'
+    r'F1-sql-review-manifest-r3\.1\.md`\s*\|\s*\(self\)\s*\|\s*$',
+    re.MULTILINE,
+)
+REPLACEMENT = '| ... | (self) |'
+
+def main(path: str) -> int:
+    raw = pathlib.Path(path).read_bytes()
+    if raw.startswith(b'\xef\xbb\xbf'):
+        raw = raw[3:]
+    text = raw.decode('utf-8').replace('\r\n', '\n').replace('\r', '\n')
+    new_text, n = TARGET_RE.subn(REPLACEMENT, text)
+    if n != 1:
+        sys.stderr.write(
+            f'error: expected exactly 1 self-line substitution, got {n}\n'
+        )
+        return 2
+    digest = hashlib.sha256(new_text.encode('utf-8')).hexdigest()
+    sys.stdout.write(digest + '\n')
+    return 0
+
+if __name__ == '__main__':
+    raise SystemExit(main(sys.argv[1]))
 ```
 
-Regra de normalização (aprovada no preflight A.4.1): a linha do
-manifesto correspondente ao próprio manifesto na tabela de artefatos
-(§2) deve conter literalmente `(self)` no lugar do SHA externo; o
-script substitui essa linha e faz `sha256` do conteúdo normalizado.
-`replacement_count` DEVE ser exatamente `1`.
+Regra de normalização (preflight A.4.1): a linha da tabela §2 cujo
+primeiro campo é o path literal deste manifesto contém `(self)` no
+segundo campo; o script substitui a linha inteira pelo literal
+`| ... | (self) |`, normaliza LF/BOM e calcula `sha256(hexlower)`.
+`replacement_count` DEVE ser exatamente `1`; caso contrário o script
+sai com código 2 e a entrega é rejeitada.
 
 ## 14. Entrega (hashes reais)
 
