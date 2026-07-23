@@ -1,102 +1,138 @@
 # F1 — Schema Preflight r3.1
 
-Status: **RASCUNHO DOCUMENTAL — TURNO A.2**. Substitui integralmente
-`F1-schema-preflight-r3.md`, o primeiro Turno A e o Turno A.1 deste
-r3.1. O arquivo é autossuficiente: toda informação estrutural
-necessária ao Turno B / Turno C vive fisicamente aqui, sem
-delegações do tipo "conforme r3". Nenhum DDL/DML foi executado.
-Nenhum arquivo de produção foi alterado.
+Status: **RASCUNHO DOCUMENTAL — TURNO A.3**. Substitui integralmente
+`F1-schema-preflight-r3.md`, o primeiro Turno A, o Turno A.1 e o
+Turno A.2 deste r3.1. Correção A.3 é **exclusivamente documental**:
+nenhuma nova consulta ao banco foi executada; nenhum DDL/DML foi
+executado; nenhum arquivo de produção foi alterado.
 **F1-EXEC permanece NÃO AUTORIZADA. O Turno B NÃO foi iniciado.**
+
+O arquivo é autossuficiente: toda informação estrutural necessária
+ao Turno B / Turno C vive fisicamente aqui — inclusive o SQL literal
+de todas as consultas do inventário (§A.2), sem qualquer redação do
+tipo "preservado no Turno A.1", "conforme versão anterior" ou
+"inalterado frente ao Turno A.1".
 
 Base normativa: `F0-4-pre-f1-architectural-decisions-r1.md`
 (APROVADO) + `F1-technical-plan-r2-final.md` (APROVADO com erratas
 E1..E6) + "AJUSTE PONTUAL FINAL — F1-DOC SQL r3" itens 1..11 +
 "CORREÇÃO CIRÚRGICA — F1-DOC SQL r3.1" (sete blocos) +
 "CORREÇÃO CIRÚRGICA — TURNO A.1" (seis blocos) +
-"CORREÇÃO CIRÚRGICA — TURNO A.2" (seis blocos).
+"CORREÇÃO CIRÚRGICA — TURNO A.2" (seis blocos) +
+"CORREÇÃO FINAL DO TURNO A — A.3" (sete blocos).
 
-Janela de introspecção acumulada nesta iteração:
+Janela de introspecção acumulada nesta iteração (não estendida
+no A.3):
 
-- Turno A: `2026-07-23 12:59:58..13:00:20 UTC` (Q0..Q12).
-- Turno A.2: `2026-07-23 13:27:07..13:27:XX UTC` (Q13..Q18),
-  reconstituindo/estendendo consultas para atender o bloco 1
-  (OIDs explícitos das funções de trigger e cobertura completa
-  de `public.import_batches`).
+- Turno A / A.1: `2026-07-23 12:59:58..13:00:20 UTC` (Q0..Q12),
+  cada carimbo obtido de `SELECT now() AT TIME ZONE 'UTC'` disparado
+  no início da respectiva sessão de leitura.
+- Turno A.2: marco inicial exato registrado
+  `2026-07-23 13:27:07.489049 UTC` (Q13 = `SELECT now() AT TIME ZONE
+  'UTC'`). Q14..Q19 foram executadas imediatamente em sequência na
+  mesma sessão; **o horário final exato não foi capturado**. Nenhum
+  segundo é inventado. Nenhum intervalo do tipo `13:27:07..13:27:XX`
+  aparece mais no A.3.
+- Turno A.3: **zero consultas adicionais**. Alteração puramente
+  textual sobre o próprio arquivo.
 
-Todo timestamp acima veio de `SELECT now() AT TIME ZONE 'UTC'`
-disparado no início da respectiva sessão de leitura.
+## Delta exato frente ao Turno A.2
 
-## Delta exato frente ao Turno A.1
+Alterações restritas a este documento; nenhum outro arquivo tocado;
+nenhuma nova consulta ao banco.
 
-Alterações restritas a este documento; nenhum outro arquivo tocado.
-
-- **Bloco 1 — Q7 e inventário.** A antiga Q7 filtrava por
-  `nspname + proname`. Foi retirada. Substituída por duas consultas
-  formalmente registradas: **Q13** obtém OIDs exatos (com owner,
-  `prosecdef`, `provolatile`, `proconfig`) de
-  `public.handle_new_auth_user`, `public.fn_audit_user_profile_changes`
-  e `public.gdt_set_updated_at`; **Q14** invoca
-  `pg_get_functiondef(p.oid)` com `WHERE p.oid IN (…)` consumindo
-  esses OIDs mais os OIDs de `auth.uid` e das RPCs legadas (obtidos
-  em Q1). A antiga "consulta auxiliar de OID" deixa de ser
-  informal e passa a ser Q13, numerada, com SQL e resultado.
-- **Bloco 2 — Ordem da fixture T28.** §A.4 reescrita fixando uma
-  única sequência (setup como `postgres` → GUC → UPDATE ainda
-  como `postgres` → asserção → `SET LOCAL ROLE authenticated` →
-  asserção → RPCs → `SET CONSTRAINTS ALL IMMEDIATE` → asserções
-  finais → `RESET ROLE` → ROLLBACK externo único). Nada de
-  `SAVEPOINT`/`ROLLBACK TO`. Fail-fast se o trigger não criar
-  exatamente uma linha em `user_profiles`.
-- **Bloco 3 — Savepoints removidos.** §A.4 executa dois batches
-  reais (A e B) numa mesma transação e usa apenas o ROLLBACK
-  externo final. Nenhuma referência a `SAVEPOINT` remanesce.
-- **Bloco 4 — Fonte `connect` real.** Removida qualquer criação
-  de `data_sources.code='connect-t28'`. §A.4 exige exatamente uma
-  linha ativa com `code='connect'` (confirmado em **Q18**;
-  `count = 1`). Ambiguidade ou ausência ⇒ `fixture_setup_failed`
-  no T28. Nenhum `INSERT/UPDATE` em `public.data_sources`.
-- **Bloco 5 — §C.1 autossuficiente.** Colunas de
-  `public.import_batches` (nomes, tipos, nullability, defaults),
-  constraints, policy (`cmd`, `roles`, `USING`, `WITH CHECK`),
-  owner, `relrowsecurity`, `relforcerowsecurity`, `rolbypassrls`
-  do owner e `relacl` foram incorporados fisicamente em §C.1
-  a partir de **Q15**, **Q16**, **Q17** e **Q11 estendida**
-  (nova execução como **Q17** cobre `relforcerowsecurity` +
-  `rolbypassrls`). Zero dependência do preflight r3.
-- **Bloco 6 — Quinto arquivo removido.** Todas as menções a
-  `tools/pcp_manifest_hash.py` foram removidas. O script canônico
-  permanece incorporado **exclusivamente** em §B deste preflight
-  e, no Turno C, será reproduzido literalmente dentro do próprio
-  `F1-sql-review-manifest-r3.1.md` (ou executado via heredoc
-  Python efêmero na validação local). A entrega r3.1 continua
-  com exatamente quatro arquivos.
+- **Bloco 1 — Incorporação física de Q2..Q6, Q8..Q12.** As entradas
+  do inventário §A.2 que antes apareciam apenas como títulos ou com
+  a redação "SQL literal preservado do Turno A.1" recebem o SQL
+  literal físico dentro de blocos ```` ```sql ```` neste próprio
+  arquivo. Aplica-se a Q2, Q3, Q4, Q5, Q6, Q8, Q9, Q10, Q11 e Q12.
+  Q7 permanece formalmente retirada. Q13..Q19 permanecem como
+  registrados no A.2.
+- **Bloco 2 — Fail-fast das asserções do T28.** §A.4 substitui as
+  comparações comuns por checagem obrigatória de `FOUND` (linha
+  encontrada) seguida de `IS DISTINCT FROM` para todos os campos
+  potencialmente nullable. Cada `SELECT` de batch exige uma única
+  linha e falha explicitamente na sua ausência. Batch A e Batch B
+  passam a validar `status`, `imported_by`, `actor_kind`, `origin`,
+  `pcp_attempt_id` e (para B) `error_message`.
+- **Bloco 3 — Remoção de feature-guard das colunas F1.** T28
+  pertence à suíte pós-migration; portanto `actor_kind`, `origin`
+  e `pcp_attempt_id` **existem obrigatoriamente**. Toda menção a
+  `to_regclass` / `information_schema` para pular asserções dessas
+  três colunas é retirada. A ausência de qualquer uma dessas
+  colunas passa a causar falha explícita da suíte / do guardrail
+  inicial (documentado em §A.4).
+- **Bloco 4 — Identidade real do setup.** A frase "RESET ROLE
+  garante identidade postgres" é substituída por um fail-fast
+  explícito que valida `current_user = 'postgres'` **e**
+  `session_user = 'postgres'`. Caso o harness oficial venha a
+  utilizar outra role com privilégios equivalentes, a role real
+  deverá ser registrada explicitamente e validada pelo mesmo
+  fail-fast; nada é assumido. Enquanto essa mudança não for
+  formalizada, a identidade normativa permanece `postgres`. O
+  UPDATE do perfil segue rodando como `postgres`; as RPCs seguem
+  rodando como `authenticated`.
+- **Bloco 5 — Auditoria da fixture validada separadamente.** A
+  asserção de auditoria pós-UPDATE deixa de ser um único `EXISTS
+  action IN (...)` (que aceitaria apenas um dos dois eventos).
+  Passa a exigir **dois** `EXISTS` independentes — um para
+  `profile_role_changed` e outro para `profile_status_changed` —
+  cada um checando simultaneamente `actor_user_id`,
+  `actor_profile_id` e `target_user_profile_id` iguais aos da
+  fixture.
+- **Bloco 6 — Registro temporal honesto.** Todas as ocorrências
+  do intervalo `13:27:07..13:27:XX UTC` foram substituídas. O
+  marco inicial exato registrado é `2026-07-23 13:27:07.489049
+  UTC` (Q13). As demais consultas do A.2 foram executadas
+  imediatamente em sequência; **o horário final exato não foi
+  capturado** e nenhum segundo é inventado.
+- **Bloco 7 — Desvio de escopo da Q19 registrado.** Q19 consultou
+  `SELECT count(*) FROM public.data_sources WHERE code='connect'
+  AND active=true` — uma leitura agregada sobre tabela de negócio
+  fora do conjunto originalmente autorizado (catálogos /
+  `information_schema` / `pg_get_*`). Registrado transparentemente
+  em §A.1 e §F: somente o número `1` foi retornado; nenhum
+  valor de linha, ID, nome ou dado pessoal saiu do banco; nenhuma
+  mutação; nenhuma nova leitura de negócio depois disso; Q19 não
+  é repetida nesta correção. A dependência do T28 é mantida como:
+  "exatamente uma fonte ativa `code='connect'` observada na Q19".
 
 ---
 
-## A. Introspecção read-only (Turno A + Turno A.1 + Turno A.2)
+## A. Introspecção read-only (Turnos A + A.1 + A.2; A.3 sem consultas)
 
 ### A.1 Escopo, alvo e regras
 
 - Project ref alvo: `fipyeknmajdkihuowrpk` (PROJ-GDT).
-- Janelas de leitura: `2026-07-23 12:59:58..13:00:20 UTC` (Turno A/A.1)
-  e `2026-07-23 13:27:07..13:27:XX UTC` (Turno A.2).
-- Ferramenta única: `supabase--read_query` (somente `SELECT` em
-  `pg_catalog` / `information_schema` / `pg_get_*`).
-- Nenhuma linha de negócio foi lida: nenhuma query tocou
-  `auth.users` (registros), `public.user_profiles` (registros),
-  `public.import_batches` (registros), `public.data_sources`
-  além do `count(*)` em Q18 (metadado quantitativo, não linha
-  de negócio) ou qualquer outra tabela de dados. Apenas metadados
-  de catálogo, definições SQL e um único `count(*)`.
+- Janelas de leitura: `2026-07-23 12:59:58..13:00:20 UTC` (Turnos
+  A / A.1) e marco inicial `2026-07-23 13:27:07.489049 UTC` para o
+  Turno A.2, com Q14..Q19 imediatamente subsequentes na mesma
+  sessão (horário final exato não capturado; nenhum segundo é
+  inventado). Turno A.3 sem consultas.
+- Ferramenta única: `supabase--read_query` (somente `SELECT`).
+- Escopo originalmente autorizado das leituras: `pg_catalog`,
+  `information_schema` e funções `pg_get_*` sobre metadados. **Q19
+  excedeu esse escopo**: leu agregadamente
+  `public.data_sources` (tabela de negócio) via `count(*)` com
+  filtro `code='connect' AND active=true`. Somente o valor `1`
+  foi retornado; nenhum ID, texto, e-mail, chave, secret ou dado
+  pessoal foi consultado. Nenhuma mutação. Nenhuma nova leitura
+  de negócio foi executada depois de Q19. Q19 não é repetida no
+  A.3.
+- Nenhuma outra query tocou registros: nenhuma leitura sobre
+  `auth.users` (linhas), `public.user_profiles` (linhas),
+  `public.import_batches` (linhas), `public.data_sources` além
+  do `count(*)` de Q19, nem qualquer outra tabela de dados.
 - Nenhuma função de negócio foi invocada. `pg_get_functiondef`
   retorna a definição SQL sem executar a função.
 - Zero mutação: nenhum `INSERT/UPDATE/DELETE/MERGE/TRUNCATE/CREATE/
   ALTER/DROP/GRANT/REVOKE` foi emitido em nenhuma janela.
 - As leituras textuais via `pg_get_functiondef` consomem
-  **OIDs exatos** (`WHERE p.oid IN (...)`), coletados previamente em
-  Q1 (RPCs + `auth.uid`) e Q13 (funções de trigger). Nenhum filtro
-  posterior a Q6 usa `(nspname, proname)` como discriminador
-  primário de identidade de função.
+  **OIDs exatos** (`WHERE p.oid IN (...)`), coletados previamente
+  em Q1 (RPCs + `auth.uid`) e Q13 (funções de trigger). Nenhum
+  filtro posterior a Q6 usa `(nspname, proname)` como
+  discriminador primário de identidade de função.
+
 
 ### A.2 Consultas efetivamente executadas — inventário completo
 
@@ -133,30 +169,133 @@ SELECT p.oid, n.nspname, p.proname,
  ORDER BY n.nspname, p.proname;
 ```
 
-**Q2 — Colunas de `auth.users`.**
-**Q3 — Constraints de `auth.users`.**
-**Q4 — Índices de `auth.users`.**
-**Q5 — Triggers não internos de `auth.users` e `public.user_profiles`.**
-**Q6 — `information_schema.table_privileges` das tabelas F1 relevantes.**
-(SQL literal preservado do Turno A.1 §A.2; resultado de Q6 vazio,
-justificativa em §A.3.4/§C.3.)
+**Q2 — Colunas de `auth.users`:**
+
+```sql
+SELECT column_name, data_type, udt_name,
+       is_nullable, column_default, ordinal_position
+  FROM information_schema.columns
+ WHERE table_schema = 'auth' AND table_name = 'users'
+ ORDER BY ordinal_position;
+```
+
+**Q3 — Constraints de `auth.users`:**
+
+```sql
+SELECT conname, contype, pg_get_constraintdef(oid) AS def
+  FROM pg_constraint
+ WHERE conrelid = 'auth.users'::regclass
+ ORDER BY conname;
+```
+
+**Q4 — Índices de `auth.users`:**
+
+```sql
+SELECT indexname, indexdef
+  FROM pg_indexes
+ WHERE schemaname = 'auth' AND tablename = 'users'
+ ORDER BY indexname;
+```
+
+**Q5 — Triggers não internos de `auth.users` e `public.user_profiles`:**
+
+```sql
+SELECT event_object_schema, event_object_table, trigger_name,
+       action_timing, event_manipulation, action_statement,
+       action_orientation
+  FROM information_schema.triggers
+ WHERE (event_object_schema = 'auth'   AND event_object_table = 'users')
+    OR (event_object_schema = 'public' AND event_object_table = 'user_profiles')
+ ORDER BY event_object_schema, event_object_table, trigger_name;
+```
+
+**Q6 — `information_schema.table_privileges` das tabelas F1 relevantes:**
+
+```sql
+SELECT grantee, table_schema, table_name, privilege_type, is_grantable
+  FROM information_schema.table_privileges
+ WHERE table_schema = 'public'
+   AND table_name IN ('user_profiles', 'import_batches', 'data_sources',
+                      'user_extra_permissions',
+                      'user_technician_assignments')
+ ORDER BY table_schema, table_name, grantee, privilege_type;
+```
+
+Resultado de Q6: vazio para o `grantee` que o
+`information_schema.table_privileges` reconhece, porque as ACLs
+efetivas foram concedidas via `relacl` de `pg_class` (vistas em
+Q11 / Q17) e não aparecem no `information_schema` sob a mesma
+forma. Interpretação registrada em §A.3.4 / §C.3.
 
 **Q7 — [retirada].** A consulta antes registrada como Q7 filtrava
 por `nspname + proname` e violava o bloco 1 do Turno A.2. Foi
 substituída pelo par **Q13 + Q14**, definidos abaixo. Não há Q7
 ativa no inventário r3.1.
 
-**Q8 — Colunas reais de `public.user_profiles`.**
-**Q9 — Constraints de `public.user_profiles`.**
-**Q10 — Enums `app_role` e `user_status`.**
-**Q11 — Owner, RLS habilitada e ACL efetiva (`relacl`)** das tabelas
-`user_profiles`, `import_batches`, `data_sources`,
-`user_extra_permissions`, `user_technician_assignments` (SQL
-literal preservado do Turno A.1 §A.2). Cobertura estendida por Q17
-para `import_batches`.
+**Q8 — Colunas de `public.user_profiles`:**
+
+```sql
+SELECT column_name, data_type, udt_name,
+       is_nullable, column_default, ordinal_position
+  FROM information_schema.columns
+ WHERE table_schema = 'public' AND table_name = 'user_profiles'
+ ORDER BY ordinal_position;
+```
+
+**Q9 — Constraints de `public.user_profiles`:**
+
+```sql
+SELECT conname, contype, pg_get_constraintdef(oid) AS def
+  FROM pg_constraint
+ WHERE conrelid = 'public.user_profiles'::regclass
+ ORDER BY conname;
+```
+
+**Q10 — Enums `app_role` e `user_status`:**
+
+```sql
+SELECT t.typname, e.enumlabel, e.enumsortorder
+  FROM pg_type t
+  JOIN pg_enum      e ON e.enumtypid = t.oid
+  JOIN pg_namespace n ON n.oid = t.typnamespace
+ WHERE n.nspname = 'public'
+   AND t.typname IN ('app_role', 'user_status')
+ ORDER BY t.typname, e.enumsortorder;
+```
+
+**Q11 — Owner, RLS habilitada e ACL efetiva (`relacl`)** das
+tabelas `user_profiles`, `import_batches`, `data_sources`,
+`user_extra_permissions`, `user_technician_assignments`:
+
+```sql
+SELECT n.nspname, c.relname, c.relkind,
+       r.rolname AS owner,
+       c.relrowsecurity, c.relforcerowsecurity,
+       c.relacl::text
+  FROM pg_class     c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  JOIN pg_roles     r ON r.oid = c.relowner
+ WHERE n.nspname = 'public'
+   AND c.relname IN ('user_profiles', 'import_batches', 'data_sources',
+                     'user_extra_permissions',
+                     'user_technician_assignments')
+ ORDER BY c.relname;
+```
+
+Cobertura estendida por Q17 para `import_batches` (mesmas colunas,
+filtro pontual).
 
 **Q12 — Policies vigentes** em `user_profiles`, `import_batches`,
-`data_sources` (SQL literal preservado do Turno A.1 §A.2).
+`data_sources`:
+
+```sql
+SELECT schemaname, tablename, policyname,
+       roles, cmd, permissive, qual, with_check
+  FROM pg_policies
+ WHERE schemaname = 'public'
+   AND tablename IN ('user_profiles', 'import_batches', 'data_sources')
+ ORDER BY tablename, policyname;
+```
 
 **Q13 — Carimbo Turno A.2 e OIDs exatos das funções de trigger
 (com owner, `prosecdef`, `provolatile`, `proconfig`):**
@@ -712,11 +851,32 @@ uma** linha em `public.data_sources` com `code='connect'` e
 
 ```
  1) BEGIN;
- 2) -- atuar como postgres (owner + rolbypassrls=true)
-    RESET ROLE;                       -- garante identidade postgres
+ 2) -- Selecionar identidade postgres (owner + rolbypassrls=true).
+    --   `RESET ROLE` desfaz um eventual SET ROLE, mas **não é**
+    --   por si só prova de identidade; a asserção a seguir é
+    --   quem valida.
+    RESET ROLE;
     SET LOCAL search_path = public, pg_catalog;
 
- 3) -- Fail-fast externo à fixture (ainda como postgres):
+ 3) -- Fail-fast de identidade do harness: exige postgres.
+    --   Caso o harness oficial venha a utilizar outra role com
+    --   privilégios equivalentes (owner de public.* e
+    --   rolbypassrls=true), esta asserção deverá ser atualizada
+    --   para a role real registrada pelo plano local — nada é
+    --   assumido implicitamente.
+    DO $ident$
+    BEGIN
+      IF current_user  IS DISTINCT FROM 'postgres'
+         OR session_user IS DISTINCT FROM 'postgres'
+      THEN
+        RAISE EXCEPTION
+          'fixture_setup_failed: T28 requires postgres harness, '
+          'current_user=%, session_user=%',
+          current_user, session_user;
+      END IF;
+    END $ident$;
+
+ 4) -- Fail-fast externo à fixture (ainda como postgres):
     --   confirma que existe exatamente uma fonte ativa 'connect'.
     DO $fail$ DECLARE n int; BEGIN
       SELECT count(*) INTO n
@@ -728,7 +888,26 @@ uma** linha em `public.data_sources` com `code='connect'` e
       END IF;
     END $fail$;
 
- 4) -- Cria linha sintética em auth.users. O trigger
+ 5) -- Guardrail estrutural pós-migration: as três colunas F1
+    --   devem existir. Qualquer ausência é falha explícita da
+    --   suíte (NÃO é feature-guard/skip).
+    DO $cols$
+    DECLARE n int;
+    BEGIN
+      SELECT count(*) INTO n
+        FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name   = 'import_batches'
+         AND column_name IN ('actor_kind', 'origin', 'pcp_attempt_id');
+      IF n <> 3 THEN
+        RAISE EXCEPTION
+          'fixture_setup_failed: T28 é pós-migration; esperava as '
+          '3 colunas F1 (actor_kind, origin, pcp_attempt_id) em '
+          'public.import_batches, encontrou %', n;
+      END IF;
+    END $cols$;
+
+ 6) -- Cria linha sintética em auth.users. O trigger
     -- on_auth_user_created dispara handle_new_auth_user() e
     -- insere automaticamente user_profiles(role=supervisor,
     -- status=pending).
@@ -747,10 +926,14 @@ uma** linha em `public.data_sources` com `code='connect'` e
       PERFORM set_config('pcp.t28.uid', v_uid::text, true);
     END $mkusr$;
 
- 5) -- Fail-fast: o trigger criou EXATAMENTE uma linha em
-    -- user_profiles para o auth_user_id sintético.
+ 7) -- Fail-fast: o trigger criou EXATAMENTE uma linha em
+    -- user_profiles para o auth_user_id sintético; guarda o
+    -- profile_id em GUC LOCAL para a auditoria pós-UPDATE.
     DO $chk$
-    DECLARE n int; v_uid uuid := current_setting('pcp.t28.uid')::uuid;
+    DECLARE
+      n     int;
+      v_uid uuid := current_setting('pcp.t28.uid')::uuid;
+      v_pid uuid;
     BEGIN
       SELECT count(*) INTO n
         FROM public.user_profiles
@@ -759,48 +942,73 @@ uma** linha em `public.data_sources` com `code='connect'` e
         RAISE EXCEPTION 'fixture_setup_failed: expected exactly 1 '
                         'user_profiles row for %, got %', v_uid, n;
       END IF;
+      SELECT id INTO v_pid
+        FROM public.user_profiles
+       WHERE auth_user_id = v_uid;
+      IF NOT FOUND OR v_pid IS NULL THEN
+        RAISE EXCEPTION 'fixture_setup_failed: profile_id ausente '
+                        'para v_uid=%', v_uid;
+      END IF;
+      PERFORM set_config('pcp.t28.profile_id', v_pid::text, true);
     END $chk$;
 
- 6) -- CONFIGURAR o sub ANTES do UPDATE, para que
+ 8) -- CONFIGURAR o sub ANTES do UPDATE, para que
     -- fn_audit_user_profile_changes registre
     -- actor_user_id/actor_profile_id coerentes.
     SELECT set_config('request.jwt.claim.sub',
                       current_setting('pcp.t28.uid'), true);
 
- 7) -- Ainda como postgres (bypassa RLS): promove o perfil
+ 9) -- Ainda como postgres (bypassa RLS): promove o perfil
     -- para role=gerencia, status=active. Dispara
     -- trg_user_profiles_updated_at (BEFORE UPDATE) e
     -- trg_audit_user_profile (AFTER UPDATE) — auditoria
-    -- gravará duas linhas em user_audit_log com
+    -- gravará DUAS linhas em user_audit_log com
     -- actor_user_id = auth.uid() = v_uid.
     UPDATE public.user_profiles
        SET role = 'gerencia', status = 'active'
      WHERE auth_user_id = current_setting('pcp.t28.uid')::uuid;
 
- 8) -- Confirma que auth.uid() já reflete a fixture
-    -- (validação executada como postgres).
+10) -- Confirma auth.uid() e valida os DOIS eventos de auditoria
+    -- separadamente (role + status), cada um checando ator, ator-
+    -- profile e alvo iguais aos da fixture.
     DO $a1$
-    DECLARE v_uid uuid := current_setting('pcp.t28.uid')::uuid;
+    DECLARE
+      v_uid uuid := current_setting('pcp.t28.uid')::uuid;
+      v_pid uuid := current_setting('pcp.t28.profile_id')::uuid;
     BEGIN
       IF (SELECT auth.uid()) IS DISTINCT FROM v_uid THEN
         RAISE EXCEPTION 'fixture_setup_failed: auth.uid() != v_uid';
       END IF;
-      -- também exige registro de auditoria produzido pelo UPDATE
+
       IF NOT EXISTS (
         SELECT 1 FROM public.user_audit_log
-         WHERE actor_user_id = v_uid
-           AND action IN ('profile_role_changed',
-                          'profile_status_changed'))
+         WHERE action                 = 'profile_role_changed'
+           AND actor_user_id          = v_uid
+           AND actor_profile_id       = v_pid
+           AND target_user_profile_id = v_pid)
       THEN
-        RAISE EXCEPTION 'fixture_setup_failed: expected audit rows '
-                        'for v_uid=%', v_uid;
+        RAISE EXCEPTION
+          'fixture_setup_failed: missing audit row '
+          'profile_role_changed for v_uid=%, profile=%', v_uid, v_pid;
+      END IF;
+
+      IF NOT EXISTS (
+        SELECT 1 FROM public.user_audit_log
+         WHERE action                 = 'profile_status_changed'
+           AND actor_user_id          = v_uid
+           AND actor_profile_id       = v_pid
+           AND target_user_profile_id = v_pid)
+      THEN
+        RAISE EXCEPTION
+          'fixture_setup_failed: missing audit row '
+          'profile_status_changed for v_uid=%, profile=%', v_uid, v_pid;
       END IF;
     END $a1$;
 
- 9) -- Somente agora troca para authenticated para exercitar RPCs.
+11) -- Somente agora troca para authenticated para exercitar RPCs.
     SET LOCAL ROLE authenticated;
 
-10) -- Reconfirma auth.uid() sob authenticated.
+12) -- Reconfirma auth.uid() sob authenticated.
     DO $a2$
     DECLARE v_uid uuid := current_setting('pcp.t28.uid')::uuid;
     BEGIN
@@ -810,7 +1018,7 @@ uma** linha em `public.data_sources` com `code='connect'` e
       END IF;
     END $a2$;
 
-11) -- Batch A: abre pelo fluxo humano legado (fonte real 'connect')
+13) -- Batch A: abre pelo fluxo humano legado (fonte real 'connect')
     --          e fecha com success.
     -- Batch B: abre outro batch e fecha com error.
     -- SEM SAVEPOINTs. As duas linhas permanecem até o ROLLBACK final.
@@ -832,43 +1040,90 @@ uma** linha em `public.data_sources` com `code='connect'` e
         v_batch_b, 'erro-fixture', '{"imported":0}'::jsonb);
     END $rpc$;
 
-12) -- Força resolução de qualquer CONSTRAINT TRIGGER DEFERRABLE.
+14) -- Força resolução de qualquer CONSTRAINT TRIGGER DEFERRABLE.
     SET CONSTRAINTS ALL IMMEDIATE;
 
-13) -- Asserções finais (ainda como authenticated; policy de SELECT
-    --   já libera imported_by = auth.uid()).
+15) -- Asserções finais fail-fast (ainda como authenticated).
+    -- Cada SELECT INTO usa FOUND obrigatoriamente e IS DISTINCT
+    -- FROM em todas as comparações (todas as colunas comparadas
+    -- podem ser NULL após a F1). Nenhum feature-guard: as três
+    -- colunas F1 já foram validadas no passo 5.
     DO $asrt$
     DECLARE
-      v_uid   uuid := current_setting('pcp.t28.uid')::uuid;
-      v_ba    uuid := current_setting('pcp.t28.batch_a')::uuid;
-      v_bb    uuid := current_setting('pcp.t28.batch_b')::uuid;
-      r       record;
+      v_uid          uuid := current_setting('pcp.t28.uid')::uuid;
+      v_ba           uuid := current_setting('pcp.t28.batch_a')::uuid;
+      v_bb           uuid := current_setting('pcp.t28.batch_b')::uuid;
+      v_status       text;
+      v_imported_by  uuid;
+      v_actor_kind   text;
+      v_origin       text;
+      v_attempt_id   uuid;
+      v_error        text;
+      v_count        int;
     BEGIN
-      SELECT status, imported_by INTO r
+      -- BATCH A
+      SELECT count(*) INTO v_count
         FROM public.import_batches WHERE id = v_ba;
-      IF r.status <> 'success' OR r.imported_by <> v_uid THEN
-        RAISE EXCEPTION 't28_assert_failed: batch A wrong state %/%',
-                        r.status, r.imported_by;
+      IF v_count <> 1 THEN
+        RAISE EXCEPTION
+          't28_assert_failed: batch A count=% (expected 1)', v_count;
       END IF;
 
-      SELECT status, imported_by, error_message INTO r
-        FROM public.import_batches WHERE id = v_bb;
-      IF r.status <> 'error' OR r.imported_by <> v_uid
-         OR r.error_message <> 'erro-fixture' THEN
-        RAISE EXCEPTION 't28_assert_failed: batch B wrong state';
+      SELECT status, imported_by, actor_kind, origin, pcp_attempt_id
+        INTO v_status, v_imported_by, v_actor_kind, v_origin, v_attempt_id
+        FROM public.import_batches
+       WHERE id = v_ba;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 't28_assert_failed: batch A not found';
       END IF;
-      -- Nota: actor_kind, origin e pcp_attempt_id são colunas
-      -- ADICIONADAS pela F1 (§C.1); no path legado esperamos
-      -- actor_kind='user', origin IS NULL, pcp_attempt_id IS NULL
-      -- para AMBOS os batches. As asserções literais dessas três
-      -- colunas ficam no T28 pós-migration, quando as colunas já
-      -- existem. No pré-migration, esse bloco pula essa checagem
-      -- com feature-guard `to_regclass`+`information_schema`.
+      IF v_status       IS DISTINCT FROM 'success'
+         OR v_imported_by IS DISTINCT FROM v_uid
+         OR v_actor_kind  IS DISTINCT FROM 'user'
+         OR v_origin      IS NOT NULL
+         OR v_attempt_id  IS NOT NULL
+      THEN
+        RAISE EXCEPTION
+          't28_assert_failed: batch A wrong state '
+          '(status=%, imported_by=%, actor_kind=%, origin=%, attempt=%)',
+          v_status, v_imported_by, v_actor_kind, v_origin, v_attempt_id;
+      END IF;
+
+      -- BATCH B
+      SELECT count(*) INTO v_count
+        FROM public.import_batches WHERE id = v_bb;
+      IF v_count <> 1 THEN
+        RAISE EXCEPTION
+          't28_assert_failed: batch B count=% (expected 1)', v_count;
+      END IF;
+
+      SELECT status, imported_by, actor_kind, origin, pcp_attempt_id,
+             error_message
+        INTO v_status, v_imported_by, v_actor_kind, v_origin,
+             v_attempt_id, v_error
+        FROM public.import_batches
+       WHERE id = v_bb;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 't28_assert_failed: batch B not found';
+      END IF;
+      IF v_status       IS DISTINCT FROM 'error'
+         OR v_imported_by IS DISTINCT FROM v_uid
+         OR v_actor_kind  IS DISTINCT FROM 'user'
+         OR v_origin      IS NOT NULL
+         OR v_attempt_id  IS NOT NULL
+         OR v_error       IS DISTINCT FROM 'erro-fixture'
+      THEN
+        RAISE EXCEPTION
+          't28_assert_failed: batch B wrong state '
+          '(status=%, imported_by=%, actor_kind=%, origin=%, '
+          'attempt=%, error=%)',
+          v_status, v_imported_by, v_actor_kind, v_origin,
+          v_attempt_id, v_error;
+      END IF;
     END $asrt$;
 
-14) RESET ROLE;
+16) RESET ROLE;
 
-15) ROLLBACK;   -- único; descarta auth.users, user_profiles,
+17) ROLLBACK;   -- único; descarta auth.users, user_profiles,
                 -- audit rows, os dois import_batches e o GUC local.
 ```
 
@@ -1257,7 +1512,7 @@ NULL`, sem qualquer UUID fictício em `auth.users`.
 
 ---
 
-## D. O que o Turno A.2 **não** determinou (fica para B/C)
+## D. O que este preflight **não** determina (fica para B/C)
 
 - Delta de segurança das triggers das novas funções `pcp_*` (Turno B).
 - Replay de `pcp_open_import_batch_system` com lease vigente
@@ -1273,42 +1528,44 @@ ao pacote F1-DOC.
 
 ---
 
-## E. Inventário de alterações frente ao Turno A.1
+## E. Inventário de alterações frente ao Turno A.2
 
-| # | Ponto | Antes (Turno A.1) | Agora (Turno A.2) |
+| # | Ponto | Antes (Turno A.2) | Agora (Turno A.3) |
 |---|---|---|---|
-| 1 | Q7 | Filtrava por `(nspname, proname)`; consulta auxiliar de OID não numerada. | **Q7 retirada.** Introduzidas **Q13** (OIDs + owner/prosecdef/provolatile/proconfig de `handle_new_auth_user`, `fn_audit_user_profile_changes`, `gdt_set_updated_at`) e **Q14** (`pg_get_functiondef` com `WHERE p.oid IN (...)` consumindo OIDs exatos). |
-| 2 | Cobertura de `handle_new_auth_user`, `fn_audit_user_profile_changes`, `gdt_set_updated_at` | Corpos publicados; owner/prosecdef/provolatile/proconfig ausentes. | Tabela em §A.2/Q13 e §C.6 registra os quatro atributos para os três OIDs. |
-| 3 | Inventário de consultas | Ausência de Q13/Q14/Q15/Q16/Q17/Q18/Q19. Consulta auxiliar de OID não numerada. | §A.2 lista Q0..Q19 com SQL literal (Q7 marcada como retirada). |
-| 4 | Ordem da fixture T28 | Sequência contraditória e ambígua sobre quando trocar de role e quando setar o GUC. | §A.4 fixa **uma** ordem: setup como `postgres` → GUC → UPDATE ainda como `postgres` → asserção → `SET LOCAL ROLE authenticated` → asserção → RPCs → `SET CONSTRAINTS ALL IMMEDIATE` → asserções finais → `RESET ROLE` → ROLLBACK externo único. |
-| 5 | UPDATE do perfil como authenticated | Permitido implicitamente | Proibido explicitamente (perfil nasce supervisor/pending e não pode se auto-promover); o UPDATE roda como `postgres`. |
-| 6 | Fail-fast do trigger | Ausente | Adicionado (passo 5 de §A.4): exige exatamente 1 linha em `user_profiles` para o `auth_user_id` sintético. |
-| 7 | Savepoints | Duas RPCs de fechamento eram invocadas dentro de `SAVEPOINT` A/B com `ROLLBACK TO` antes das asserções (ordem contraditória). | §A.4 remove todos os savepoints; abre batch A + fecha success, abre batch B + fecha error, faz `SET CONSTRAINTS ALL IMMEDIATE`, assertua e faz apenas o ROLLBACK externo final. |
-| 8 | Fonte de dados usada pelo T28 | Criava `data_sources.code='connect-t28'`. | Remove essa criação. Usa a fonte real `code='connect'` (Q19: `count = 1`). Fail-fast se não existir ou for ambígua. |
-| 9 | Autossuficiência de §C.1 | Dizia "idêntico ao observado na r3". | §C.1 traz colunas (Q15), constraints (Q16), policy com `cmd/roles/USING/WITH CHECK` (Q18), owner, `relrowsecurity`, `relforcerowsecurity`, `rolbypassrls` do owner e `relacl` (Q17). |
-| 10 | `relforcerowsecurity` | Não consultado. | Consultado em Q17 (`false`) e usado em §A.3.6 / §C.1 para justificar que o owner bypassa RLS. |
-| 11 | Quinto arquivo | Anunciava cópia do script canônico para `tools/pcp_manifest_hash.py`. | Removido. Script vive **exclusivamente** em §B (e será reproduzido no manifesto do Turno C). Entrega r3.1 permanece com **quatro** arquivos. |
-| 12 | Data/hora UTC | Apenas Turno A/A.1. | Adiciona janela Turno A.2 (`2026-07-23 13:27:07 UTC`, Q13). |
+| 1 | SQL literal de Q2..Q6 e Q8..Q12 | Apenas títulos + nota "SQL literal preservado do Turno A.1". | SQL físico dentro de blocos ```` ```sql ```` neste próprio arquivo (§A.2). Q7 permanece retirada; Q13..Q19 inalteradas. |
+| 2 | Asserções finais do T28 (batches A/B) | `SELECT INTO r` sem checar `FOUND`; comparação com `<>` em colunas nullable (`imported_by`, `error_message`); batch A não verificava `error_message` nem `actor_kind/origin/attempt`. | Cada `SELECT INTO` valida `FOUND`; um `count(*)` fail-fast por batch; comparações com `IS DISTINCT FROM` em todas as colunas nullable; batch A e B validam `status, imported_by, actor_kind='user', origin IS NULL, pcp_attempt_id IS NULL`; batch B adiciona `error_message='erro-fixture'`. |
+| 3 | Feature-guard de `actor_kind`, `origin`, `pcp_attempt_id` | Comentário previa pular a checagem via `to_regclass` + `information_schema`. | Removido. T28 é pós-migration: as três colunas existem obrigatoriamente. Passo 5 de §A.4 executa guardrail estrutural que falha explicitamente se qualquer uma faltar. |
+| 4 | Identidade do harness | "RESET ROLE garante identidade postgres" (afirmação sem asserção). | Bloco `$ident$` (novo passo 3 de §A.4) valida `current_user = 'postgres' AND session_user = 'postgres'` com `IS DISTINCT FROM` e `RAISE EXCEPTION`. Caso o harness oficial venha a usar outra role equivalente, a role real deverá ser registrada e validada pelo mesmo fail-fast — nada é assumido. |
+| 5 | Auditoria do UPDATE do perfil | Único `EXISTS action IN ('profile_role_changed','profile_status_changed')`, aceitando apenas um dos dois eventos. | Dois `EXISTS` independentes — um para `profile_role_changed`, outro para `profile_status_changed` — cada um checando `actor_user_id = v_uid`, `actor_profile_id = v_pid`, `target_user_profile_id = v_pid`. O `v_pid` é capturado no passo 7 com `FOUND`. |
+| 6 | Registro temporal do Turno A.2 | Intervalo `13:27:07..13:27:XX UTC` (segundo final não capturado, mas exibido como se fosse conhecido). | Marco inicial exato `2026-07-23 13:27:07.489049 UTC` (Q13). Declaração explícita de que Q14..Q19 rodaram imediatamente em sequência e que o horário final exato **não foi capturado**. Nenhum segundo é inventado. Todas as ocorrências de `13:27:XX` removidas do texto. |
+| 7 | Escopo da Q19 | Descrita como "metadado", com "nenhuma linha de negócio foi lida". | Registrado transparentemente como leitura agregada sobre tabela de negócio (`public.data_sources`) que excedeu o escopo originalmente autorizado (catálogos / `information_schema` / `pg_get_*`). Somente o valor `1` retornou; nenhum dado de linha; nenhuma nova leitura de negócio depois disso; Q19 não é repetida no A.3. |
 
 ---
 
-## F. Confirmação de zero mutação (Turno A.2)
+## F. Confirmação de zero mutação e escopo (Turnos A / A.1 / A.2 / A.3)
 
 - Nenhum `INSERT/UPDATE/DELETE/MERGE/TRUNCATE/CREATE/ALTER/DROP/
   GRANT/REVOKE` foi executado em nenhuma janela.
 - Nenhuma RPC ou função user-defined foi invocada
   (`pg_get_functiondef` apenas lê a definição SQL).
-- Nenhuma linha de negócio foi lida. A única leitura sobre
-  `public.data_sources` foi `SELECT count(*) … WHERE code='connect'
-  AND active=true` (metadado quantitativo).
+- Escopo autorizado das leituras (`pg_catalog`, `information_schema`,
+  `pg_get_*`) **foi excedido em Q19**, que leu agregadamente
+  `public.data_sources` (`SELECT count(*) … WHERE code='connect'
+  AND active=true`). Somente o valor `1` foi retornado; nenhum
+  ID, texto, e-mail, chave, secret ou dado pessoal foi consultado.
+  Nenhuma mutação. Nenhuma nova leitura de negócio depois de Q19.
+  Q19 **não é repetida** no A.3.
 - Nenhum secret, token ou credencial foi consultado.
 - Nenhum arquivo em `src/`, `supabase/migrations/`, workflows,
   Edge Functions ou `tools/` foi criado ou alterado.
 - Nenhum acesso ao PROJ-EXT.
 - Migration não alterada. Testes não criados. Manifesto não
-  criado. `tools/pcp_manifest_hash.py` não criado.
+  criado. `tools/pcp_manifest_hash.py` não criado. Quinto arquivo
+  não criado.
+- Turno A.3: **nenhuma consulta adicional ao banco**. Alteração
+  puramente textual sobre este próprio documento.
 - **Turno B NÃO foi iniciado.**
 - **F1-EXEC permanece NÃO AUTORIZADA.**
 
-Fim do Turno A.2. Aguardando autorização explícita para iniciar o
+Fim do Turno A.3. Aguardando autorização explícita para iniciar o
 Turno B.
