@@ -1,7 +1,33 @@
 # F1 SQL Review Manifest — r3.1
 
-Status: **RASCUNHO DOCUMENTAL** para revisão. Nenhum SQL executado. Nenhum
-arquivo de produção alterado. **F1-EXEC permanece NÃO AUTORIZADA.**
+Status: **RASCUNHO DOCUMENTAL — CORREÇÃO C.1.a.1 APLICADA**. Somente este
+manifesto foi alterado nesta fatia. Nenhum SQL executado. Nenhum arquivo
+de produção alterado. **F1-EXEC permanece NÃO AUTORIZADA.**
+
+### AVISO C.1.a.1 — Retratação parcial das §§7, 8, 10 e 15
+
+As afirmações abaixo, presentes nas seções antigas §7, §8, §10 e §15,
+ficam **explicitamente NÃO APROVADAS** e são substituídas apenas pelos
+fatos registrados no APÊNDICE C.1.a — BASELINE MECÂNICA CONGELADA
+(final deste arquivo):
+
+- "T1..T60 têm cobertura válida" — **NÃO APROVADO**. O test plan
+  (`F1-test-plan-r3.1.sql`) permanece no estado anterior **NÃO
+  APROVADO** desde a auditoria do C.1.a; nenhuma alteração foi feita
+  nele nesta fatia.
+- "T29 já está correto / rollback extraído mecanicamente" — **NÃO
+  APROVADO**. Nenhuma re-extração ocorreu nesta fatia; apenas
+  metadados mecânicos do bloco entre marcadores foram registrados
+  no apêndice (§ap-7).
+- "Nenhum ponto aberto identificado" — **NÃO APROVADO**. C.1.b,
+  C.1.c e C.1.d ainda **não começaram**.
+- "Exatamente dois arquivos foram criados/alterados nesta fatia" —
+  **NÃO APROVADO** para esta fatia C.1.a.1. **Somente este manifesto
+  foi alterado** em C.1.a.1.
+- "Turno C entregue" (§15) — **NÃO APROVADO**. Turno C permanece em
+  andamento; C.1.a foi auditado e reprovado; C.1.a.1 apenas
+  documental.
+
 
 ## 1. Base normativa congelada
 
