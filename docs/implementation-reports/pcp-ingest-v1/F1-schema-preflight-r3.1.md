@@ -415,8 +415,10 @@ SELECT p.oid, n.nspname, p.proname, pg_get_functiondef(p.oid) AS def
  ORDER BY n.nspname, p.proname;
 ```
 
-Corpos SQL retornados aparecem literalmente em §A.3.1, §A.3.2,
-§A.3.3 e §A.3.4. Nenhuma outra função foi lida.
+Q14 leu onze funções por OID exato. Os corpos preservados e
+reproduzidos integralmente, bem como os quatro corpos não preservados
+e representados somente por metadados, estão discriminados
+função a função em §A.3.4. Nenhum corpo ausente foi reconstruído.
 
 **Q15 — Colunas de `public.import_batches` (nome, tipo, nullability,
 default, posição):**
