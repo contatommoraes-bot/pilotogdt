@@ -1,17 +1,19 @@
 # F1 — Schema Preflight r3.1
 
-Status: **RASCUNHO DOCUMENTAL — TURNO A.3**. Substitui integralmente
-`F1-schema-preflight-r3.md`, o primeiro Turno A, o Turno A.1 e o
-Turno A.2 deste r3.1. Correção A.3 é **exclusivamente documental**:
+Status: **RASCUNHO DOCUMENTAL — TURNO A.4**. Substitui integralmente
+`F1-schema-preflight-r3.md`, o primeiro Turno A, e os Turnos A.1,
+A.2 e A.3 deste r3.1. Correção A.4 é **exclusivamente documental**:
 nenhuma nova consulta ao banco foi executada; nenhum DDL/DML foi
 executado; nenhum arquivo de produção foi alterado.
 **F1-EXEC permanece NÃO AUTORIZADA. O Turno B NÃO foi iniciado.**
 
-O arquivo é autossuficiente: toda informação estrutural necessária
-ao Turno B / Turno C vive fisicamente aqui — inclusive o SQL literal
-de todas as consultas do inventário (§A.2), sem qualquer redação do
-tipo "preservado no Turno A.1", "conforme versão anterior" ou
-"inalterado frente ao Turno A.1".
+O arquivo é autossuficiente onde há dados efetivamente preservados.
+Onde uma leitura estrutural (Q2/Q3/Q4) ou o corpo textual de uma
+função (subconjunto de Q14) **não** está fisicamente reproduzido
+neste documento, isso é declarado explicitamente em §A.3.2 e
+§A.3.4 — nada é reconstruído, resumido como se fosse literal, ou
+inventado. Nenhuma referência a "preservado no Turno A.X" é usada
+como substituto de conteúdo estrutural exigido.
 
 Base normativa: `F0-4-pre-f1-architectural-decisions-r1.md`
 (APROVADO) + `F1-technical-plan-r2-final.md` (APROVADO com erratas
@@ -19,7 +21,8 @@ E1..E6) + "AJUSTE PONTUAL FINAL — F1-DOC SQL r3" itens 1..11 +
 "CORREÇÃO CIRÚRGICA — F1-DOC SQL r3.1" (sete blocos) +
 "CORREÇÃO CIRÚRGICA — TURNO A.1" (seis blocos) +
 "CORREÇÃO CIRÚRGICA — TURNO A.2" (seis blocos) +
-"CORREÇÃO FINAL DO TURNO A — A.3" (sete blocos).
+"CORREÇÃO FINAL DO TURNO A — A.3" (sete blocos) +
+"CORREÇÃO DOCUMENTAL FINAL — TURNO A.4" (quatro blocos).
 
 Janela de introspecção acumulada nesta iteração (não estendida
 no A.3):
@@ -35,8 +38,53 @@ no A.3):
   aparece mais no A.3.
 - Turno A.3: **zero consultas adicionais**. Alteração puramente
   textual sobre o próprio arquivo.
+- Turno A.4: **zero consultas adicionais**. Alteração puramente
+  documental sobre o próprio arquivo.
 
-## Delta exato frente ao Turno A.2
+## Delta exato frente ao Turno A.3
+
+Alterações restritas a este documento; nenhum outro arquivo tocado;
+nenhuma nova consulta ao banco.
+
+- **Bloco A4-1 — SQL exato das consultas realmente executadas
+  restaurado.** As entradas Q2, Q5, Q6, Q8, Q9, Q10, Q11 e Q12 do
+  inventário §A.2 tinham, no Turno A.3, versões semanticamente
+  alteradas (colunas extras, `ORDER BY` inexistente na execução
+  original, `WHERE`s enriquecidos, filtro por `pg_namespace`
+  incluído). Como nenhuma dessas versões novas foi efetivamente
+  executada, o A.4 restaura o **texto exato** das consultas do
+  Turno A.1 dentro dos blocos ```` ```sql ````. Q13..Q19 permanecem
+  responsáveis pelas leituras posteriores e ampliadas (por exemplo,
+  `relforcerowsecurity`, `rolbypassrls`, `permissive`) e continuam
+  sob seus próprios números. Nenhuma consulta reconstruída é
+  apresentada como executada.
+- **Bloco A4-2 — Autossuficiência de `auth.users` declarada com
+  honestidade.** §A.3.2 remove a frase "Colunas, constraints e
+  índices inalterados frente ao Turno A.1". Como o conteúdo
+  numérico exato observado (35 colunas com tipos/nullability/
+  defaults, 3 constraints, 15 índices) não está preservado
+  literalmente no histórico desta sessão, o documento declara
+  isso explicitamente e não reconstrói, resume nem inventa nomes,
+  tipos ou definições. O trigger `on_auth_user_created`, o único
+  cujo corpo textual **está** preservado (via Q14, OID 18813), é
+  reproduzido integralmente na mesma seção.
+- **Bloco A4-3 — Declaração corrigida dos corpos de Q14.** Q14 leu
+  onze funções. §A.3.4 remove qualquer afirmação genérica de que
+  todos os corpos aparecem literalmente aqui e passa a listar,
+  função por função, quais corpos estão **reproduzidos integralmente**
+  neste documento e quais permanecem apenas **descritos** por
+  metadados de assinatura (owner/security/volatilidade/search_path)
+  — sem corpo textual. Nada é reconstruído.
+- **Bloco A4-4 — E-mail da fixture T28 único por execução.** O
+  passo de criação da linha sintética em `auth.users` (§A.4)
+  deixa de usar o literal `pcp-manual-t28@example.invalid` e passa
+  a construir o e-mail com o próprio UUID gerado, via
+  `format('pcp-manual-t28-%s@example.invalid', replace(v_uid::text,'-',''))`.
+  Elimina colisão com execuções concorrentes e dependência de
+  estado residual. Toda a limpeza continua exclusivamente no
+  ROLLBACK externo único.
+
+## Delta acumulado do Turno A.3 (mantido para rastreabilidade)
 
 Alterações restritas a este documento; nenhum outro arquivo tocado;
 nenhuma nova consulta ao banco.
@@ -169,17 +217,16 @@ SELECT p.oid, n.nspname, p.proname,
  ORDER BY n.nspname, p.proname;
 ```
 
-**Q2 — Colunas de `auth.users`:**
+**Q2 — Colunas de `auth.users`** (SQL exato executado no Turno A.1):
 
 ```sql
-SELECT column_name, data_type, udt_name,
-       is_nullable, column_default, ordinal_position
+SELECT column_name, data_type, udt_name, is_nullable, column_default
   FROM information_schema.columns
- WHERE table_schema = 'auth' AND table_name = 'users'
+ WHERE table_schema='auth' AND table_name='users'
  ORDER BY ordinal_position;
 ```
 
-**Q3 — Constraints de `auth.users`:**
+**Q3 — Constraints de `auth.users`** (SQL exato do Turno A.1):
 
 ```sql
 SELECT conname, contype, pg_get_constraintdef(oid) AS def
@@ -188,37 +235,42 @@ SELECT conname, contype, pg_get_constraintdef(oid) AS def
  ORDER BY conname;
 ```
 
-**Q4 — Índices de `auth.users`:**
+**Q4 — Índices de `auth.users`** (SQL exato do Turno A.1):
 
 ```sql
 SELECT indexname, indexdef
   FROM pg_indexes
- WHERE schemaname = 'auth' AND tablename = 'users'
+ WHERE schemaname='auth' AND tablename='users'
  ORDER BY indexname;
 ```
 
-**Q5 — Triggers não internos de `auth.users` e `public.user_profiles`:**
+**Q5 — Triggers não internos de `auth.users` e `public.user_profiles`**
+(SQL exato executado no Turno A.1):
 
 ```sql
-SELECT event_object_schema, event_object_table, trigger_name,
-       action_timing, event_manipulation, action_statement,
-       action_orientation
-  FROM information_schema.triggers
- WHERE (event_object_schema = 'auth'   AND event_object_table = 'users')
-    OR (event_object_schema = 'public' AND event_object_table = 'user_profiles')
- ORDER BY event_object_schema, event_object_table, trigger_name;
+SELECT t.tgname, t.tgenabled, t.tgisinternal,
+       n.nspname AS fn_schema, p.proname AS fn_name,
+       pg_get_triggerdef(t.oid) AS def
+  FROM pg_trigger t
+  JOIN pg_proc p      ON p.oid = t.tgfoid
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+ WHERE t.tgrelid IN ('auth.users'::regclass,
+                     'public.user_profiles'::regclass)
+   AND NOT t.tgisinternal
+ ORDER BY t.tgrelid::regclass::text, t.tgname;
 ```
 
-**Q6 — `information_schema.table_privileges` das tabelas F1 relevantes:**
+**Q6 — `information_schema.table_privileges` das tabelas F1 relevantes**
+(SQL exato executado no Turno A.1):
 
 ```sql
-SELECT grantee, table_schema, table_name, privilege_type, is_grantable
+SELECT table_schema, table_name, privilege_type, grantee
   FROM information_schema.table_privileges
- WHERE table_schema = 'public'
-   AND table_name IN ('user_profiles', 'import_batches', 'data_sources',
+ WHERE table_schema='public'
+   AND table_name IN ('import_batches','user_profiles','data_sources',
                       'user_extra_permissions',
                       'user_technician_assignments')
- ORDER BY table_schema, table_name, grantee, privilege_type;
+ ORDER BY table_name, grantee, privilege_type;
 ```
 
 Resultado de Q6: vazio para o `grantee` que o
@@ -232,70 +284,70 @@ por `nspname + proname` e violava o bloco 1 do Turno A.2. Foi
 substituída pelo par **Q13 + Q14**, definidos abaixo. Não há Q7
 ativa no inventário r3.1.
 
-**Q8 — Colunas de `public.user_profiles`:**
+**Q8 — Colunas de `public.user_profiles`** (SQL exato do Turno A.1):
 
 ```sql
 SELECT column_name, data_type, udt_name,
-       is_nullable, column_default, ordinal_position
+       is_nullable, column_default
   FROM information_schema.columns
- WHERE table_schema = 'public' AND table_name = 'user_profiles'
+ WHERE table_schema='public' AND table_name='user_profiles'
  ORDER BY ordinal_position;
 ```
 
-**Q9 — Constraints de `public.user_profiles`:**
+**Q9 — Constraints de `public.user_profiles`** (SQL exato do Turno A.1):
 
 ```sql
-SELECT conname, contype, pg_get_constraintdef(oid) AS def
+SELECT conname, pg_get_constraintdef(oid)
   FROM pg_constraint
- WHERE conrelid = 'public.user_profiles'::regclass
- ORDER BY conname;
+ WHERE conrelid = 'public.user_profiles'::regclass;
 ```
 
-**Q10 — Enums `app_role` e `user_status`:**
+**Q10 — Enums `app_role` e `user_status`** (SQL exato do Turno A.1):
 
 ```sql
-SELECT t.typname, e.enumlabel, e.enumsortorder
+SELECT t.typname, e.enumlabel
   FROM pg_type t
-  JOIN pg_enum      e ON e.enumtypid = t.oid
-  JOIN pg_namespace n ON n.oid = t.typnamespace
- WHERE n.nspname = 'public'
-   AND t.typname IN ('app_role', 'user_status')
+  JOIN pg_enum e ON e.enumtypid = t.oid
+ WHERE t.typname IN ('app_role','user_status')
  ORDER BY t.typname, e.enumsortorder;
 ```
 
 **Q11 — Owner, RLS habilitada e ACL efetiva (`relacl`)** das
 tabelas `user_profiles`, `import_batches`, `data_sources`,
-`user_extra_permissions`, `user_technician_assignments`:
+`user_extra_permissions`, `user_technician_assignments` (SQL exato
+do Turno A.1):
 
 ```sql
-SELECT n.nspname, c.relname, c.relkind,
-       r.rolname AS owner,
-       c.relrowsecurity, c.relforcerowsecurity,
-       c.relacl::text
-  FROM pg_class     c
+SELECT n.nspname, c.relname, c.relkind, c.relrowsecurity,
+       r.rolname AS owner, c.relacl::text
+  FROM pg_class c
   JOIN pg_namespace n ON n.oid = c.relnamespace
-  JOIN pg_roles     r ON r.oid = c.relowner
- WHERE n.nspname = 'public'
-   AND c.relname IN ('user_profiles', 'import_batches', 'data_sources',
+  JOIN pg_roles r     ON r.oid = c.relowner
+ WHERE n.nspname='public'
+   AND c.relname IN ('user_profiles','import_batches','data_sources',
                      'user_extra_permissions',
-                     'user_technician_assignments')
- ORDER BY c.relname;
+                     'user_technician_assignments');
 ```
 
-Cobertura estendida por Q17 para `import_batches` (mesmas colunas,
-filtro pontual).
+Cobertura estendida (incluindo `relforcerowsecurity` e
+`rolbypassrls` do owner) foi executada separadamente por Q17,
+especificamente para `import_batches`. As colunas adicionais
+observadas por Q17 **não** foram lidas em Q11.
 
 **Q12 — Policies vigentes** em `user_profiles`, `import_batches`,
-`data_sources`:
+`data_sources` (SQL exato do Turno A.1):
 
 ```sql
-SELECT schemaname, tablename, policyname,
-       roles, cmd, permissive, qual, with_check
+SELECT schemaname, tablename, policyname, roles, cmd, qual, with_check
   FROM pg_policies
- WHERE schemaname = 'public'
-   AND tablename IN ('user_profiles', 'import_batches', 'data_sources')
- ORDER BY tablename, policyname;
+ WHERE schemaname='public'
+   AND tablename IN ('user_profiles','import_batches','data_sources');
 ```
+
+Cobertura da coluna `permissive` foi executada separadamente por
+Q18, especificamente para `import_batches`. Q12 **não** leu
+`permissive`.
+
 
 **Q13 — Carimbo Turno A.2 e OIDs exatos das funções de trigger
 (com owner, `prosecdef`, `provolatile`, `proconfig`):**
@@ -481,9 +533,29 @@ executada aqui**): configurar `request.jwt.claim.sub` via
 
 #### A.3.2 `auth.users` — colunas, constraints, índices, triggers
 
-(Colunas, constraints e índices inalterados frente ao Turno A.1
-§A.3.2 — leitura vinda de Q2/Q3/Q4; a estrutura sintática é
-estável e nenhuma nova consulta foi necessária.)
+Declaração honesta (Turno A.4): as leituras Q2/Q3/Q4 foram
+executadas nos Turnos A / A.1 e observaram, respectivamente, as
+colunas físicas, as constraints e os índices de `auth.users`
+(inclusive os índices únicos usados pela fixture do T28 —
+notadamente o índice único sobre `id` e o índice único sobre
+`email` mantidos pelo próprio schema `auth`, cuja existência é
+pressuposta por qualquer INSERT sintético em `auth.users`).
+**Entretanto, o conteúdo tabular completo dessas três leituras
+(nomes de coluna, tipos, `is_nullable`, `column_default`,
+definições exatas das constraints e definições exatas dos índices)
+não está preservado literalmente no histórico desta sessão** e,
+portanto, **não é reproduzido fisicamente aqui**. Nada é
+reconstruído, resumido como se fosse literal, ou inventado. Se o
+Turno B / Turno C precisar desses valores em forma tabular, uma
+nova rodada explicitamente autorizada de introspecção read-only
+deverá reexecutar Q2/Q3/Q4 e anexar as tabelas aqui — nenhuma
+outra fonte é aceita.
+
+O único elemento estrutural de `auth.users` reproduzido
+integralmente neste documento é o **trigger não interno**
+observado por Q5, cujo corpo de função foi lido por Q14 (OID
+18813) e está preservado abaixo.
+
 
 Trigger não interno em `auth.users` (Q5):
 
@@ -642,9 +714,44 @@ OID (Q1 + Q13):
 `(uuid, text)`. A chamada canônica adotada por toda a r3.1 é
 `can_perform_action('import', <uuid>)`.
 
-Corpos completos das três RPCs legadas (via Q14 — OIDs 20006/07/08)
-permanecem exatamente iguais aos publicados no Turno A.1 §A.3.4
-(reproduzidos aqui na íntegra):
+**Reprodução dos corpos observados por Q14 (Turno A.4 — declaração
+função a função):** Q14 leu **onze** funções (auth.uid + 10
+funções `public.*`). Este documento **não** afirma que todas as
+onze definições textuais estão reproduzidas literalmente aqui.
+Estado por função:
+
+| OID | Função | Corpo reproduzido integralmente neste documento? |
+|---|---|---|
+| 16542 | `auth.uid`                              | Sim — §A.3.1. |
+| 18813 | `public.handle_new_auth_user`           | Sim — §A.3.2. |
+| 17579 | `public.gdt_set_updated_at`             | Sim — §A.3.3. |
+| 19117 | `public.fn_audit_user_profile_changes`  | Sim — §A.3.3. |
+| 20006 | `public.fn_open_import_batch`           | Sim — §A.3.4 (abaixo). |
+| 20007 | `public.fn_close_import_batch_success`  | Sim — §A.3.4 (abaixo). |
+| 20008 | `public.fn_close_import_batch_error`    | Sim — §A.3.4 (abaixo). |
+| 19145 | `public.can_perform_action`             | **Não.** Assinatura, owner, security, volatilidade e `search_path` estão em §A.3.4; corpo textual não preservado literalmente no histórico desta sessão e, portanto, não reproduzido. |
+| 19112 | `public.is_management`                  | **Não.** Idem. |
+| 19229 | `public.is_active_profile`              | **Não.** Idem. |
+| 20126 | `public.user_has_extra_permission`      | **Não.** Idem. |
+
+Nenhum corpo é reconstruído a partir de memória ou inferido a
+partir de nome/assinatura. Para as quatro funções cujo corpo não
+está reproduzido, a única propriedade normativa usada por este
+preflight é a assinatura/ownership/security tabulada acima, mais
+o comportamento externo declarado em §A.3.5 (`can_perform_action`
+retorna `true` para `role IN ('admin','gerencia','coordenacao')` e
+`status='active'` quando `_action='import'`) — invariante já
+consumida pelas RPCs legadas cujos corpos **estão** reproduzidos
+abaixo e que a chamam explicitamente. Se o Turno B / Turno C
+precisar do corpo textual dessas quatro funções, uma nova rodada
+explicitamente autorizada de introspecção read-only deverá
+reexecutar Q14 sobre os OIDs 19145/19112/19229/20126 e anexá-los
+aqui.
+
+Corpos completos das três RPCs legadas (via Q14 — OIDs 20006/07/08),
+reproduzidos integralmente:
+
+
 
 ```sql
 CREATE OR REPLACE FUNCTION public.fn_open_import_batch(
@@ -912,19 +1019,27 @@ uma** linha em `public.data_sources` com `code='connect'` e
     -- insere automaticamente user_profiles(role=supervisor,
     -- status=pending).
     -- id é obtido via gen_random_uuid() e guardado em GUC LOCAL.
+    -- O e-mail é derivado do próprio UUID (sem hífens) para
+    -- garantir unicidade por execução — evita colisão com
+    -- execução concorrente e dependência de estado residual.
+    -- Toda a limpeza permanece no ROLLBACK externo único.
     DO $mkusr$
-    DECLARE v_uid uuid := gen_random_uuid();
+    DECLARE
+      v_uid   uuid := gen_random_uuid();
+      v_email text := format('pcp-manual-t28-%s@example.invalid',
+                             replace(v_uid::text, '-', ''));
     BEGIN
       INSERT INTO auth.users (id, email, is_sso_user, is_anonymous,
                               aud, role, raw_app_meta_data,
                               raw_user_meta_data)
       VALUES (v_uid,
-              'pcp-manual-t28@example.invalid',
+              v_email,
               false, false, 'authenticated', 'authenticated',
               '{}'::jsonb,
               jsonb_build_object('full_name','PCP T28 Fixture'));
       PERFORM set_config('pcp.t28.uid', v_uid::text, true);
     END $mkusr$;
+
 
  7) -- Fail-fast: o trigger criou EXATAMENTE uma linha em
     -- user_profiles para o auth_user_id sintético; guarda o
@@ -1540,9 +1655,18 @@ ao pacote F1-DOC.
 | 6 | Registro temporal do Turno A.2 | Intervalo `13:27:07..13:27:XX UTC` (segundo final não capturado, mas exibido como se fosse conhecido). | Marco inicial exato `2026-07-23 13:27:07.489049 UTC` (Q13). Declaração explícita de que Q14..Q19 rodaram imediatamente em sequência e que o horário final exato **não foi capturado**. Nenhum segundo é inventado. Todas as ocorrências de `13:27:XX` removidas do texto. |
 | 7 | Escopo da Q19 | Descrita como "metadado", com "nenhuma linha de negócio foi lida". | Registrado transparentemente como leitura agregada sobre tabela de negócio (`public.data_sources`) que excedeu o escopo originalmente autorizado (catálogos / `information_schema` / `pg_get_*`). Somente o valor `1` retornou; nenhum dado de linha; nenhuma nova leitura de negócio depois disso; Q19 não é repetida no A.3. |
 
+### E.1 Inventário de alterações frente ao Turno A.3 (Turno A.4)
+
+| # | Ponto | Antes (Turno A.3) | Agora (Turno A.4) |
+|---|---|---|---|
+| A4-1 | SQL literal de Q2, Q5, Q6, Q8, Q9, Q10, Q11, Q12 | Versões semanticamente alteradas (colunas extras, `ORDER BY` inexistente na execução original, `WHERE`s enriquecidos, filtro por `pg_namespace`) apresentadas como se tivessem sido executadas. | SQL exato do Turno A.1 restaurado em §A.2. Q3/Q4 já coincidiam. Cobertura estendida permanece atribuída a Q17 (`relforcerowsecurity`, `rolbypassrls`) e Q18 (`permissive`). Nenhuma consulta reconstruída é apresentada como executada. |
+| A4-2 | Autossuficiência de `auth.users` (§A.3.2) | "Colunas, constraints e índices inalterados frente ao Turno A.1". | Frase removida. §A.3.2 declara explicitamente que o conteúdo tabular exato de Q2/Q3/Q4 não está preservado literalmente nesta sessão e, portanto, não é reproduzido. Apenas o trigger `on_auth_user_created` e seu corpo (via Q14 OID 18813) permanecem fisicamente presentes. Nada é reconstruído. |
+| A4-3 | Declaração dos corpos de Q14 (§A.3.4) | Afirmação genérica de que "todos" os corpos observados por Q14 apareciam neste documento. | Nova tabela função-a-função: os corpos de `auth.uid`, `handle_new_auth_user`, `gdt_set_updated_at`, `fn_audit_user_profile_changes`, `fn_open_import_batch`, `fn_close_import_batch_success` e `fn_close_import_batch_error` estão reproduzidos integralmente. Para `can_perform_action`, `is_management`, `is_active_profile` e `user_has_extra_permission`, apenas assinatura/owner/security/`search_path` estão registrados — os corpos textuais não estão preservados e, portanto, não são reproduzidos, resumidos como se fossem literais nem inventados. |
+| A4-4 | E-mail da fixture T28 (§A.4 passo 6) | Literal fixo `pcp-manual-t28@example.invalid` (colide com execução concorrente / estado residual). | Derivado do UUID gerado: `format('pcp-manual-t28-%s@example.invalid', replace(v_uid::text,'-',''))`. Restante da sequência T28 do A.3 preservado (identidade postgres fail-fast, GUC antes do UPDATE, UPDATE como postgres, dois eventos de auditoria, `SET LOCAL ROLE authenticated`, dois batches sem savepoints, `SET CONSTRAINTS ALL IMMEDIATE`, `FOUND` + `IS DISTINCT FROM`, `actor_kind='user'`, `origin IS NULL`, `pcp_attempt_id IS NULL`, ROLLBACK externo único). |
+
 ---
 
-## F. Confirmação de zero mutação e escopo (Turnos A / A.1 / A.2 / A.3)
+## F. Confirmação de zero mutação e escopo (Turnos A / A.1 / A.2 / A.3 / A.4)
 
 - Nenhum `INSERT/UPDATE/DELETE/MERGE/TRUNCATE/CREATE/ALTER/DROP/
   GRANT/REVOKE` foi executado em nenhuma janela.
@@ -1554,7 +1678,7 @@ ao pacote F1-DOC.
   AND active=true`). Somente o valor `1` foi retornado; nenhum
   ID, texto, e-mail, chave, secret ou dado pessoal foi consultado.
   Nenhuma mutação. Nenhuma nova leitura de negócio depois de Q19.
-  Q19 **não é repetida** no A.3.
+  Q19 **não é repetida** no A.3 nem no A.4.
 - Nenhum secret, token ou credencial foi consultado.
 - Nenhum arquivo em `src/`, `supabase/migrations/`, workflows,
   Edge Functions ou `tools/` foi criado ou alterado.
@@ -1562,10 +1686,13 @@ ao pacote F1-DOC.
 - Migration não alterada. Testes não criados. Manifesto não
   criado. `tools/pcp_manifest_hash.py` não criado. Quinto arquivo
   não criado.
-- Turno A.3: **nenhuma consulta adicional ao banco**. Alteração
-  puramente textual sobre este próprio documento.
+- Turno A.3: nenhuma consulta adicional ao banco.
+- Turno A.4: **nenhuma consulta adicional ao banco**. Alteração
+  puramente documental sobre este próprio arquivo. Somente o
+  preflight foi alterado.
 - **Turno B NÃO foi iniciado.**
 - **F1-EXEC permanece NÃO AUTORIZADA.**
 
-Fim do Turno A.3. Aguardando autorização explícita para iniciar o
+Fim do Turno A.4. Aguardando autorização explícita para iniciar o
 Turno B.
+
