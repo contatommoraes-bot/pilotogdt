@@ -773,7 +773,7 @@ BEGIN
   SELECT * INTO v_src_schema, v_src_tbl, v_src_col,
                 v_dst_schema, v_dst_tbl, v_dst_col,
                 v_confdel, v_defer, v_deferred
-    FROM pg_temp.assert_fk_definition('import_batches_pcp_attempt_id_fkey');
+    FROM pg_temp.assert_fk_definition('public','import_batches','import_batches_pcp_attempt_id_fkey');
   PERFORM pg_temp.assert_true(
     v_src_schema='public' AND v_src_tbl='import_batches' AND v_src_col='pcp_attempt_id',
     format('T9: import_batches.pcp_attempt_id FK source mismatch, got %I.%I.%I',
