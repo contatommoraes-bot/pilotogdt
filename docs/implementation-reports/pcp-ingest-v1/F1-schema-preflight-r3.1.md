@@ -1,17 +1,19 @@
 # F1 — Schema Preflight r3.1
 
-Status: **RASCUNHO DOCUMENTAL — TURNO A.3**. Substitui integralmente
-`F1-schema-preflight-r3.md`, o primeiro Turno A, o Turno A.1 e o
-Turno A.2 deste r3.1. Correção A.3 é **exclusivamente documental**:
+Status: **RASCUNHO DOCUMENTAL — TURNO A.4**. Substitui integralmente
+`F1-schema-preflight-r3.md`, o primeiro Turno A, e os Turnos A.1,
+A.2 e A.3 deste r3.1. Correção A.4 é **exclusivamente documental**:
 nenhuma nova consulta ao banco foi executada; nenhum DDL/DML foi
 executado; nenhum arquivo de produção foi alterado.
 **F1-EXEC permanece NÃO AUTORIZADA. O Turno B NÃO foi iniciado.**
 
-O arquivo é autossuficiente: toda informação estrutural necessária
-ao Turno B / Turno C vive fisicamente aqui — inclusive o SQL literal
-de todas as consultas do inventário (§A.2), sem qualquer redação do
-tipo "preservado no Turno A.1", "conforme versão anterior" ou
-"inalterado frente ao Turno A.1".
+O arquivo é autossuficiente onde há dados efetivamente preservados.
+Onde uma leitura estrutural (Q2/Q3/Q4) ou o corpo textual de uma
+função (subconjunto de Q14) **não** está fisicamente reproduzido
+neste documento, isso é declarado explicitamente em §A.3.2 e
+§A.3.4 — nada é reconstruído, resumido como se fosse literal, ou
+inventado. Nenhuma referência a "preservado no Turno A.X" é usada
+como substituto de conteúdo estrutural exigido.
 
 Base normativa: `F0-4-pre-f1-architectural-decisions-r1.md`
 (APROVADO) + `F1-technical-plan-r2-final.md` (APROVADO com erratas
@@ -19,7 +21,8 @@ E1..E6) + "AJUSTE PONTUAL FINAL — F1-DOC SQL r3" itens 1..11 +
 "CORREÇÃO CIRÚRGICA — F1-DOC SQL r3.1" (sete blocos) +
 "CORREÇÃO CIRÚRGICA — TURNO A.1" (seis blocos) +
 "CORREÇÃO CIRÚRGICA — TURNO A.2" (seis blocos) +
-"CORREÇÃO FINAL DO TURNO A — A.3" (sete blocos).
+"CORREÇÃO FINAL DO TURNO A — A.3" (sete blocos) +
+"CORREÇÃO DOCUMENTAL FINAL — TURNO A.4" (quatro blocos).
 
 Janela de introspecção acumulada nesta iteração (não estendida
 no A.3):
