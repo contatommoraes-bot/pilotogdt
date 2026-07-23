@@ -38,8 +38,53 @@ no A.3):
   aparece mais no A.3.
 - Turno A.3: **zero consultas adicionais**. Alteração puramente
   textual sobre o próprio arquivo.
+- Turno A.4: **zero consultas adicionais**. Alteração puramente
+  documental sobre o próprio arquivo.
 
-## Delta exato frente ao Turno A.2
+## Delta exato frente ao Turno A.3
+
+Alterações restritas a este documento; nenhum outro arquivo tocado;
+nenhuma nova consulta ao banco.
+
+- **Bloco A4-1 — SQL exato das consultas realmente executadas
+  restaurado.** As entradas Q2, Q5, Q6, Q8, Q9, Q10, Q11 e Q12 do
+  inventário §A.2 tinham, no Turno A.3, versões semanticamente
+  alteradas (colunas extras, `ORDER BY` inexistente na execução
+  original, `WHERE`s enriquecidos, filtro por `pg_namespace`
+  incluído). Como nenhuma dessas versões novas foi efetivamente
+  executada, o A.4 restaura o **texto exato** das consultas do
+  Turno A.1 dentro dos blocos ```` ```sql ````. Q13..Q19 permanecem
+  responsáveis pelas leituras posteriores e ampliadas (por exemplo,
+  `relforcerowsecurity`, `rolbypassrls`, `permissive`) e continuam
+  sob seus próprios números. Nenhuma consulta reconstruída é
+  apresentada como executada.
+- **Bloco A4-2 — Autossuficiência de `auth.users` declarada com
+  honestidade.** §A.3.2 remove a frase "Colunas, constraints e
+  índices inalterados frente ao Turno A.1". Como o conteúdo
+  numérico exato observado (35 colunas com tipos/nullability/
+  defaults, 3 constraints, 15 índices) não está preservado
+  literalmente no histórico desta sessão, o documento declara
+  isso explicitamente e não reconstrói, resume nem inventa nomes,
+  tipos ou definições. O trigger `on_auth_user_created`, o único
+  cujo corpo textual **está** preservado (via Q14, OID 18813), é
+  reproduzido integralmente na mesma seção.
+- **Bloco A4-3 — Declaração corrigida dos corpos de Q14.** Q14 leu
+  onze funções. §A.3.4 remove qualquer afirmação genérica de que
+  todos os corpos aparecem literalmente aqui e passa a listar,
+  função por função, quais corpos estão **reproduzidos integralmente**
+  neste documento e quais permanecem apenas **descritos** por
+  metadados de assinatura (owner/security/volatilidade/search_path)
+  — sem corpo textual. Nada é reconstruído.
+- **Bloco A4-4 — E-mail da fixture T28 único por execução.** O
+  passo de criação da linha sintética em `auth.users` (§A.4)
+  deixa de usar o literal `pcp-manual-t28@example.invalid` e passa
+  a construir o e-mail com o próprio UUID gerado, via
+  `format('pcp-manual-t28-%s@example.invalid', replace(v_uid::text,'-',''))`.
+  Elimina colisão com execuções concorrentes e dependência de
+  estado residual. Toda a limpeza continua exclusivamente no
+  ROLLBACK externo único.
+
+## Delta acumulado do Turno A.3 (mantido para rastreabilidade)
 
 Alterações restritas a este documento; nenhum outro arquivo tocado;
 nenhuma nova consulta ao banco.
