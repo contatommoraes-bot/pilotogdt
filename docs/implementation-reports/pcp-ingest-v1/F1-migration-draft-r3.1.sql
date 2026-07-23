@@ -14,10 +14,8 @@
 --
 -- Todo o pacote principal está envolvido em BEGIN;...COMMIT;. Qualquer
 -- falha desfaz tudo. O ROLLBACK completo aparece EXATAMENTE UMA VEZ,
--- executável, delimitado pelos marcadores literais:
---   -- >>> BEGIN F1 ROLLBACK EXECUTABLE <<<
---   -- >>> END F1 ROLLBACK EXECUTABLE <<<
--- (consumidos por extração mecânica no T29 do Turno C).
+-- executável, delimitado pelos marcadores literais (ver §15) consumidos
+-- por extração mecânica no T29 do Turno C.
 -- =============================================================================
 
 BEGIN;
