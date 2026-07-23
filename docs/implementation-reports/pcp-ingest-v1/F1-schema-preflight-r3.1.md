@@ -714,9 +714,44 @@ OID (Q1 + Q13):
 `(uuid, text)`. A chamada canônica adotada por toda a r3.1 é
 `can_perform_action('import', <uuid>)`.
 
-Corpos completos das três RPCs legadas (via Q14 — OIDs 20006/07/08)
-permanecem exatamente iguais aos publicados no Turno A.1 §A.3.4
-(reproduzidos aqui na íntegra):
+**Reprodução dos corpos observados por Q14 (Turno A.4 — declaração
+função a função):** Q14 leu **onze** funções (auth.uid + 10
+funções `public.*`). Este documento **não** afirma que todas as
+onze definições textuais estão reproduzidas literalmente aqui.
+Estado por função:
+
+| OID | Função | Corpo reproduzido integralmente neste documento? |
+|---|---|---|
+| 16542 | `auth.uid`                              | Sim — §A.3.1. |
+| 18813 | `public.handle_new_auth_user`           | Sim — §A.3.2. |
+| 17579 | `public.gdt_set_updated_at`             | Sim — §A.3.3. |
+| 19117 | `public.fn_audit_user_profile_changes`  | Sim — §A.3.3. |
+| 20006 | `public.fn_open_import_batch`           | Sim — §A.3.4 (abaixo). |
+| 20007 | `public.fn_close_import_batch_success`  | Sim — §A.3.4 (abaixo). |
+| 20008 | `public.fn_close_import_batch_error`    | Sim — §A.3.4 (abaixo). |
+| 19145 | `public.can_perform_action`             | **Não.** Assinatura, owner, security, volatilidade e `search_path` estão em §A.3.4; corpo textual não preservado literalmente no histórico desta sessão e, portanto, não reproduzido. |
+| 19112 | `public.is_management`                  | **Não.** Idem. |
+| 19229 | `public.is_active_profile`              | **Não.** Idem. |
+| 20126 | `public.user_has_extra_permission`      | **Não.** Idem. |
+
+Nenhum corpo é reconstruído a partir de memória ou inferido a
+partir de nome/assinatura. Para as quatro funções cujo corpo não
+está reproduzido, a única propriedade normativa usada por este
+preflight é a assinatura/ownership/security tabulada acima, mais
+o comportamento externo declarado em §A.3.5 (`can_perform_action`
+retorna `true` para `role IN ('admin','gerencia','coordenacao')` e
+`status='active'` quando `_action='import'`) — invariante já
+consumida pelas RPCs legadas cujos corpos **estão** reproduzidos
+abaixo e que a chamam explicitamente. Se o Turno B / Turno C
+precisar do corpo textual dessas quatro funções, uma nova rodada
+explicitamente autorizada de introspecção read-only deverá
+reexecutar Q14 sobre os OIDs 19145/19112/19229/20126 e anexá-los
+aqui.
+
+Corpos completos das três RPCs legadas (via Q14 — OIDs 20006/07/08),
+reproduzidos integralmente:
+
+
 
 ```sql
 CREATE OR REPLACE FUNCTION public.fn_open_import_batch(
