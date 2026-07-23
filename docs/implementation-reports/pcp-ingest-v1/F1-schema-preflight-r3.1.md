@@ -147,7 +147,7 @@ nenhuma nova consulta ao banco.
 
 ---
 
-## A. Introspecção read-only (Turnos A + A.1 + A.2; A.3 sem consultas)
+## A. Introspecção read-only (Turnos A + A.1 + A.2; A.3 e A.4 sem consultas adicionais)
 
 ### A.1 Escopo, alvo e regras
 
@@ -156,7 +156,7 @@ nenhuma nova consulta ao banco.
   A / A.1) e marco inicial `2026-07-23 13:27:07.489049 UTC` para o
   Turno A.2, com Q14..Q19 imediatamente subsequentes na mesma
   sessão (horário final exato não capturado; nenhum segundo é
-  inventado). Turno A.3 sem consultas.
+  inventado). Turnos A.3 e A.4 sem consultas adicionais.
 - Ferramenta única: `supabase--read_query` (somente `SELECT`).
 - Escopo originalmente autorizado das leituras: `pg_catalog`,
   `information_schema` e funções `pg_get_*` sobre metadados. **Q19
@@ -415,8 +415,10 @@ SELECT p.oid, n.nspname, p.proname, pg_get_functiondef(p.oid) AS def
  ORDER BY n.nspname, p.proname;
 ```
 
-Corpos SQL retornados aparecem literalmente em §A.3.1, §A.3.2,
-§A.3.3 e §A.3.4. Nenhuma outra função foi lida.
+Q14 leu onze funções por OID exato. Os corpos preservados e
+reproduzidos integralmente, bem como os quatro corpos não preservados
+e representados somente por metadados, estão discriminados
+função a função em §A.3.4. Nenhum corpo ausente foi reconstruído.
 
 **Q15 — Colunas de `public.import_batches` (nome, tipo, nullability,
 default, posição):**
@@ -533,23 +535,19 @@ executada aqui**): configurar `request.jwt.claim.sub` via
 
 #### A.3.2 `auth.users` — colunas, constraints, índices, triggers
 
-Declaração honesta (Turno A.4): as leituras Q2/Q3/Q4 foram
-executadas nos Turnos A / A.1 e observaram, respectivamente, as
-colunas físicas, as constraints e os índices de `auth.users`
-(inclusive os índices únicos usados pela fixture do T28 —
-notadamente o índice único sobre `id` e o índice único sobre
-`email` mantidos pelo próprio schema `auth`, cuja existência é
-pressuposta por qualquer INSERT sintético em `auth.users`).
-**Entretanto, o conteúdo tabular completo dessas três leituras
-(nomes de coluna, tipos, `is_nullable`, `column_default`,
-definições exatas das constraints e definições exatas dos índices)
-não está preservado literalmente no histórico desta sessão** e,
-portanto, **não é reproduzido fisicamente aqui**. Nada é
-reconstruído, resumido como se fosse literal, ou inventado. Se o
-Turno B / Turno C precisar desses valores em forma tabular, uma
-nova rodada explicitamente autorizada de introspecção read-only
-deverá reexecutar Q2/Q3/Q4 e anexar as tabelas aqui — nenhuma
-outra fonte é aceita.
+As consultas Q2/Q3/Q4 foram executadas e inspecionaram as colunas,
+constraints e índices de `auth.users`. Entretanto, os resultados
+tabulares completos dessas consultas não estão preservados
+literalmente nesta sessão. Por isso, este documento não afirma
+nomes, quantidades ou definições específicas de constraints e
+índices além do que esteja fisicamente reproduzido e suportado por
+outra evidência preservada. A fixture do T28 utiliza e-mail
+derivado de UUID para reduzir risco de colisão, sem assumir uma
+constraint ou índice único sobre `email`. Se o Turno B / Turno C
+precisar desses valores em forma tabular, uma nova rodada
+explicitamente autorizada de introspecção read-only deverá
+reexecutar Q2/Q3/Q4 e anexar as tabelas aqui — nenhuma outra fonte
+é aceita.
 
 O único elemento estrutural de `auth.users` reproduzido
 integralmente neste documento é o **trigger não interno**
@@ -1664,7 +1662,16 @@ ao pacote F1-DOC.
 | A4-3 | Declaração dos corpos de Q14 (§A.3.4) | Afirmação genérica de que "todos" os corpos observados por Q14 apareciam neste documento. | Nova tabela função-a-função: os corpos de `auth.uid`, `handle_new_auth_user`, `gdt_set_updated_at`, `fn_audit_user_profile_changes`, `fn_open_import_batch`, `fn_close_import_batch_success` e `fn_close_import_batch_error` estão reproduzidos integralmente. Para `can_perform_action`, `is_management`, `is_active_profile` e `user_has_extra_permission`, apenas assinatura/owner/security/`search_path` estão registrados — os corpos textuais não estão preservados e, portanto, não são reproduzidos, resumidos como se fossem literais nem inventados. |
 | A4-4 | E-mail da fixture T28 (§A.4 passo 6) | Literal fixo `pcp-manual-t28@example.invalid` (colide com execução concorrente / estado residual). | Derivado do UUID gerado: `format('pcp-manual-t28-%s@example.invalid', replace(v_uid::text,'-',''))`. Restante da sequência T28 do A.3 preservado (identidade postgres fail-fast, GUC antes do UPDATE, UPDATE como postgres, dois eventos de auditoria, `SET LOCAL ROLE authenticated`, dois batches sem savepoints, `SET CONSTRAINTS ALL IMMEDIATE`, `FOUND` + `IS DISTINCT FROM`, `actor_kind='user'`, `origin IS NULL`, `pcp_attempt_id IS NULL`, ROLLBACK externo único). |
 
+### E.2 Inventário de alterações frente ao Turno A.4 (Turno A.4.1)
+
+| # | Ponto | Antes (Turno A.4) | Agora (Turno A.4.1) |
+|---|---|---|---|
+| A41-1 | Frase residual sobre Q14 (§A.2) | "Corpos SQL retornados aparecem literalmente em §A.3.1, §A.3.2, §A.3.3 e §A.3.4. Nenhuma outra função foi lida." — contradizia a tabela função-a-função da §A.3.4. | Frase removida. Substituída por: "Q14 leu onze funções por OID exato. Os corpos preservados e reproduzidos integralmente, bem como os quatro corpos não preservados e representados somente por metadados, estão discriminados função a função em §A.3.4. Nenhum corpo ausente foi reconstruído." A tabela função-a-função da §A.3.4 permanece inalterada. |
+| A41-2 | Suposição sobre índices de `auth.users` (§A.3.2) | Parágrafo afirmava a existência de "índice único sobre `id`" e "índice único sobre `email`" como "pressupostos por qualquer INSERT sintético". | Trecho removido. §A.3.2 declara agora que Q2/Q3/Q4 foram executadas mas seus resultados tabulares completos não estão preservados nesta sessão; o documento não afirma nomes/quantidades/definições de constraints ou índices sem evidência preservada. Fixture do T28 usa e-mail derivado de UUID para reduzir risco de colisão sem assumir constraint/índice único sobre `email`. Trigger `on_auth_user_created`, corpo de `handle_new_auth_user`, e-mail derivado de UUID e sequência T28 preservados. |
+| A41-3 | Cabeçalhos que mencionavam "A.3 sem consultas" | Título §A e nota da §A.1 diziam apenas "A.3 sem consultas" / "Turno A.3 sem consultas". | Atualizados sem mudança técnica para "A.3 e A.4 sem consultas adicionais" / "Turnos A.3 e A.4 sem consultas adicionais". Inventário Q0..Q19 inalterado. |
+
 ---
+
 
 ## F. Confirmação de zero mutação e escopo (Turnos A / A.1 / A.2 / A.3 / A.4)
 
