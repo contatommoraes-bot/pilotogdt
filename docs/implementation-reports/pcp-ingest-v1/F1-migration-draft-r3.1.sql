@@ -282,15 +282,13 @@ CREATE TABLE public.pcp_ingestion_attempts (
     (integrity_cause IS NOT NULL AND integrity_facts IS NOT NULL
       AND integrity_detected_at IS NOT NULL)
   ),
-  -- Item 4 (B.1): integrity_cause enum não permite valor vazio; esta
-  -- constraint documenta a invariante explicitamente para inspeção
-  -- estática ("nenhuma string vazia ou desconhecida chega ao enum").
+  -- Item 4 (B.2): constraint apenas garante que o cast enum jamais
+  -- represente string vazia. A whitelist de valores textuais é
+  -- validada em pcp_finalize antes do cast; aqui apenas defendemos
+  -- a coluna contra valores degenerados sem duplicar o enum.
   CONSTRAINT pcp_attempts_integrity_cause_nonempty_chk CHECK (
     integrity_cause IS NULL
-    OR integrity_cause IN (
-      'sha_mismatch','size_mismatch','object_missing',
-      'object_path_conflict','unknown'
-    )
+    OR integrity_cause::text <> ''
   ),
   CONSTRAINT pcp_attempts_integrity_terminal_chk CHECK (
     integrity_cause IS NULL
@@ -1336,7 +1334,18 @@ BEGIN
 
   -- ===================================================================
   -- Ramo NOVO: abertura de batch.
+  -- Item 5 (B.2): antes de qualquer lookup/INSERT, aplicar as mesmas
+  -- invariantes de vínculo/estado usadas no replay.
   -- ===================================================================
+  IF v_ing.current_attempt_id IS DISTINCT FROM v_att.id THEN
+    RAISE EXCEPTION 'invalid_state' USING ERRCODE='P0001',
+      DETAIL='ingestion_current_attempt_moved';
+  END IF;
+  IF v_ing.status <> 'active' THEN
+    RAISE EXCEPTION 'invalid_state' USING ERRCODE='P0001',
+      DETAIL = format('ingestion_status=%s', v_ing.status);
+  END IF;
+
   IF v_att.state <> 'uploaded' THEN
     RAISE EXCEPTION 'invalid_state' USING ERRCODE='P0001',
       DETAIL = format('expected=uploaded actual=%s', v_att.state);
@@ -1427,7 +1436,8 @@ AS $$
 DECLARE
   v_att        public.pcp_ingestion_attempts%ROWTYPE;
   v_ing        public.pcp_ingestions%ROWTYPE;
-  v_hash       bytea;
+  v_processing_hash   bytea;
+  v_finalization_hash bytea;
   v_counters   jsonb;
   v_facts      jsonb;
   v_cause_txt  text;
@@ -1446,7 +1456,15 @@ BEGIN
     RAISE EXCEPTION 'finalize_arg_invalid' USING ERRCODE='P0001';
   END IF;
 
-  IF _result NOT IN ('succeeded','failed_retryable','failed_terminal') THEN
+  -- Item 2 (B.2): _result NULL é rejeitado explicitamente antes de
+  -- qualquer digest/cast/UPDATE ou constraint.
+  IF _result IS NULL
+     OR _result NOT IN (
+       'succeeded',
+       'failed_retryable',
+       'failed_terminal'
+     )
+  THEN
     RAISE EXCEPTION 'invalid_result' USING ERRCODE='P0001';
   END IF;
 
@@ -1469,22 +1487,9 @@ BEGIN
       DETAIL='terminal';
   END IF;
 
-  IF (_integrity_cause IS NULL) <> (_integrity_facts IS NULL) THEN
-    RAISE EXCEPTION 'integrity_pair_invalid' USING ERRCODE='P0001';
-  END IF;
-  IF _integrity_cause IS NOT NULL AND _result <> 'failed_terminal' THEN
-    RAISE EXCEPTION 'integrity_requires_terminal' USING ERRCODE='P0001';
-  END IF;
-  IF _integrity_cause IS NOT NULL
-     AND _error_code <> 'content_integrity_conflict' THEN
-    RAISE EXCEPTION 'integrity_requires_content_conflict' USING ERRCODE='P0001';
-  END IF;
-  IF _error_code = 'content_integrity_conflict'
-     AND (_integrity_cause IS NULL OR _integrity_facts IS NULL) THEN
-    RAISE EXCEPTION 'content_conflict_requires_cause' USING ERRCODE='P0001';
-  END IF;
-
-  -- Item 4 (B.1): normalização textual ANTES do cast.
+  -- Item 1 (B.2): normalização textual de integrity_cause ANTES das
+  -- regras de par/terminal/conflict/cause. As regras subsequentes
+  -- consomem v_cause_txt, nunca o input bruto _integrity_cause.
   IF _integrity_cause IS NULL THEN
     v_cause_txt := NULL;
     v_cause     := NULL;
@@ -1502,6 +1507,22 @@ BEGIN
     v_cause := v_cause_txt::public.pcp_integrity_cause;
   END IF;
 
+  -- Regras de par/terminal/conflict/cause aplicadas SOBRE v_cause_txt.
+  IF (v_cause_txt IS NULL) <> (_integrity_facts IS NULL) THEN
+    RAISE EXCEPTION 'integrity_pair_invalid' USING ERRCODE='P0001';
+  END IF;
+  IF v_cause_txt IS NOT NULL AND _result <> 'failed_terminal' THEN
+    RAISE EXCEPTION 'integrity_requires_terminal' USING ERRCODE='P0001';
+  END IF;
+  IF v_cause_txt IS NOT NULL
+     AND _error_code <> 'content_integrity_conflict' THEN
+    RAISE EXCEPTION 'integrity_requires_content_conflict' USING ERRCODE='P0001';
+  END IF;
+  IF _error_code = 'content_integrity_conflict'
+     AND (v_cause_txt IS NULL OR _integrity_facts IS NULL) THEN
+    RAISE EXCEPTION 'content_conflict_requires_cause' USING ERRCODE='P0001';
+  END IF;
+
   v_counters := public.pcp_normalize_counters(coalesce(_counters, '{}'::jsonb),
                                               _result);
   v_facts    := public.pcp_normalize_integrity_facts(_integrity_facts);
@@ -1517,8 +1538,15 @@ BEGIN
     RAISE EXCEPTION 'attempt_not_found' USING ERRCODE='P0001';
   END IF;
 
-  v_hash := public.pcp_hash_token('processing-lease:v1',
-                                  _processing_lease_token);
+  -- Item 3 (B.2): domínios distintos processing-lease:v1 e
+  -- finalization-lease:v1 derivam hashes independentes a partir do
+  -- mesmo token bruto. O hash de finalização é o que persiste em
+  -- finalization_lease_token_hash e o que é comparado no replay
+  -- terminal; o de processing valida o lease ativo desta chamada.
+  v_processing_hash   := public.pcp_hash_token('processing-lease:v1',
+                                               _processing_lease_token);
+  v_finalization_hash := public.pcp_hash_token('finalization-lease:v1',
+                                               _processing_lease_token);
 
   IF v_att.state IN ('succeeded','failed_retryable','failed_terminal',
                      'expired','orphaned') THEN
@@ -1526,7 +1554,7 @@ BEGIN
       RAISE EXCEPTION 'idempotent_conflict' USING ERRCODE='P0001',
         DETAIL='no_prior_finalization';
     END IF;
-    IF NOT public.pcp_bytea_eq_ct(v_hash, v_att.finalization_lease_token_hash)
+    IF NOT public.pcp_bytea_eq_ct(v_finalization_hash, v_att.finalization_lease_token_hash)
        OR v_att.finalization_lease_version IS DISTINCT FROM _processing_lease_version
        OR v_att.finalization_lease_holder  IS DISTINCT FROM _processing_lease_holder
        OR v_att.finalization_result        IS DISTINCT FROM _result
@@ -1550,7 +1578,7 @@ BEGIN
   IF v_att.processing_lease_version IS DISTINCT FROM _processing_lease_version THEN
     RAISE EXCEPTION 'lease_superseded' USING ERRCODE='P0001';
   END IF;
-  IF NOT public.pcp_bytea_eq_ct(v_hash, v_att.processing_lease_token_hash) THEN
+  IF NOT public.pcp_bytea_eq_ct(v_processing_hash, v_att.processing_lease_token_hash) THEN
     RAISE EXCEPTION 'lease_invalid' USING ERRCODE='P0001',
       DETAIL='token';
   END IF;
@@ -1619,7 +1647,7 @@ BEGIN
 
   UPDATE public.pcp_ingestion_attempts
      SET state = v_state,
-         finalization_lease_token_hash = v_att.processing_lease_token_hash,
+         finalization_lease_token_hash = v_finalization_hash,
          finalization_lease_version    = v_att.processing_lease_version,
          finalization_lease_holder     = v_att.processing_lease_holder,
          finalization_payload_digest   = v_digest,
@@ -1781,7 +1809,12 @@ BEGIN;
     END IF;
   END $do$;
   DO $do$ BEGIN
-    IF current_setting('server_version_num')::int >= 160000 THEN
+    -- Item 6 (B.2): MAINTAIN é privilégio de tabela a partir do
+    -- PostgreSQL 17 (server_version_num >= 170000). A ACL observada
+    -- da baseline contém o aclitem 'm'; o rollback só restaura este
+    -- grant em ambientes compatíveis, mantendo a paridade da baseline
+    -- sem alterar a ACL efetiva em versões anteriores.
+    IF current_setting('server_version_num')::int >= 170000 THEN
       EXECUTE 'GRANT MAINTAIN ON public.import_batches TO anon, authenticated, service_role';
     END IF;
   END $do$;
