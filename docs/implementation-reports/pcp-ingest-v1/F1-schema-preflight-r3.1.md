@@ -1512,7 +1512,7 @@ NULL`, sem qualquer UUID fictício em `auth.users`.
 
 ---
 
-## D. O que o Turno A.2 **não** determinou (fica para B/C)
+## D. O que este preflight **não** determina (fica para B/C)
 
 - Delta de segurança das triggers das novas funções `pcp_*` (Turno B).
 - Replay de `pcp_open_import_batch_system` com lease vigente
@@ -1528,42 +1528,44 @@ ao pacote F1-DOC.
 
 ---
 
-## E. Inventário de alterações frente ao Turno A.1
+## E. Inventário de alterações frente ao Turno A.2
 
-| # | Ponto | Antes (Turno A.1) | Agora (Turno A.2) |
+| # | Ponto | Antes (Turno A.2) | Agora (Turno A.3) |
 |---|---|---|---|
-| 1 | Q7 | Filtrava por `(nspname, proname)`; consulta auxiliar de OID não numerada. | **Q7 retirada.** Introduzidas **Q13** (OIDs + owner/prosecdef/provolatile/proconfig de `handle_new_auth_user`, `fn_audit_user_profile_changes`, `gdt_set_updated_at`) e **Q14** (`pg_get_functiondef` com `WHERE p.oid IN (...)` consumindo OIDs exatos). |
-| 2 | Cobertura de `handle_new_auth_user`, `fn_audit_user_profile_changes`, `gdt_set_updated_at` | Corpos publicados; owner/prosecdef/provolatile/proconfig ausentes. | Tabela em §A.2/Q13 e §C.6 registra os quatro atributos para os três OIDs. |
-| 3 | Inventário de consultas | Ausência de Q13/Q14/Q15/Q16/Q17/Q18/Q19. Consulta auxiliar de OID não numerada. | §A.2 lista Q0..Q19 com SQL literal (Q7 marcada como retirada). |
-| 4 | Ordem da fixture T28 | Sequência contraditória e ambígua sobre quando trocar de role e quando setar o GUC. | §A.4 fixa **uma** ordem: setup como `postgres` → GUC → UPDATE ainda como `postgres` → asserção → `SET LOCAL ROLE authenticated` → asserção → RPCs → `SET CONSTRAINTS ALL IMMEDIATE` → asserções finais → `RESET ROLE` → ROLLBACK externo único. |
-| 5 | UPDATE do perfil como authenticated | Permitido implicitamente | Proibido explicitamente (perfil nasce supervisor/pending e não pode se auto-promover); o UPDATE roda como `postgres`. |
-| 6 | Fail-fast do trigger | Ausente | Adicionado (passo 5 de §A.4): exige exatamente 1 linha em `user_profiles` para o `auth_user_id` sintético. |
-| 7 | Savepoints | Duas RPCs de fechamento eram invocadas dentro de `SAVEPOINT` A/B com `ROLLBACK TO` antes das asserções (ordem contraditória). | §A.4 remove todos os savepoints; abre batch A + fecha success, abre batch B + fecha error, faz `SET CONSTRAINTS ALL IMMEDIATE`, assertua e faz apenas o ROLLBACK externo final. |
-| 8 | Fonte de dados usada pelo T28 | Criava `data_sources.code='connect-t28'`. | Remove essa criação. Usa a fonte real `code='connect'` (Q19: `count = 1`). Fail-fast se não existir ou for ambígua. |
-| 9 | Autossuficiência de §C.1 | Dizia "idêntico ao observado na r3". | §C.1 traz colunas (Q15), constraints (Q16), policy com `cmd/roles/USING/WITH CHECK` (Q18), owner, `relrowsecurity`, `relforcerowsecurity`, `rolbypassrls` do owner e `relacl` (Q17). |
-| 10 | `relforcerowsecurity` | Não consultado. | Consultado em Q17 (`false`) e usado em §A.3.6 / §C.1 para justificar que o owner bypassa RLS. |
-| 11 | Quinto arquivo | Anunciava cópia do script canônico para `tools/pcp_manifest_hash.py`. | Removido. Script vive **exclusivamente** em §B (e será reproduzido no manifesto do Turno C). Entrega r3.1 permanece com **quatro** arquivos. |
-| 12 | Data/hora UTC | Apenas Turno A/A.1. | Adiciona janela Turno A.2 (`2026-07-23 13:27:07 UTC`, Q13). |
+| 1 | SQL literal de Q2..Q6 e Q8..Q12 | Apenas títulos + nota "SQL literal preservado do Turno A.1". | SQL físico dentro de blocos ```` ```sql ```` neste próprio arquivo (§A.2). Q7 permanece retirada; Q13..Q19 inalteradas. |
+| 2 | Asserções finais do T28 (batches A/B) | `SELECT INTO r` sem checar `FOUND`; comparação com `<>` em colunas nullable (`imported_by`, `error_message`); batch A não verificava `error_message` nem `actor_kind/origin/attempt`. | Cada `SELECT INTO` valida `FOUND`; um `count(*)` fail-fast por batch; comparações com `IS DISTINCT FROM` em todas as colunas nullable; batch A e B validam `status, imported_by, actor_kind='user', origin IS NULL, pcp_attempt_id IS NULL`; batch B adiciona `error_message='erro-fixture'`. |
+| 3 | Feature-guard de `actor_kind`, `origin`, `pcp_attempt_id` | Comentário previa pular a checagem via `to_regclass` + `information_schema`. | Removido. T28 é pós-migration: as três colunas existem obrigatoriamente. Passo 5 de §A.4 executa guardrail estrutural que falha explicitamente se qualquer uma faltar. |
+| 4 | Identidade do harness | "RESET ROLE garante identidade postgres" (afirmação sem asserção). | Bloco `$ident$` (novo passo 3 de §A.4) valida `current_user = 'postgres' AND session_user = 'postgres'` com `IS DISTINCT FROM` e `RAISE EXCEPTION`. Caso o harness oficial venha a usar outra role equivalente, a role real deverá ser registrada e validada pelo mesmo fail-fast — nada é assumido. |
+| 5 | Auditoria do UPDATE do perfil | Único `EXISTS action IN ('profile_role_changed','profile_status_changed')`, aceitando apenas um dos dois eventos. | Dois `EXISTS` independentes — um para `profile_role_changed`, outro para `profile_status_changed` — cada um checando `actor_user_id = v_uid`, `actor_profile_id = v_pid`, `target_user_profile_id = v_pid`. O `v_pid` é capturado no passo 7 com `FOUND`. |
+| 6 | Registro temporal do Turno A.2 | Intervalo `13:27:07..13:27:XX UTC` (segundo final não capturado, mas exibido como se fosse conhecido). | Marco inicial exato `2026-07-23 13:27:07.489049 UTC` (Q13). Declaração explícita de que Q14..Q19 rodaram imediatamente em sequência e que o horário final exato **não foi capturado**. Nenhum segundo é inventado. Todas as ocorrências de `13:27:XX` removidas do texto. |
+| 7 | Escopo da Q19 | Descrita como "metadado", com "nenhuma linha de negócio foi lida". | Registrado transparentemente como leitura agregada sobre tabela de negócio (`public.data_sources`) que excedeu o escopo originalmente autorizado (catálogos / `information_schema` / `pg_get_*`). Somente o valor `1` retornou; nenhum dado de linha; nenhuma nova leitura de negócio depois disso; Q19 não é repetida no A.3. |
 
 ---
 
-## F. Confirmação de zero mutação (Turno A.2)
+## F. Confirmação de zero mutação e escopo (Turnos A / A.1 / A.2 / A.3)
 
 - Nenhum `INSERT/UPDATE/DELETE/MERGE/TRUNCATE/CREATE/ALTER/DROP/
   GRANT/REVOKE` foi executado em nenhuma janela.
 - Nenhuma RPC ou função user-defined foi invocada
   (`pg_get_functiondef` apenas lê a definição SQL).
-- Nenhuma linha de negócio foi lida. A única leitura sobre
-  `public.data_sources` foi `SELECT count(*) … WHERE code='connect'
-  AND active=true` (metadado quantitativo).
+- Escopo autorizado das leituras (`pg_catalog`, `information_schema`,
+  `pg_get_*`) **foi excedido em Q19**, que leu agregadamente
+  `public.data_sources` (`SELECT count(*) … WHERE code='connect'
+  AND active=true`). Somente o valor `1` foi retornado; nenhum
+  ID, texto, e-mail, chave, secret ou dado pessoal foi consultado.
+  Nenhuma mutação. Nenhuma nova leitura de negócio depois de Q19.
+  Q19 **não é repetida** no A.3.
 - Nenhum secret, token ou credencial foi consultado.
 - Nenhum arquivo em `src/`, `supabase/migrations/`, workflows,
   Edge Functions ou `tools/` foi criado ou alterado.
 - Nenhum acesso ao PROJ-EXT.
 - Migration não alterada. Testes não criados. Manifesto não
-  criado. `tools/pcp_manifest_hash.py` não criado.
+  criado. `tools/pcp_manifest_hash.py` não criado. Quinto arquivo
+  não criado.
+- Turno A.3: **nenhuma consulta adicional ao banco**. Alteração
+  puramente textual sobre este próprio documento.
 - **Turno B NÃO foi iniciado.**
 - **F1-EXEC permanece NÃO AUTORIZADA.**
 
-Fim do Turno A.2. Aguardando autorização explícita para iniciar o
+Fim do Turno A.3. Aguardando autorização explícita para iniciar o
 Turno B.
