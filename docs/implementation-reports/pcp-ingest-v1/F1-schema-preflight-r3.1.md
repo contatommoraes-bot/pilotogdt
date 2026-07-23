@@ -533,9 +533,29 @@ executada aqui**): configurar `request.jwt.claim.sub` via
 
 #### A.3.2 `auth.users` — colunas, constraints, índices, triggers
 
-(Colunas, constraints e índices inalterados frente ao Turno A.1
-§A.3.2 — leitura vinda de Q2/Q3/Q4; a estrutura sintática é
-estável e nenhuma nova consulta foi necessária.)
+Declaração honesta (Turno A.4): as leituras Q2/Q3/Q4 foram
+executadas nos Turnos A / A.1 e observaram, respectivamente, as
+colunas físicas, as constraints e os índices de `auth.users`
+(inclusive os índices únicos usados pela fixture do T28 —
+notadamente o índice único sobre `id` e o índice único sobre
+`email` mantidos pelo próprio schema `auth`, cuja existência é
+pressuposta por qualquer INSERT sintético em `auth.users`).
+**Entretanto, o conteúdo tabular completo dessas três leituras
+(nomes de coluna, tipos, `is_nullable`, `column_default`,
+definições exatas das constraints e definições exatas dos índices)
+não está preservado literalmente no histórico desta sessão** e,
+portanto, **não é reproduzido fisicamente aqui**. Nada é
+reconstruído, resumido como se fosse literal, ou inventado. Se o
+Turno B / Turno C precisar desses valores em forma tabular, uma
+nova rodada explicitamente autorizada de introspecção read-only
+deverá reexecutar Q2/Q3/Q4 e anexar as tabelas aqui — nenhuma
+outra fonte é aceita.
+
+O único elemento estrutural de `auth.users` reproduzido
+integralmente neste documento é o **trigger não interno**
+observado por Q5, cujo corpo de função foi lido por Q14 (OID
+18813) e está preservado abaixo.
+
 
 Trigger não interno em `auth.users` (Q5):
 
