@@ -1647,7 +1647,7 @@ BEGIN
 
   UPDATE public.pcp_ingestion_attempts
      SET state = v_state,
-         finalization_lease_token_hash = v_att.processing_lease_token_hash,
+         finalization_lease_token_hash = v_finalization_hash,
          finalization_lease_version    = v_att.processing_lease_version,
          finalization_lease_holder     = v_att.processing_lease_holder,
          finalization_payload_digest   = v_digest,
