@@ -1337,8 +1337,8 @@ BEGIN
 END
 $t27$;
 
-
 -- =====================================================================
+
 -- T28: FIXTURE HUMANA NORMATIVA — baseline C.1.a.4 / preflight A.4.1
 -- Sequência normativa executável (transação externa única, sem SAVEPOINT).
 -- =====================================================================
