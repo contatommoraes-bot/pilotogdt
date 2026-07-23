@@ -1,31 +1,36 @@
 # F1 SQL Review Manifest — r3.1
 
-Status: **RASCUNHO DOCUMENTAL — CORREÇÃO C.1.a.1 APLICADA**. Somente este
-manifesto foi alterado nesta fatia. Nenhum SQL executado. Nenhum arquivo
-de produção alterado. **F1-EXEC permanece NÃO AUTORIZADA.**
+Status: **RASCUNHO DOCUMENTAL — CORREÇÃO C.1.a.3 APLICADA**. Somente
+este manifesto foi alterado nesta fatia. Nenhum SQL executado. Nenhum
+arquivo de produção alterado. **F1-EXEC permanece NÃO AUTORIZADA.**
 
-### AVISO C.1.a.1 — Retratação parcial das §§7, 8, 10 e 15
+### Estágio documental — C.1.a.3
 
-As afirmações abaixo, presentes nas seções antigas §7, §8, §10 e §15,
+- **C.1.a.1** e **C.1.a.2** são **históricos**.
+- **C.1.a.3** é a **revisão corrente** deste manifesto (correção
+  cirúrgica final da baseline mecânica congelada).
+- **C.1.b**, **C.1.c** e **C.1.d** **não começaram**.
+- `F1-test-plan-r3.1.sql` permanece **NÃO APROVADO**.
+- **F1-EXEC permanece NÃO AUTORIZADA.**
+
+As afirmações abaixo, presentes nas antigas seções §7, §8, §10 e §15,
 ficam **explicitamente NÃO APROVADAS** e são substituídas apenas pelos
 fatos registrados no APÊNDICE C.1.a — BASELINE MECÂNICA CONGELADA
 (final deste arquivo):
 
 - "T1..T60 têm cobertura válida" — **NÃO APROVADO**. O test plan
   (`F1-test-plan-r3.1.sql`) permanece no estado anterior **NÃO
-  APROVADO** desde a auditoria do C.1.a; nenhuma alteração foi feita
-  nele nesta fatia.
+  APROVADO**; nenhuma alteração foi feita nele nesta fatia.
 - "T29 já está correto / rollback extraído mecanicamente" — **NÃO
   APROVADO**. Nenhuma re-extração ocorreu nesta fatia; apenas
   metadados mecânicos do bloco entre marcadores foram registrados
   no apêndice (§ap-7).
 - "Nenhum ponto aberto identificado" — **NÃO APROVADO**. C.1.b,
   C.1.c e C.1.d ainda **não começaram**.
-- "Exatamente dois arquivos foram criados/alterados nesta fatia" —
-  **NÃO APROVADO** para esta fatia C.1.a.1. **Somente este manifesto
-  foi alterado** em C.1.a.1.
+- "Exatamente dois arquivos foram alterados nesta fatia" — **NÃO
+  APROVADO** para C.1.a.3. **Somente este manifesto foi alterado.**
 - "Turno C entregue" (§15) — **NÃO APROVADO**. Turno C permanece em
-  andamento; C.1.a foi auditado e reprovado; C.1.a.1 apenas
+  andamento; C.1.a foi auditado e reprovado; C.1.a.3 apenas
   documental.
 
 
@@ -59,13 +64,13 @@ Métricas complementares (fora da tabela normativa, apenas informativas):
 - Test Plan: 64.981 bytes, 1.371 linhas.
 - Manifesto: bytes e linhas variam a cada revisão; ver §14.
 
-## 3–8, 15 — HISTÓRICO NÃO NORMATIVO (opção B, C.1.a.2)
+## 3–8, 15 — HISTÓRICO NÃO NORMATIVO (opção B, C.1.a.2, reiterado em C.1.a.3)
 
 Todo o conteúdo das antigas seções §3, §4, §5, §6, §7, §8 e §15
 deste manifesto fica **explicitamente marcado como HISTÓRICO NÃO
 NORMATIVO** e é integralmente substituído pelo **APÊNDICE C.1.a
 — BASELINE MECÂNICA CONGELADA** (final deste arquivo), conforme
-atualizado no sub-turno **C.1.a.2**. Onde houver conflito entre
+atualizado no sub-turno **C.1.a.3**. Onde houver conflito entre
 qualquer afirmação anterior e o apêndice, prevalece o apêndice.
 Este manifesto passa a possuir **uma única baseline normativa**:
 o apêndice.
@@ -89,12 +94,12 @@ o apêndice.
   NORMATIVO. Turno C permanece em andamento; C.1.b/c/d não
   começaram; test plan não aprovado.
 
-As seções §9 (Riscos residuais), §10 (Zero execução), §11
-(Verificação de hashes), §13 (Script canônico) e §14 (Entrega)
+As seções §9 (Riscos residuais / pontos abertos), §10 (Zero execução),
+§11 (Verificação de hashes), §13 (Script canônico) e §14 (Entrega)
 permanecem operacionais e continuam válidas — não são declarações
 de baseline mecânica.
 
-## 9. Riscos residuais
+## 9. Riscos residuais e pontos abertos
 
 - T29 é um plano de execução: o F1-EXEC futuro deve rodar em
   ambiente `local`|`homolog` (harness aborta caso contrário).
@@ -103,7 +108,14 @@ de baseline mecânica.
 - Gate `MAINTAIN` só restaura o grant em PostgreSQL ≥ 17; em
   versões anteriores a paridade da baseline é mantida sem alterar
   ACL efetiva.
-- Nenhum ponto aberto adicional identificado nesta fatia.
+
+**Pontos abertos (não fechados por C.1.a.3):**
+
+- Aprovação do próprio C.1.a (C.1.a.3 pendente de auditoria).
+- C.1.b — reescrita do `F1-test-plan-r3.1.sql`.
+- C.1.c — verificação cruzada test plan ↔ baseline.
+- C.1.d — encerramento formal do Turno C.
+- Auditoria final do Turno C.
 
 ## 10. Confirmação de zero execução / zero mutação
 
@@ -111,10 +123,10 @@ de baseline mecânica.
   contra PROJ-GDT ou PROJ-EXT.
 - Nenhum arquivo em `src/`, `supabase/migrations/`, workflows, Edge
   Functions, `tools/` ou robôs foi criado ou alterado.
-- Exatamente dois arquivos foram criados/alterados nesta fatia:
-  `F1-test-plan-r3.1.sql` e este manifesto.
-- `F1-schema-preflight-r3.1.md` e `F1-migration-draft-r3.1.sql`
-  permanecem byte a byte inalterados.
+- **Somente `F1-sql-review-manifest-r3.1.md` foi alterado nesta fatia
+  C.1.a.3.**
+- `F1-schema-preflight-r3.1.md`, `F1-migration-draft-r3.1.sql` e
+  `F1-test-plan-r3.1.sql` permanecem byte a byte inalterados.
 - F1-EXEC permanece **NÃO AUTORIZADA**.
 
 ## 11. Verificação de hashes (execução manual)
@@ -130,10 +142,10 @@ sha256sum \
 ## 13. normalized_self_sha256 — script canônico
 
 Script transcrito **verbatim** do preflight A.4.1
-(`F1-schema-preflight-r3.1.md` §B, linhas 1289–1314). Reproduzir
-localmente por heredoc/comando efêmero em qualquer caminho volátil
-(ex.: `/tmp/hash.py`). **Nenhum arquivo `tools/pcp_manifest_hash.py`
-é criado.**
+(`F1-schema-preflight-r3.1.md`, **linhas 1271..1315 do preflight,
+fences inclusive**). Reproduzir localmente por heredoc/comando
+efêmero em qualquer caminho volátil (ex.: `/tmp/hash.py`).
+**Nenhum arquivo `tools/pcp_manifest_hash.py` é criado.**
 
 ```python
 # Uso: python3 <script> <caminho-do-manifesto.md>
@@ -200,7 +212,7 @@ do arquivo:
 
 ---
 
-## APÊNDICE C.1.a — BASELINE MECÂNICA CONGELADA (atualizado em C.1.a.2)
+## APÊNDICE C.1.a — BASELINE MECÂNICA CONGELADA (atualizado em C.1.a.3)
 
 Este apêndice é a **única baseline normativa** deste manifesto. Todos
 os fatos abaixo foram extraídos mecanicamente de
@@ -209,7 +221,7 @@ os fatos abaixo foram extraídos mecanicamente de
 1832 linhas) e de `F1-schema-preflight-r3.1.md` (SHA-256
 `8323560c101de1749da00b360757f0a5df7bca0a6af0d865a66a4b98bc7af0f2`,
 1705 linhas). Nenhum SQL foi executado. Somente este manifesto foi
-alterado no sub-turno C.1.a.2.
+alterado no sub-turno C.1.a.3.
 
 **Convenções e privilégios exatos:**
 - Owner de todas as 18 funções F1 é `postgres`.
@@ -320,6 +332,11 @@ Constraints/índices declarados:
 - `pcp_ingestions_current_attempt_fk` — FK `(current_attempt_id) REFERENCES pcp_ingestion_attempts(id)` DEFERRABLE INITIALLY DEFERRED. **O DDL não declara ON DELETE**; comportamento padrão = **NO ACTION**.
 - `pcp_ingestions_succeeded_attempt_fk` — FK idem para `succeeded_attempt_id`; **sem ON DELETE explícito** (default NO ACTION).
 
+**Somente estas duas FKs circulares** (`pcp_ingestions_current_attempt_fk`
+e `pcp_ingestions_succeeded_attempt_fk`) **não possuem `ON DELETE`
+explícito** e, portanto, usam **NO ACTION**. As demais FKs (ver ap-3.2 e
+ap-3.3) declaram `ON DELETE RESTRICT`.
+
 #### ap-3.2 `public.pcp_ingestion_attempts` (linhas B.2 192–355)
 
 | Coluna | Tipo | Nullable | Default |
@@ -372,9 +389,10 @@ Constraints/índices declarados:
 Constraints inline **sem nome literal no DDL**:
 - PRIMARY KEY (id).
 - CHECK (`attempt_number >= 1`).
+- **CHECK (`reservation_token_version >= 1`).**
 - CHECK inline em `finalization_result IN ('succeeded','failed_retryable','failed_terminal')`.
-- FK `(ingestion_id) REFERENCES pcp_ingestions(id)` — DDL sem ON DELETE explícito ⇒ **NO ACTION**.
-- FK `(import_batch_id) REFERENCES import_batches(id)` — DDL sem ON DELETE explícito ⇒ **NO ACTION**.
+- FK `(ingestion_id) REFERENCES pcp_ingestions(id) ON DELETE RESTRICT`.
+- FK `(import_batch_id) REFERENCES import_batches(id) ON DELETE RESTRICT`.
 
 Constraints **com nome literal no DDL** (linhas B.2 250–337):
 - `pcp_attempts_lease_pair_consistency` — CHECK par processing_lease_*.
@@ -403,7 +421,7 @@ CONSTRAINT TRIGGERs deferíveis (TR1..TR4 em ap-1.2):
 - `imported_by` → NULLABLE (`DROP NOT NULL`).
 - `actor_kind text NOT NULL DEFAULT 'user'`, CHECK inline `actor_kind IN ('user','system')` (sem nome literal).
 - `origin text NULL`.
-- `pcp_attempt_id uuid NULL` — FK `REFERENCES pcp_ingestion_attempts(id)`; **DDL sem ON DELETE explícito** ⇒ NO ACTION.
+- `pcp_attempt_id uuid NULL` — FK `REFERENCES pcp_ingestion_attempts(id) ON DELETE RESTRICT`.
 - `import_batches_actor_shape_chk` — CHECK nome literal.
 - `import_batches_pcp_attempt_uk` — UNIQUE **parcial** (`pcp_attempt_id`) WHERE `pcp_attempt_id IS NOT NULL`.
 - Policy reescrita: `import_batches_select_own_or_mgmt` (SELECT, `authenticated`, USING `public.is_management(auth.uid()) OR (actor_kind='user' AND imported_by = auth.uid())`).
@@ -444,41 +462,50 @@ CONSTRAINT TRIGGERs deferíveis (TR1..TR4 em ap-1.2):
   `imported_by IS NULL` diferente de zero após limpeza sistêmica.
 
 Observações de códigos que **NÃO EXISTEM** como mensagens literais na B.2
-(retirados de qualquer catálogo principal):
-- `lease_holder_mismatch` — divergência de holder em R3 é `lease_invalid` DETAIL=`holder`; em R2 aparece como `idempotent_conflict` DETAIL=`holder_mismatch`.
-- `snapshot_conflict` — divergência de snapshot em R5 é `batch_replay_incompatible` DETAIL ∈ `{batch_missing, batch_snapshot, data_source}` (também `open_snapshot` em R5.1286 e R2.1005 — ver tabelas).
+(retirados de qualquer catálogo principal), com correções factuais
+C.1.a.3:
+
+- `lease_holder_mismatch` — divergência de holder em R3 é `lease_invalid`
+  **sem DETAIL** (as duas ocorrências de `lease_invalid` em R3 **não
+  carregam DETAIL**); em R2 aparece como `idempotent_conflict`
+  DETAIL=`holder_mismatch`.
+- `snapshot_conflict` — divergência de snapshot em R5 é
+  `batch_replay_incompatible` DETAIL ∈ `{batch_missing, batch_snapshot,
+  data_source}`. `open_snapshot` **existe somente em R5** (linha 1286).
+  **Não existe `open_snapshot` em R2**; R2 linha 1005 usa
+  DETAIL=`lease_ttl_mismatch`.
 - `integrity_facts_invalid` — rejeição de facts é `integrity_facts_rejected` (H7) com DETAIL categorizado.
 
 #### ap-4.1 TR1 — `pcp_ingestions_check_current_attempt` (365–396)
 
-| Linha | Mensagem | SQLSTATE | DETAIL | Condição imediatamente anterior |
+| Linha | Mensagem | SQLSTATE | DETAIL | Condição física |
 |---|---|---|---|---|
-| 378 | `current_attempt_not_found` | P0001 | (nenhum) | `SELECT ingestion_id INTO v_ing FROM pcp_ingestion_attempts WHERE id = NEW.current_attempt_id` → `NOT FOUND` |
-| 381 | `current_attempt_ingestion_mismatch` | P0001 | (nenhum) | `v_ing IS DISTINCT FROM NEW.id` |
+| 378 | `current_attempt_not_found` | P0001 | (nenhum) | `v_ing IS NULL` após `SELECT ingestion_id INTO v_ing FROM pcp_ingestion_attempts WHERE id = NEW.current_attempt_id` |
+| 381 | `current_attempt_ingestion_mismatch` | P0001 | (nenhum) | `v_ing <> NEW.id` |
 
 #### ap-4.2 TR2 — `pcp_ingestions_check_succeeded_attempt` (398–433)
 
-| Linha | Mensagem | SQLSTATE | DETAIL | Condição |
+| Linha | Mensagem | SQLSTATE | DETAIL | Condição física |
 |---|---|---|---|---|
-| 411 | `succeeded_attempt_not_found` | P0001 | (nenhum) | `SELECT ingestion_id, state INTO v_ing, v_state ...` → `NOT FOUND` |
-| 414 | `succeeded_attempt_ingestion_mismatch` | P0001 | (nenhum) | `v_ing IS DISTINCT FROM NEW.id` |
-| 417 | `succeeded_attempt_not_succeeded` | P0001 | (nenhum) | `v_state IS DISTINCT FROM 'succeeded'::pcp_attempt_state` |
+| 411 | `succeeded_attempt_not_found` | P0001 | (nenhum) | `v_ing IS NULL` após `SELECT ingestion_id, state INTO v_ing, v_state FROM pcp_ingestion_attempts WHERE id = NEW.succeeded_attempt_id` |
+| 414 | `succeeded_attempt_ingestion_mismatch` | P0001 | (nenhum) | `v_ing <> NEW.id` |
+| 417 | `succeeded_attempt_not_succeeded` | P0001 | (nenhum) | `v_state <> 'succeeded'` |
 
 #### ap-4.3 TR3 — `pcp_check_attempt_batch_mirror` (489–536)
 
 | Linha | Mensagem | SQLSTATE | DETAIL | Condição |
 |---|---|---|---|---|
-| 505 | `attempt_batch_mirror_mismatch` | P0001 | (nenhum) | Batch alvo inexistente / vinculado a outra attempt |
-| 514 | `attempt_batch_mirror_mismatch` | P0001 | (nenhum) | Batch existente aponta para attempt diferente/órfão |
-| 519 | `attempt_batch_mirror_mismatch` | P0001 | (nenhum) | `NEW.import_batch_id IS NULL` mas batch com `pcp_attempt_id = OLD.id` remanescente |
+| 505 | `attempt_batch_mirror_mismatch` | P0001 | `attempt_null_but_batch_still_points` | Attempt zerou `import_batch_id` mas batch ainda aponta de volta |
+| 514 | `attempt_batch_mirror_mismatch` | P0001 | `batch_pointed_does_not_point_back` | Batch alvo existe mas não aponta de volta para a attempt |
+| 519 | `attempt_batch_mirror_mismatch` | P0001 | `another_batch_still_points` | Outro batch remanescente ainda aponta para a attempt |
 
 #### ap-4.4 TR4 — `pcp_check_batch_attempt_mirror` (538–588)
 
 | Linha | Mensagem | SQLSTATE | DETAIL | Condição |
 |---|---|---|---|---|
-| 554 | `batch_attempt_mirror_mismatch` | P0001 | (nenhum) | `NEW.pcp_attempt_id NOT NULL` e attempt inexistente |
-| 563 | `batch_attempt_mirror_mismatch` | P0001 | (nenhum) | Attempt aponta para outro batch |
-| 568 | `batch_attempt_mirror_mismatch` | P0001 | (nenhum) | `NEW.pcp_attempt_id IS NULL` mas attempt anterior ainda aponta |
+| 554 | `batch_attempt_mirror_mismatch` | P0001 | `batch_null_but_attempt_still_points` | Batch zerou `pcp_attempt_id` mas attempt ainda aponta de volta |
+| 563 | `batch_attempt_mirror_mismatch` | P0001 | `attempt_pointed_does_not_point_back` | Attempt alvo existe mas não aponta de volta para o batch |
+| 568 | `batch_attempt_mirror_mismatch` | P0001 | `another_attempt_still_points` | Outra attempt remanescente ainda aponta para o batch |
 
 #### ap-4.5 H5 — `pcp_json_to_uint32` (590–623) — helper interno; capturado por H6/H7
 
@@ -518,10 +545,10 @@ Observações de códigos que **NÃO EXISTEM** como mensagens literais na B.2
 | 796 | `size_bytes_invalid` | P0001 | (nenhum) | `_size_bytes IS NULL OR <= 0` |
 | 799 | `row_count_invalid` | P0001 | (nenhum) | `_row_count IS NULL OR < 0` |
 | 805 | `prepare_arg_invalid` | P0001 | (nenhum) | Demais args obrigatórios NULL/vazios |
-| 824 | `content_metadata_conflict` | P0001 | **(nenhum)** | Ingestão existente com `size_bytes` / `row_count` / `reference_date` divergente |
-| 844 | `previous_attempt_blocks_new` | P0001 | **(nenhum)** | Reserved existente; **não compara token anterior** |
-| 867 | `ingestion_state_forbids_new_attempt` | P0001 | dinâmico | `status ∉ ('active','failed')` |
-| 876 | `previous_attempt_blocks_new` | P0001 | **(nenhum)** | `current_attempt` em estado não retomável |
+| 824 | `content_metadata_conflict` | P0001 | (nenhum) | Ingestão existente com `size_bytes` / `row_count` / `reference_date` divergente |
+| 844 | `previous_attempt_blocks_new` | P0001 | (nenhum) | Reserved existente; **não compara token anterior** |
+| 867 | `ingestion_state_forbids_new_attempt` | P0001 | (nenhum) | `status ∉ ('active','failed')` |
+| 876 | `previous_attempt_blocks_new` | P0001 | (nenhum) | `current_attempt` em estado não retomável |
 
 #### ap-4.9 R2 — `pcp_commit_begin` (947–1058)
 
@@ -530,10 +557,10 @@ Observações de códigos que **NÃO EXISTEM** como mensagens literais na B.2
 | 972 | `commit_begin_arg_invalid` | P0001 | (nenhum) | Argumento obrigatório ausente/negativo |
 | 978 | `attempt_not_found` | P0001 | (nenhum) | `NOT FOUND` |
 | 987 | `lease_expired` | P0001 | (nenhum) | Replay com `processing_lease_expires_at < now()` |
-| 992 | `idempotent_conflict` | P0001 | **(nenhum)** | Reservation token/versão divergem (primeira guarda de replay) |
-| 997 | `idempotent_conflict` | P0001 | **`lease_token`** | Hash do novo processing-lease do replay difere |
-| 1001 | `idempotent_conflict` | P0001 | **`holder_mismatch`** | Holder difere no replay |
-| 1005 | `idempotent_conflict` | P0001 | **`lease_ttl_mismatch`** | `processing_lease_ttl_snapshot` difere no replay |
+| 992 | `idempotent_conflict` | P0001 | (nenhum) | Reservation token/versão divergem (primeira guarda de replay) |
+| 997 | `idempotent_conflict` | P0001 | `lease_token` | Hash do novo processing-lease do replay difere |
+| 1001 | `idempotent_conflict` | P0001 | `holder_mismatch` | Holder difere no replay |
+| 1005 | `idempotent_conflict` | P0001 | `lease_ttl_mismatch` | `processing_lease_ttl_snapshot` difere no replay |
 | 1017 | `invalid_state` | P0001 | dinâmico | `state NOT IN ('reserved','uploaded')` |
 | 1021 | `reservation_expired` | P0001 | (nenhum) | `commit_deadline < now()` |
 | 1024 | `reservation_token_superseded` | P0001 | (nenhum) | Versão diverge |
@@ -550,8 +577,8 @@ Observações de códigos que **NÃO EXISTEM** como mensagens literais na B.2
 | 1090 | `invalid_state` | P0001 | (nenhum) | `state NOT IN ('uploaded','processing')` |
 | 1094 | `lease_expired` | P0001 | (nenhum) | `processing_lease_expires_at < now()` |
 | 1097 | `lease_superseded` | P0001 | (nenhum) | Versão diverge |
-| 1100 | `lease_invalid` | P0001 | **(nenhum)** | Hash não bate |
-| 1104 | `lease_invalid` | P0001 | **(nenhum)** | Holder difere |
+| 1100 | `lease_invalid` | P0001 | (nenhum) | Hash não bate |
+| 1104 | `lease_invalid` | P0001 | (nenhum) | Holder difere |
 
 #### ap-4.11 R4 — `pcp_lease_takeover` (1127–1180)
 
@@ -567,64 +594,81 @@ Observações de códigos que **NÃO EXISTEM** como mensagens literais na B.2
 | Linha | Mensagem | SQLSTATE | DETAIL | Condição |
 |---|---|---|---|---|
 | 1220 | `open_batch_arg_invalid` | P0001 | (nenhum) | Argumentos de identidade NULL/vazios |
-| 1224 | `open_batch_arg_invalid` | P0001 | **`file_hash_shape`** | `_file_hash` não bate padrão |
+| 1224 | `open_batch_arg_invalid` | P0001 | `file_hash_shape` | `_file_hash` não bate padrão |
 | 1231 | `attempt_not_found` | P0001 | (nenhum) | `NOT FOUND` |
-| 1240 | `invalid_state` | P0001 | dinâmico | Estado fora do domínio permitido |
-| 1253 | `invalid_state` | P0001 | dinâmico | Replay com estado alterado |
-| 1260 | `lease_expired` | P0001 | (nenhum) | Replay: lease expirado |
-| 1265 | `lease_superseded` | P0001 | dinâmico | Replay: versão de lease difere |
-| 1268 | `lease_invalid` | P0001 | `token` | Replay: hash não bate |
-| 1272 | `lease_invalid` | P0001 | `holder` | Replay: holder difere |
-| 1286 | `idempotent_conflict` | P0001 | `open_snapshot` | Snapshot open persistido diverge |
-| 1293 | `invalid_state` | P0001 | `ingestion_missing` | Replay: ingestão não localizada |
-| 1297 | `invalid_state` | P0001 | `ingestion_current_attempt_moved` | Replay: `current_attempt_id` deslocou |
+| 1240 | `invalid_state` | P0001 | `ingestion_missing` | `SELECT` da ingestion não encontrou linha |
+| 1253 | `invalid_state` | P0001 | `format('replay_expected=processing actual=%s', v_att.state)` | Replay com estado alterado |
+| 1265 | `lease_superseded` | P0001 | (nenhum) | Replay: versão de lease difere |
+| 1293 | `invalid_state` | P0001 | `ingestion_current_attempt_moved` | Replay: `current_attempt_id` deslocou |
+| 1297 | `invalid_state` | P0001 | `format('ingestion_status=%s', v_ing.status)` | Replay: `pcp_ingestions.status` divergente |
 | 1305 | `batch_replay_incompatible` | P0001 | `batch_missing` | `import_batches` sem linha esperada |
-| 1317 | `batch_replay_incompatible` | P0001 | `batch_snapshot` | Linha real diverge do snapshot persistido |
-| 1325 | `source_not_found` | P0001 | (nenhum) | Replay: `data_sources.code` não bate na linha real |
-| 1328 | `batch_replay_incompatible` | P0001 | `data_source` | Replay: origin/actor_kind do batch diverge |
-| 1341 | `invalid_state` | P0001 | dinâmico | Abertura nova exige `state='uploaded'` |
-| 1345 | `invalid_state` | P0001 | dinâmico | `current_attempt_id` da ingestão diverge |
-| 1350 | `invalid_state` | P0001 | dinâmico | `pcp_ingestions.status <> 'active'` |
+| 1317 | `batch_replay_incompatible` | P0001 | `batch_snapshot` | Linha real do batch diverge do snapshot persistido |
+| 1325 | `source_not_found` | P0001 | (nenhum) | Ausência de `data_sources` com `code='connect' AND active=true` |
+| 1328 | `batch_replay_incompatible` | P0001 | `data_source` | `batch.data_source_id` divergente do source ativo |
+| 1341 | `invalid_state` | P0001 | `ingestion_current_attempt_moved` | Abertura nova: `current_attempt_id` da ingestão diverge |
+| 1345 | `invalid_state` | P0001 | `format('ingestion_status=%s', v_ing.status)` | Abertura nova: `pcp_ingestions.status <> 'active'` |
+| 1350 | `invalid_state` | P0001 | `format('expected=uploaded actual=%s', v_att.state)` | Abertura nova exige `state='uploaded'` |
 | 1355 | `lease_expired` | P0001 | (nenhum) | Abertura nova: lease expirado |
-| 1358 | `lease_superseded` | P0001 | dinâmico | Abertura nova: versão difere |
+| 1358 | `lease_superseded` | P0001 | (nenhum) | Abertura nova: versão difere |
 | 1361 | `lease_invalid` | P0001 | `token` | Abertura nova: hash não bate |
 | 1365 | `lease_invalid` | P0001 | `holder` | Abertura nova: holder difere |
-| 1370 | `open_batch_content_mismatch` | P0001 | **`file_hash`** | Snapshot open persistido diverge — file_hash |
-| 1374 | `open_batch_content_mismatch` | P0001 | **`total_rows`** | Snapshot open persistido diverge — total_rows |
-| 1381 | `source_not_found` | P0001 | (nenhum) | `data_sources` sem `code='connect' AND active=true` |
+| 1370 | `open_batch_content_mismatch` | P0001 | `file_hash` | `file_hash` normalizado difere de `pcp_ingestions.sha256` |
+| 1374 | `open_batch_content_mismatch` | P0001 | `total_rows` | `_total_rows` difere de `pcp_ingestions.row_count` |
+| 1381 | `source_not_found` | P0001 | (nenhum) | `data_sources` sem `code='connect' AND active=true` (fluxo de abertura nova) |
+| 1268 | `lease_invalid` | P0001 | `token` | Replay: hash não bate |
+| 1272 | `lease_invalid` | P0001 | `holder` | Replay: holder difere |
+| 1260 | `lease_expired` | P0001 | (nenhum) | Replay: lease expirado |
+| 1286 | `idempotent_conflict` | P0001 | `open_snapshot` | Snapshot open persistido diverge |
 
-#### ap-4.13 R6 — `pcp_finalize` (1422–1692) — **26 RAISE (não 27)**
+Total R5: **26** (soma bate com R5=26 no cabeçalho).
+
+**Retificações C.1.a.3:** as linhas **1370** e **1374** são
+`open_batch_content_mismatch` com DETAIL `file_hash` e `total_rows`
+respectivamente — **não** são divergência de snapshot open persistido
+(essa é a 1286). A linha **1325** é `source_not_found` sem DETAIL
+(replay). A linha **1328** é `batch_replay_incompatible` DETAIL
+`data_source` (replay). A linha **1240** é `invalid_state` DETAIL
+`ingestion_missing`.
+
+#### ap-4.13 R6 — `pcp_finalize` (1422–1692) — **26 RAISE**
 
 | Linha | Mensagem | SQLSTATE | DETAIL | Condição |
 |---|---|---|---|---|
-| 1456 | `finalize_arg_invalid` | P0001 | dinâmico | Args de identidade/lease NULL/vazios |
-| 1468 | `invalid_result` | P0001 | dinâmico | `_result IS NULL` ou fora do enum |
-| 1472 | `error_code_not_allowed` | P0001 | dinâmico | `_result='succeeded'` com `_error_code NOT NULL` |
-| 1475 | `error_code_required` | P0001 | dinâmico | `_result='failed_*'` sem `_error_code` |
-| 1480 | `error_code_not_allowed` | P0001 | dinâmico | `failed_retryable` com code fora do subset transient |
-| 1486 | `error_code_not_allowed` | P0001 | dinâmico | `failed_terminal` com code fora do subset terminal |
+| 1456 | `finalize_arg_invalid` | P0001 | (nenhum) | Args de identidade/lease NULL/vazios |
+| 1468 | `invalid_result` | P0001 | (nenhum) | `_result IS NULL` ou fora do enum |
+| 1472 | `error_code_not_allowed` | P0001 | (nenhum) | `_result='succeeded'` com `_error_code NOT NULL` |
+| 1475 | `error_code_required` | P0001 | (nenhum) | `_result='failed_*'` sem `_error_code` |
+| 1480 | `error_code_not_allowed` | P0001 | `retryable` | `failed_retryable` com code fora do subset transient |
+| 1486 | `error_code_not_allowed` | P0001 | `terminal` | `failed_terminal` com code fora do subset terminal |
 | 1499 | `integrity_cause_invalid` | P0001 | `empty` | `_integrity_cause` presente mas vazio/whitespace |
 | 1504 | `integrity_cause_invalid` | P0001 | `unknown` | Valor não pertence a `pcp_integrity_cause` |
-| 1512 | `integrity_pair_invalid` | P0001 | dinâmico | `integrity_cause`/`integrity_facts` inconsistentes |
-| 1515 | `integrity_requires_terminal` | P0001 | dinâmico | Integridade fornecida com `_result <> failed_terminal` |
-| 1519 | `integrity_requires_content_conflict` | P0001 | dinâmico | Integridade fornecida com `error_code <> content_integrity_conflict` |
-| 1523 | `content_conflict_requires_cause` | P0001 | dinâmico | `content_integrity_conflict` sem `integrity_cause`/`integrity_facts` |
+| 1512 | `integrity_pair_invalid` | P0001 | (nenhum) | `integrity_cause`/`integrity_facts` inconsistentes |
+| 1515 | `integrity_requires_terminal` | P0001 | (nenhum) | Integridade fornecida com `_result <> failed_terminal` |
+| 1519 | `integrity_requires_content_conflict` | P0001 | (nenhum) | Integridade fornecida com `error_code <> content_integrity_conflict` |
+| 1523 | `content_conflict_requires_cause` | P0001 | (nenhum) | `content_integrity_conflict` sem `integrity_cause`/`integrity_facts` |
 | 1538 | `attempt_not_found` | P0001 | (nenhum) | `NOT FOUND` |
-| 1554 | `idempotent_conflict` | P0001 | **`no_prior_finalization`** | Replay em estado terminal sem finalização anterior persistida |
-| 1562 | `idempotent_conflict` | P0001 | **(nenhum)** | Replay: metadados/digest divergem |
+| 1554 | `idempotent_conflict` | P0001 | `no_prior_finalization` | Replay em estado terminal sem finalização anterior persistida |
+| 1562 | `idempotent_conflict` | P0001 | (nenhum) | Replay: metadados/digest divergem |
 | 1572 | `invalid_state` | P0001 | (nenhum) | State fora do domínio permitido |
 | 1576 | `lease_expired` | P0001 | (nenhum) | `processing_lease_expires_at < now()` (**não existe expiração de `finalization-lease:v1`**) |
-| 1579 | `lease_superseded` | P0001 | dinâmico | Versão de lease difere |
+| 1579 | `lease_superseded` | P0001 | (nenhum) | Versão de lease difere |
 | 1582 | `lease_invalid` | P0001 | `token` | Hash não bate |
 | 1586 | `lease_invalid` | P0001 | `holder` | Holder difere |
-| 1592 | `invalid_state` | P0001 | **`processing_without_batch`** | `state='processing'` finalizando sem batch |
-| 1596 | `invalid_state` | P0001 | **`success_requires_processing`** | Sucesso em `state='uploaded'` |
-| 1602 | `invalid_state` | P0001 | **`batch_present_in_uploaded`** | Batch presente em `state='uploaded'` |
-| 1610 | `counters_invalid` | P0001 | delegado (H6) | Normalização de counters falhou |
-| 1618 | `counters_invalid` | P0001 | **`total_rows_ne_ingestion_row_count`** ou **`total_rows_ne_batch_total_rows`** | Contadores/totais divergem entre ingestão/batch |
-| 1644 | `batch_update_row_count_mismatch` | P0001 | (nenhum) | `ROW_COUNT` do `UPDATE import_batches` diverge do esperado (não é `SET row_count`) |
+| 1592 | `invalid_state` | P0001 | `success_requires_processing` | Sucesso em `state='uploaded'` |
+| 1596 | `invalid_state` | P0001 | `batch_present_in_uploaded` | Batch presente em `state='uploaded'` |
+| 1602 | `invalid_state` | P0001 | `processing_without_batch` | `state='processing'` finalizando sem batch |
+| 1610 | `counters_invalid` | P0001 | `total_rows_ne_ingestion_row_count` | `totalRows` diverge de `pcp_ingestions.row_count` |
+| 1618 | `counters_invalid` | P0001 | `total_rows_ne_batch_total_rows` | `totalRows` diverge de `import_batches.total_rows` |
+| 1644 | `batch_update_row_count_mismatch` | P0001 | (nenhum) | `ROW_COUNT` do `UPDATE import_batches` diverge do esperado |
 
 Total R6: **26** (soma bate com R6=26 no cabeçalho).
+
+**Retificações C.1.a.3:** linha **1610** é `counters_invalid` DETAIL
+literal `total_rows_ne_ingestion_row_count` — **não** é "delegado H6".
+Linha **1618** é `counters_invalid` DETAIL literal
+`total_rows_ne_batch_total_rows` — os dois DETAILs
+(`total_rows_ne_ingestion_row_count` e `total_rows_ne_batch_total_rows`)
+**não são agrupados** e correspondem, respectivamente, a 1610 e 1618.
 
 ### ap-5. Matriz real de estados (attempt) — implementação física B.2
 
@@ -655,12 +699,12 @@ R2 ocorre apenas com `state='uploaded'`.
 - **Origem única:** `F1-schema-preflight-r3.1.md`, seção `### A.4`,
   linhas **957..1241** inclusivas (fences ```` ``` ```` inclusive).
 - **Localização física após a gravação deste manifesto:** linhas
-  **667..951** inclusivas.
+  711..995 inclusivas.
 - SHA-256 do slice de origem (preflight 957..1241, LF, sem BOM):
   **`538ff68dd20b32f9c93ff0495e124ba65eb2c0ba808961fb7ddc7e19eac78dbf`**.
-- SHA-256 do slice embutido (manifesto 667..951):
+- SHA-256 do slice embutido (manifesto 711..995):
   **`538ff68dd20b32f9c93ff0495e124ba65eb2c0ba808961fb7ddc7e19eac78dbf`**.
-- Método: `diff <(sed -n '667,951p' manifest) <(sed -n '957,1241p' preflight)`
+- Método: `diff <(sed -n '711,995p' manifest) <(sed -n '957,1241p' preflight)`
   — resultado: **sem saída, match byte a byte**.
 
 <!-- BEGIN T28 EMBEDDED FROM PREFLIGHT A.4 (lines 957..1241) -->
@@ -970,24 +1014,24 @@ R2 ocorre apenas com `state='uploaded'`.
 - **Fonte canônica única do rollback**: as linhas 1722..1831 de
   `F1-migration-draft-r3.1.sql`. O test plan `F1-test-plan-r3.1.sql`
   permanece **NÃO APROVADO** e sua cópia anterior de rollback (T29)
-  não é normativa. A qualificação "única cópia executável do repositório"
-  fica **retirada**.
+  não é normativa. A qualificação "única cópia executável do
+  repositório" fica **retirada**.
 
 ### ap-8. Script canônico `normalized_self_sha256` — localização recomputada
 
 - Preflight: fences ```` ```python ```` ... ```` ``` ```` em
   **linhas 1271..1315** de `F1-schema-preflight-r3.1.md`.
-- Manifesto (§13, após todas as edições C.1.a.2): fences em
-  **linhas 138..182** deste arquivo.
+- Manifesto (§13, após todas as edições C.1.a.3): fences em
+  **linhas 150..194** deste arquivo.
 - SHA-256 do slice do preflight (1271..1315, LF, sem BOM):
   **`70e55c3b401f76dce8a3d5954469b780c54dcdc4997924559abba492bedd2c2a`**.
-- SHA-256 do slice do manifesto (138..182):
+- SHA-256 do slice do manifesto (150..194):
   **`70e55c3b401f76dce8a3d5954469b780c54dcdc4997924559abba492bedd2c2a`**.
-- Método: `diff <(sed -n '138,182p' manifest) <(sed -n '1271,1315p' preflight)`
+- Método: `diff <(sed -n '150,194p' manifest) <(sed -n '1271,1315p' preflight)`
   — resultado: **sem saída, match byte a byte**.
 - **VALIDAÇÃO INTERMEDIÁRIA — NÃO É HASH FINAL DO TURNO C.**
 
-### ap-9. Estado da entrega C.1.a.2
+### ap-9. Estado da entrega C.1.a.3
 
 - **Somente `F1-sql-review-manifest-r3.1.md` foi alterado nesta fatia.**
 - Test plan (`F1-test-plan-r3.1.sql`) permanece **NÃO APROVADO**.
