@@ -1809,7 +1809,12 @@ BEGIN;
     END IF;
   END $do$;
   DO $do$ BEGIN
-    IF current_setting('server_version_num')::int >= 160000 THEN
+    -- Item 6 (B.2): MAINTAIN é privilégio de tabela a partir do
+    -- PostgreSQL 17 (server_version_num >= 170000). A ACL observada
+    -- da baseline contém o aclitem 'm'; o rollback só restaura este
+    -- grant em ambientes compatíveis, mantendo a paridade da baseline
+    -- sem alterar a ACL efetiva em versões anteriores.
+    IF current_setting('server_version_num')::int >= 170000 THEN
       EXECUTE 'GRANT MAINTAIN ON public.import_batches TO anon, authenticated, service_role';
     END IF;
   END $do$;
