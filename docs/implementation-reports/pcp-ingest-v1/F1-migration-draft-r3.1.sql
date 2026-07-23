@@ -1554,7 +1554,7 @@ BEGIN
       RAISE EXCEPTION 'idempotent_conflict' USING ERRCODE='P0001',
         DETAIL='no_prior_finalization';
     END IF;
-    IF NOT public.pcp_bytea_eq_ct(v_hash, v_att.finalization_lease_token_hash)
+    IF NOT public.pcp_bytea_eq_ct(v_finalization_hash, v_att.finalization_lease_token_hash)
        OR v_att.finalization_lease_version IS DISTINCT FROM _processing_lease_version
        OR v_att.finalization_lease_holder  IS DISTINCT FROM _processing_lease_holder
        OR v_att.finalization_result        IS DISTINCT FROM _result
