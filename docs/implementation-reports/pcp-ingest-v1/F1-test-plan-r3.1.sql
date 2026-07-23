@@ -6,12 +6,14 @@
 -- F1-EXEC:               NÃO AUTORIZADA.
 -- Executar SQL agora:    PROIBIDO (nem local, nem remoto).
 --
--- Sub-turno corrente:    C.1.b.2 (correção de sintaxe e fechamento
---                        mecânico sobre C.1.b.1 — remove todo subprograma
---                        local FUNCTION/PROCEDURE dentro de DO; migra
---                        T7/T9/T10/T13 para helpers pg_temp; endurece
---                        T6/T7/T8/T17/T20). Nenhum byte alterado em
---                        T21..T27, T28 e T29..T60.
+-- Sub-turno corrente:    C.1.b.3 (correção mecânica final sobre C.1.b.2:
+--                        T6 por expressão integral via pg_get_expr(conbin);
+--                        T7 one_open com comparação integral do predicado;
+--                        helper assert_fk_definition filtra conrelid exato;
+--                        T9 passa (schema,tabela) em cada chamada;
+--                        T10 usa bits de tgtype e tgattr com contagem
+--                        global fechada = 4; T17 compara USING inteiro).
+--                        Nenhum byte alterado em T21..T27, T28 e T29..T60.
 --
 -- Base normativa congelada:
 --   * F0-4-pre-f1-architectural-decisions-r1.md  (APROVADO)
