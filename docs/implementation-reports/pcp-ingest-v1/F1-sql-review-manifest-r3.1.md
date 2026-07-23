@@ -13,15 +13,25 @@ arquivo de produção alterado. **F1-EXEC permanece NÃO AUTORIZADA.**
 
 ## 2. Artefatos oficiais e hashes
 
-| Artefato | SHA-256 externo | Bytes | Linhas |
-|---|---|---:|---:|
-| F1-schema-preflight-r3.1.md   | 8323560c101de1749da00b360757f0a5df7bca0a6af0d865a66a4b98bc7af0f2 | 75126 | 1705 |
-| F1-migration-draft-r3.1.sql   | 6796e0ff9649646b27303d768d5ee39385d6658e4db64143d62772ca58ee7419 | 75101 | 1832 |
-| F1-test-plan-r3.1.sql         | 2b7e2c3b635c1c1e88bd21e788e3ca5290a97fa7149681ef32b979de682009d1 | 64981 | 1371 |
-| Manifesto (self)              | 633427991c4fe4226e8454bb140051bf60e0dbc90b2eb4f4bb1e22ef42fbf148 | 014001 | 00283 |
+Tabela normativa de duas colunas (`| Artefato | SHA-256 externo |`) cujo
+formato é o esperado pelo script canônico de `normalized_self_sha256`
+transcrito no §13 (regex `TARGET_RE` do preflight A.4.1). A linha do
+próprio manifesto usa literalmente `(self)` no lugar do SHA-256 externo;
+o valor real é publicado apenas na entrega (§14).
 
-O SHA-256 externo real deste manifesto é entregue fora do arquivo (item §14).
-O `normalized_self_sha256` reproduzível é definido no §13.
+| Artefato | SHA-256 externo |
+|---|---|
+| `docs/implementation-reports/pcp-ingest-v1/F1-schema-preflight-r3.1.md` | 8323560c101de1749da00b360757f0a5df7bca0a6af0d865a66a4b98bc7af0f2 |
+| `docs/implementation-reports/pcp-ingest-v1/F1-migration-draft-r3.1.sql` | 6796e0ff9649646b27303d768d5ee39385d6658e4db64143d62772ca58ee7419 |
+| `docs/implementation-reports/pcp-ingest-v1/F1-test-plan-r3.1.sql` | 2b7e2c3b635c1c1e88bd21e788e3ca5290a97fa7149681ef32b979de682009d1 |
+| `docs/implementation-reports/pcp-ingest-v1/F1-sql-review-manifest-r3.1.md` | (self) |
+
+Métricas complementares (fora da tabela normativa, apenas informativas):
+
+- Preflight: 75.126 bytes, 1.705 linhas.
+- Migration B.2: 75.101 bytes, 1.832 linhas.
+- Test Plan: 64.981 bytes, 1.371 linhas.
+- Manifesto: bytes e linhas variam a cada revisão; ver §14.
 
 ## 3. Inventário de objetos aprovados
 
