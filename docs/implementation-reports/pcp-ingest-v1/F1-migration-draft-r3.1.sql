@@ -1334,7 +1334,18 @@ BEGIN
 
   -- ===================================================================
   -- Ramo NOVO: abertura de batch.
+  -- Item 5 (B.2): antes de qualquer lookup/INSERT, aplicar as mesmas
+  -- invariantes de vínculo/estado usadas no replay.
   -- ===================================================================
+  IF v_ing.current_attempt_id IS DISTINCT FROM v_att.id THEN
+    RAISE EXCEPTION 'invalid_state' USING ERRCODE='P0001',
+      DETAIL='ingestion_current_attempt_moved';
+  END IF;
+  IF v_ing.status <> 'active' THEN
+    RAISE EXCEPTION 'invalid_state' USING ERRCODE='P0001',
+      DETAIL = format('ingestion_status=%s', v_ing.status);
+  END IF;
+
   IF v_att.state <> 'uploaded' THEN
     RAISE EXCEPTION 'invalid_state' USING ERRCODE='P0001',
       DETAIL = format('expected=uploaded actual=%s', v_att.state);
