@@ -1538,8 +1538,15 @@ BEGIN
     RAISE EXCEPTION 'attempt_not_found' USING ERRCODE='P0001';
   END IF;
 
-  v_hash := public.pcp_hash_token('processing-lease:v1',
-                                  _processing_lease_token);
+  -- Item 3 (B.2): domínios distintos processing-lease:v1 e
+  -- finalization-lease:v1 derivam hashes independentes a partir do
+  -- mesmo token bruto. O hash de finalização é o que persiste em
+  -- finalization_lease_token_hash e o que é comparado no replay
+  -- terminal; o de processing valida o lease ativo desta chamada.
+  v_processing_hash   := public.pcp_hash_token('processing-lease:v1',
+                                               _processing_lease_token);
+  v_finalization_hash := public.pcp_hash_token('finalization-lease:v1',
+                                               _processing_lease_token);
 
   IF v_att.state IN ('succeeded','failed_retryable','failed_terminal',
                      'expired','orphaned') THEN
