@@ -653,10 +653,15 @@ R2 ocorre apenas com `state='uploaded'`.
 ### ap-6. T28 normativo — corpo físico embutido
 
 - **Origem única:** `F1-schema-preflight-r3.1.md`, seção `### A.4`,
-  bloco entre as linhas **957..1241** inclusivas (fences ```` ``` ```` inclusive).
-- **Cópia embutida abaixo** (idêntica byte a byte ao slice da origem;
-  o intervalo correspondente no manifesto será registrado após a
-  gravação, em §ap-8, com SHAs recomputados).
+  linhas **957..1241** inclusivas (fences ```` ``` ```` inclusive).
+- **Localização física após a gravação deste manifesto:** linhas
+  **662..946** inclusivas.
+- SHA-256 do slice de origem (preflight 957..1241, LF, sem BOM):
+  **`538ff68dd20b32f9c93ff0495e124ba65eb2c0ba808961fb7ddc7e19eac78dbf`**.
+- SHA-256 do slice embutido (manifesto 662..946):
+  **`538ff68dd20b32f9c93ff0495e124ba65eb2c0ba808961fb7ddc7e19eac78dbf`**.
+- Método: `diff <(sed -n '662,946p' manifest) <(sed -n '957,1241p' preflight)`
+  — resultado: **sem saída, match byte a byte**.
 
 <!-- BEGIN T28 EMBEDDED FROM PREFLIGHT A.4 (lines 957..1241) -->
 ```
@@ -970,16 +975,16 @@ R2 ocorre apenas com `state='uploaded'`.
 
 ### ap-8. Script canônico `normalized_self_sha256` — localização recomputada
 
-Os números de linha do bloco correspondente do manifesto **serão
-recomputados após a gravação deste arquivo** (ver §14). O bloco de
-origem no preflight permanece:
-
 - Preflight: fences ```` ```python ```` ... ```` ``` ```` em
   **linhas 1271..1315** de `F1-schema-preflight-r3.1.md`.
-- SHA-256 do slice de origem (LF, sem BOM):
+- Manifesto (§13, após todas as edições C.1.a.2): fences em
+  **linhas 138..182** deste arquivo.
+- SHA-256 do slice do preflight (1271..1315, LF, sem BOM):
   **`70e55c3b401f76dce8a3d5954469b780c54dcdc4997924559abba492bedd2c2a`**.
-- Slice correspondente neste manifesto: intervalo exato reportado no
-  §14 pós-gravação; método `diff` entre os dois slices.
+- SHA-256 do slice do manifesto (138..182):
+  **`70e55c3b401f76dce8a3d5954469b780c54dcdc4997924559abba492bedd2c2a`**.
+- Método: `diff <(sed -n '138,182p' manifest) <(sed -n '1271,1315p' preflight)`
+  — resultado: **sem saída, match byte a byte**.
 - **VALIDAÇÃO INTERMEDIÁRIA — NÃO É HASH FINAL DO TURNO C.**
 
 ### ap-9. Estado da entrega C.1.a.2
