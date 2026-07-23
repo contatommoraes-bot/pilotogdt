@@ -1,21 +1,25 @@
 -- =============================================================================
 -- F1-migration-draft-r3.1.sql
--- STATUS: RASCUNHO DOCUMENTAL (Turno B). NÃO deve ser aplicado por nenhum
+-- STATUS: RASCUNHO DOCUMENTAL (Turno B.1). NÃO deve ser aplicado por nenhum
 -- mecanismo automático. F1-EXEC não autorizada. Nenhum DDL/DML foi executado.
 --
--- Substitui integralmente F1-migration-draft-r3.sql. Autossuficiente.
+-- Substitui integralmente a versão do Turno B. Autossuficiente.
 --
 -- Baseline normativa congelada:
 --   * F0-4-pre-f1-architectural-decisions-r1.md (APROVADO)
 --   * F1-technical-plan-r2-final.md (APROVADO com erratas E1..E6)
 --   * F1-schema-preflight-r3.1.md (Turno A.4.1 APROVADO com erratas
 --     editoriais NÃO bloqueantes)
---   * Todos os itens 1..11 da instrução "TURNO B — F1-DOC SQL r3.1".
+--   * Todos os itens 1..8 da instrução "TURNO B.1 — F1-DOC SQL r3.1".
 --
 -- Todo o pacote principal está envolvido em BEGIN;...COMMIT;. Qualquer
 -- falha desfaz tudo. O ROLLBACK completo aparece EXATAMENTE UMA VEZ,
 -- executável, delimitado pelos marcadores literais (ver §15) consumidos
 -- por extração mecânica no T29 do Turno C.
+--
+-- Item 7 (B.1): nenhuma dependência de pgcrypto. Todo hashing SHA-256
+-- usa pg_catalog.sha256(pg_catalog.convert_to(..., 'UTF8')). Nenhum
+-- CREATE/DROP EXTENSION neste pacote.
 -- =============================================================================
 
 BEGIN;
@@ -25,19 +29,25 @@ BEGIN;
 -- -----------------------------------------------------------------------------
 -- * Toda RPC é SECURITY DEFINER, owner = postgres,
 --   search_path = pg_catalog, public, pg_temp.
+-- * As 4 funções de constraint trigger são SECURITY DEFINER, owner = postgres,
+--   search_path = pg_catalog, public, pg_temp, e têm EXECUTE REVOGADO de
+--   PUBLIC/anon/authenticated/service_role (item 1 B.1). São invocadas
+--   exclusivamente pelos triggers criados pelo owner (postgres), garantindo
+--   que o fluxo humano legado (executado como authenticated) alcance
+--   SET CONSTRAINTS ALL IMMEDIATE e COMMIT sem "permission denied" nas
+--   tabelas pcp_*.
 -- * REVOKE EXECUTE de PUBLIC/anon/authenticated; GRANT EXECUTE só a
---   service_role.
--- * source é fixado dentro das RPCs como 'pcp-connect'.
+--   service_role para as RPCs e helpers utilitários.
+-- * source é fixado dentro das RPCs como 'pcp-connect' (metadados) e
+--   'connect' (lookup em public.data_sources).
 -- * Hashes de token usam pcp_hash_token() com separação de domínio
 --   'reservation:v1' | 'processing-lease:v1' | 'finalization-lease:v1'.
 -- * Erros são levantados via RAISE EXCEPTION com MESSAGE = <código neutro>.
 --
--- Constantes de janela (item 7 do preflight r3):
+-- Constantes de janela (item 7 do preflight r3.1):
 --   PCP_UPLOAD_TOKEN_TTL := 2 horas   -- emitido pelo Storage do PROJ-GDT
 --   PCP_COMMIT_DEADLINE  := 15 min
 -- =============================================================================
-
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 -- -----------------------------------------------------------------------------
 -- 1. ENUMs
@@ -69,6 +79,7 @@ CREATE TYPE public.pcp_error_code AS ENUM (
 
 -- -----------------------------------------------------------------------------
 -- 2. Helpers: hash com separação de domínio e comparação em tempo constante
+--    (item 7 B.1: sha256 nativo, sem pgcrypto)
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.pcp_hash_token(
   _domain text,
@@ -79,7 +90,7 @@ IMMUTABLE
 STRICT
 SET search_path = pg_catalog, public, pg_temp
 AS $$
-  SELECT digest(convert_to(_domain || '|' || _token, 'UTF8'), 'sha256');
+  SELECT pg_catalog.sha256(pg_catalog.convert_to(_domain || '|' || _token, 'UTF8'));
 $$;
 ALTER FUNCTION public.pcp_hash_token(text,text) OWNER TO postgres;
 REVOKE EXECUTE ON FUNCTION public.pcp_hash_token(text,text)
@@ -203,8 +214,6 @@ CREATE TABLE public.pcp_ingestion_attempts (
   processing_lease_version        integer,
   processing_lease_holder         text,
   processing_lease_expires_at     timestamptz,
-  -- Snapshot do TTL usado na abertura/takeover do lease (item 3 da r3).
-  -- Replay de pcp_commit_begin compara este valor.
   processing_lease_ttl_snapshot   interval,
 
   open_layout_version             text,
@@ -273,6 +282,16 @@ CREATE TABLE public.pcp_ingestion_attempts (
     (integrity_cause IS NOT NULL AND integrity_facts IS NOT NULL
       AND integrity_detected_at IS NOT NULL)
   ),
+  -- Item 4 (B.1): integrity_cause enum não permite valor vazio; esta
+  -- constraint documenta a invariante explicitamente para inspeção
+  -- estática ("nenhuma string vazia ou desconhecida chega ao enum").
+  CONSTRAINT pcp_attempts_integrity_cause_nonempty_chk CHECK (
+    integrity_cause IS NULL
+    OR integrity_cause IN (
+      'sha_mismatch','size_mismatch','object_missing',
+      'object_path_conflict','unknown'
+    )
+  ),
   CONSTRAINT pcp_attempts_integrity_terminal_chk CHECK (
     integrity_cause IS NULL
     OR finalization_result = 'failed_terminal'
@@ -287,6 +306,9 @@ CREATE TABLE public.pcp_ingestion_attempts (
         ('content_integrity_conflict','schema_validation_failed',
          'invariant_violated','unrecoverable_processing_error'))
   ),
+  -- Item 3 (B.1): quando import_batch_id NOT NULL, TODOS os campos de
+  -- snapshot open_* são obrigatórios (layout_version, file_name,
+  -- file_hash, total_rows, lease_holder, lease_version).
   CONSTRAINT pcp_attempts_open_snapshot_chk CHECK (
     (import_batch_id IS NULL
       AND open_layout_version IS NULL AND open_file_name IS NULL
@@ -294,11 +316,14 @@ CREATE TABLE public.pcp_ingestion_attempts (
       AND open_lease_holder IS NULL AND open_lease_version IS NULL)
     OR
     (import_batch_id IS NOT NULL
-      AND open_file_hash IS NOT NULL AND open_total_rows IS NOT NULL
+      AND open_layout_version IS NOT NULL
+      AND open_file_name     IS NOT NULL
+      AND open_file_hash     IS NOT NULL
+      AND open_total_rows    IS NOT NULL
       AND open_total_rows >= 0
-      AND open_lease_holder IS NOT NULL AND open_lease_version IS NOT NULL)
+      AND open_lease_holder  IS NOT NULL
+      AND open_lease_version IS NOT NULL)
   ),
-  -- Item 6 (r3): campos de finalização não podem existir sem finalização.
   CONSTRAINT pcp_attempts_finalization_fields_gated_chk CHECK (
     finalization_completed_at IS NOT NULL
     OR (finalization_counters IS NULL
@@ -308,14 +333,12 @@ CREATE TABLE public.pcp_ingestion_attempts (
         AND integrity_detected_at IS NULL
         AND finalization_result IS NULL)
   ),
-  -- Item 6 (r3): content_integrity_conflict exige cause + facts.
   CONSTRAINT pcp_attempts_content_conflict_needs_cause_chk CHECK (
     finalization_error_code IS DISTINCT FROM 'content_integrity_conflict'
     OR (integrity_cause IS NOT NULL AND integrity_facts IS NOT NULL)
   )
 );
 
--- Índices
 CREATE UNIQUE INDEX pcp_attempts_github_run_uk
   ON public.pcp_ingestion_attempts (ingestion_id, github_run_id);
 
@@ -338,17 +361,20 @@ GRANT ALL  ON public.pcp_ingestion_attempts TO service_role;
 ALTER TABLE public.pcp_ingestion_attempts ENABLE ROW LEVEL SECURITY;
 
 -- -----------------------------------------------------------------------------
--- 5. Triggers: current_attempt_id e succeeded_attempt_id da mesma ingestão
+-- 5. Constraint triggers de current/succeeded_attempt (item 1 B.1: SECURITY
+--    DEFINER + REVOKE de todas as roles; nenhum GRANT EXECUTE direto).
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.pcp_ingestions_check_current_attempt()
 RETURNS trigger
 LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE v_ing uuid;
 BEGIN
   IF NEW.current_attempt_id IS NULL THEN RETURN NEW; END IF;
-  SELECT ingestion_id INTO v_ing FROM public.pcp_ingestion_attempts
+  SELECT ingestion_id INTO v_ing
+    FROM public.pcp_ingestion_attempts
    WHERE id = NEW.current_attempt_id;
   IF v_ing IS NULL THEN
     RAISE EXCEPTION 'current_attempt_not_found' USING ERRCODE='P0001';
@@ -359,6 +385,10 @@ BEGIN
   RETURN NEW;
 END; $$;
 ALTER FUNCTION public.pcp_ingestions_check_current_attempt() OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.pcp_ingestions_check_current_attempt() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.pcp_ingestions_check_current_attempt() FROM anon;
+REVOKE ALL ON FUNCTION public.pcp_ingestions_check_current_attempt() FROM authenticated;
+REVOKE ALL ON FUNCTION public.pcp_ingestions_check_current_attempt() FROM service_role;
 
 CREATE CONSTRAINT TRIGGER pcp_ingestions_current_attempt_chk
   AFTER INSERT OR UPDATE OF current_attempt_id
@@ -367,10 +397,10 @@ CREATE CONSTRAINT TRIGGER pcp_ingestions_current_attempt_chk
   FOR EACH ROW
   EXECUTE FUNCTION public.pcp_ingestions_check_current_attempt();
 
--- Item 4 (r3): succeeded_attempt pertence à ingestão e está succeeded.
 CREATE OR REPLACE FUNCTION public.pcp_ingestions_check_succeeded_attempt()
 RETURNS trigger
 LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE v_ing uuid; v_state public.pcp_attempt_state;
@@ -391,6 +421,10 @@ BEGIN
   RETURN NEW;
 END; $$;
 ALTER FUNCTION public.pcp_ingestions_check_succeeded_attempt() OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.pcp_ingestions_check_succeeded_attempt() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.pcp_ingestions_check_succeeded_attempt() FROM anon;
+REVOKE ALL ON FUNCTION public.pcp_ingestions_check_succeeded_attempt() FROM authenticated;
+REVOKE ALL ON FUNCTION public.pcp_ingestions_check_succeeded_attempt() FROM service_role;
 
 CREATE CONSTRAINT TRIGGER pcp_ingestions_succeeded_attempt_chk
   AFTER INSERT OR UPDATE OF succeeded_attempt_id
@@ -439,32 +473,36 @@ CREATE POLICY import_batches_select_own_or_mgmt
     OR (actor_kind = 'user' AND imported_by = auth.uid())
   );
 
--- ACL mínima F1 (corrige a ACL ampla pré-F1; ROLLBACK restaura pré-F1).
+-- ACL mínima F1 (corrige a ACL ampla pré-F1). Item 5 (B.1): revoga
+-- também os privilégios de sandbox_exec, quando a role existir.
 REVOKE ALL ON public.import_batches FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.import_batches TO authenticated;
 GRANT ALL    ON public.import_batches TO service_role;
+DO $do$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sandbox_exec') THEN
+    EXECUTE 'REVOKE ALL ON public.import_batches FROM sandbox_exec';
+  END IF;
+END $do$;
 
 -- -----------------------------------------------------------------------------
 -- 7. CONSTRAINT TRIGGERs: espelho attempt.import_batch_id ↔ batch.pcp_attempt_id
---    (item 2 da r3: sem retorno antecipado em NULL unilateral)
+--    (item 1 B.1: SECURITY DEFINER + REVOKE de todas as roles)
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.pcp_check_attempt_batch_mirror()
 RETURNS trigger
 LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
   v_batch_attempt uuid;
   v_reverse_batch uuid;
 BEGIN
-  -- Batch que hoje aponta para ESTA attempt (deve existir e ser único
-  -- graças a import_batches_pcp_attempt_uk).
   SELECT id INTO v_reverse_batch
     FROM public.import_batches
    WHERE pcp_attempt_id = NEW.id;
 
   IF NEW.import_batch_id IS NULL THEN
-    -- NULL unilateral: se algum batch ainda aponta pra cá, é descasamento.
     IF v_reverse_batch IS NOT NULL THEN
       RAISE EXCEPTION 'attempt_batch_mirror_mismatch' USING ERRCODE='P0001',
         DETAIL='attempt_null_but_batch_still_points';
@@ -472,7 +510,6 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  -- Espelho: o batch apontado deve apontar de volta pra esta attempt.
   SELECT pcp_attempt_id INTO v_batch_attempt
     FROM public.import_batches WHERE id = NEW.import_batch_id;
   IF v_batch_attempt IS DISTINCT FROM NEW.id THEN
@@ -480,7 +517,6 @@ BEGIN
       DETAIL='batch_pointed_does_not_point_back';
   END IF;
 
-  -- Não pode existir OUTRO batch dangling apontando pra esta attempt.
   IF v_reverse_batch IS DISTINCT FROM NEW.import_batch_id THEN
     RAISE EXCEPTION 'attempt_batch_mirror_mismatch' USING ERRCODE='P0001',
       DETAIL='another_batch_still_points';
@@ -489,6 +525,10 @@ BEGIN
   RETURN NEW;
 END; $$;
 ALTER FUNCTION public.pcp_check_attempt_batch_mirror() OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.pcp_check_attempt_batch_mirror() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.pcp_check_attempt_batch_mirror() FROM anon;
+REVOKE ALL ON FUNCTION public.pcp_check_attempt_batch_mirror() FROM authenticated;
+REVOKE ALL ON FUNCTION public.pcp_check_attempt_batch_mirror() FROM service_role;
 
 CREATE CONSTRAINT TRIGGER pcp_attempt_batch_mirror_chk
   AFTER INSERT OR UPDATE OF import_batch_id
@@ -500,13 +540,13 @@ CREATE CONSTRAINT TRIGGER pcp_attempt_batch_mirror_chk
 CREATE OR REPLACE FUNCTION public.pcp_check_batch_attempt_mirror()
 RETURNS trigger
 LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
-  v_att_batch     uuid;
+  v_att_batch       uuid;
   v_reverse_attempt uuid;
 BEGIN
-  -- Attempt que hoje aponta para ESTE batch.
   SELECT id INTO v_reverse_attempt
     FROM public.pcp_ingestion_attempts
    WHERE import_batch_id = NEW.id;
@@ -534,6 +574,10 @@ BEGIN
   RETURN NEW;
 END; $$;
 ALTER FUNCTION public.pcp_check_batch_attempt_mirror() OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.pcp_check_batch_attempt_mirror() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.pcp_check_batch_attempt_mirror() FROM anon;
+REVOKE ALL ON FUNCTION public.pcp_check_batch_attempt_mirror() FROM authenticated;
+REVOKE ALL ON FUNCTION public.pcp_check_batch_attempt_mirror() FROM service_role;
 
 CREATE CONSTRAINT TRIGGER pcp_batch_attempt_mirror_chk
   AFTER INSERT OR UPDATE OF pcp_attempt_id
@@ -543,11 +587,8 @@ CREATE CONSTRAINT TRIGGER pcp_batch_attempt_mirror_chk
   EXECUTE FUNCTION public.pcp_check_batch_attempt_mirror();
 
 -- -----------------------------------------------------------------------------
--- 8. Helpers de normalização/digest (item 5 da r3 — sem casts brutos)
+-- 8. Helpers de normalização/digest
 -- -----------------------------------------------------------------------------
--- Helper interno: extrai inteiro não-negativo dentro de int32 a partir
--- de jsonb 'number', reemitindo códigos controlados. Levantamos SQLSTATE
--- customizado para preservar SQLERRM = <código>.
 CREATE OR REPLACE FUNCTION public.pcp_json_to_uint32(_v jsonb, _neg_ok boolean)
 RETURNS bigint
 LANGUAGE plpgsql IMMUTABLE
@@ -630,7 +671,7 @@ BEGIN
       END IF;
     END LOOP;
     v_total := (out_j->>'totalRows')::bigint;
-    IF v_sum <> v_total THEN
+    IF v_sum IS DISTINCT FROM v_total THEN
       RAISE EXCEPTION 'counters_invalid' USING ERRCODE='P0001',
         DETAIL='sum_mismatch_total';
     END IF;
@@ -702,7 +743,8 @@ CREATE OR REPLACE FUNCTION public.pcp_finalization_digest(
 LANGUAGE sql IMMUTABLE
 SET search_path = pg_catalog, public, pg_temp
 AS $$
-  SELECT digest(convert_to(
+  -- Item 7 (B.1): sha256 nativo (sem pgcrypto).
+  SELECT pg_catalog.sha256(pg_catalog.convert_to(
     jsonb_build_object(
       'attempt_id',      _attempt_id,
       'result',          _result,
@@ -710,7 +752,7 @@ AS $$
       'integrity_cause', coalesce(_integrity_cause, ''),
       'integrity_facts', coalesce(_facts_norm, 'null'::jsonb),
       'error_code',      coalesce(_error_code, '')
-    )::text, 'UTF8'), 'sha256');
+    )::text, 'UTF8'));
 $$;
 ALTER FUNCTION public.pcp_finalization_digest(uuid,text,jsonb,text,jsonb,text)
   OWNER TO postgres;
@@ -759,7 +801,7 @@ BEGIN
     RAISE EXCEPTION 'row_count_invalid' USING ERRCODE='P0001';
   END IF;
   IF _reference_date IS NULL OR _extracted_at IS NULL
-     OR _github_run_id IS NULL OR _github_run_id = ''
+     OR _github_run_id IS NULL OR btrim(_github_run_id) = ''
      OR _reservation_token_hash IS NULL
      OR octet_length(_reservation_token_hash) <> 32 THEN
     RAISE EXCEPTION 'prepare_arg_invalid' USING ERRCODE='P0001';
@@ -778,15 +820,12 @@ BEGIN
   v_may_until := now() + v_ttl;
 
   IF FOUND THEN
-    -- Item 1 (r3): metadados ANTES de qualquer resolução, inclusive
-    -- succeeded → duplicate. Divergência sempre resulta em conflito.
-    IF v_ing.size_bytes    <> _size_bytes
-       OR v_ing.row_count  <> _row_count
-       OR v_ing.reference_date <> _reference_date THEN
+    IF v_ing.size_bytes IS DISTINCT FROM _size_bytes
+       OR v_ing.row_count IS DISTINCT FROM _row_count
+       OR v_ing.reference_date IS DISTINCT FROM _reference_date THEN
       RAISE EXCEPTION 'content_metadata_conflict' USING ERRCODE='P0001';
     END IF;
 
-    -- Só agora: succeeded ⇒ duplicate sem qualquer mutação.
     IF v_ing.status = 'succeeded' THEN
       RETURN jsonb_build_object(
         'resolution',            'duplicate',
@@ -797,7 +836,6 @@ BEGIN
       );
     END IF;
 
-    -- Replay reserved por (ingestion_id, github_run_id)
     SELECT * INTO v_att
       FROM public.pcp_ingestion_attempts
      WHERE ingestion_id = v_ing.id
@@ -903,7 +941,10 @@ GRANT  EXECUTE ON FUNCTION public.pcp_prepare(text,bigint,integer,date,timestamp
   TO service_role;
 
 -- =============================================================================
--- 10. RPC: pcp_commit_begin  (item 3 da r3 — persistir TTL snapshot)
+-- 10. RPC: pcp_commit_begin
+--     Item 2 (B.1): validação completa de args + IS DISTINCT FROM em versões.
+--     Item 3 (B.1): no replay, lease expirado NÃO retorna mode='replay';
+--     retorna lease_expired.
 -- =============================================================================
 CREATE OR REPLACE FUNCTION public.pcp_commit_begin(
   _attempt_id                    uuid,
@@ -924,8 +965,11 @@ DECLARE
   v_new_ver  integer;
   v_exp      timestamptz;
 BEGIN
-  IF _attempt_id IS NULL OR _reservation_token IS NULL
-     OR _new_processing_lease_token IS NULL OR _holder IS NULL OR _holder = ''
+  IF _attempt_id IS NULL
+     OR _reservation_token IS NULL OR btrim(_reservation_token) = ''
+     OR _reservation_token_version IS NULL OR _reservation_token_version < 1
+     OR _new_processing_lease_token IS NULL OR btrim(_new_processing_lease_token) = ''
+     OR _holder IS NULL OR btrim(_holder) = ''
      OR _lease_ttl IS NULL OR _lease_ttl <= interval '0' THEN
     RAISE EXCEPTION 'commit_begin_arg_invalid' USING ERRCODE='P0001';
   END IF;
@@ -939,7 +983,13 @@ BEGIN
   v_res_hash := public.pcp_hash_token('reservation:v1', _reservation_token);
 
   IF v_att.state = 'uploaded' THEN
-    IF v_att.reservation_token_version <> _reservation_token_version
+    -- Item 3 (B.1): rejeita replay se lease vigente já expirou.
+    IF v_att.processing_lease_expires_at IS NULL
+       OR v_att.processing_lease_expires_at < now() THEN
+      RAISE EXCEPTION 'lease_expired' USING ERRCODE='P0001';
+    END IF;
+
+    IF v_att.reservation_token_version IS DISTINCT FROM _reservation_token_version
        OR NOT public.pcp_bytea_eq_ct(v_res_hash, v_att.reservation_token_hash) THEN
       RAISE EXCEPTION 'idempotent_conflict' USING ERRCODE='P0001';
     END IF;
@@ -953,7 +1003,6 @@ BEGIN
       RAISE EXCEPTION 'idempotent_conflict' USING ERRCODE='P0001',
         DETAIL='holder_mismatch';
     END IF;
-    -- Item 3 (r3): TTL divergente ⇒ idempotent_conflict.
     IF v_att.processing_lease_ttl_snapshot IS DISTINCT FROM _lease_ttl THEN
       RAISE EXCEPTION 'idempotent_conflict' USING ERRCODE='P0001',
         DETAIL='lease_ttl_mismatch';
@@ -973,7 +1022,7 @@ BEGIN
   IF v_att.commit_deadline < now() THEN
     RAISE EXCEPTION 'reservation_expired' USING ERRCODE='P0001';
   END IF;
-  IF v_att.reservation_token_version <> _reservation_token_version THEN
+  IF v_att.reservation_token_version IS DISTINCT FROM _reservation_token_version THEN
     RAISE EXCEPTION 'reservation_token_superseded' USING ERRCODE='P0001';
   END IF;
   IF NOT public.pcp_bytea_eq_ct(v_res_hash, v_att.reservation_token_hash) THEN
@@ -1011,7 +1060,8 @@ GRANT  EXECUTE ON FUNCTION public.pcp_commit_begin(uuid,text,integer,text,text,i
   TO service_role;
 
 -- =============================================================================
--- 11. RPCs: pcp_lease_renew (item 3 r3 — não encurta) / pcp_lease_takeover
+-- 11. RPCs: pcp_lease_renew / pcp_lease_takeover
+--     Item 2 (B.1): validação completa de argumentos + IS DISTINCT FROM.
 -- =============================================================================
 CREATE OR REPLACE FUNCTION public.pcp_lease_renew(
   _attempt_id             uuid,
@@ -1026,7 +1076,11 @@ AS $$
 DECLARE v_att public.pcp_ingestion_attempts%ROWTYPE;
         v_hash bytea; v_exp timestamptz;
 BEGIN
-  IF _extend_by IS NULL OR _extend_by <= interval '0' THEN
+  IF _attempt_id IS NULL
+     OR _lease_token IS NULL OR btrim(_lease_token) = ''
+     OR _lease_version IS NULL OR _lease_version < 1
+     OR _holder IS NULL OR btrim(_holder) = ''
+     OR _extend_by IS NULL OR _extend_by <= interval '0' THEN
     RAISE EXCEPTION 'lease_renew_arg_invalid' USING ERRCODE='P0001';
   END IF;
   SELECT * INTO v_att FROM public.pcp_ingestion_attempts
@@ -1041,7 +1095,7 @@ BEGIN
      OR v_att.processing_lease_expires_at < now() THEN
     RAISE EXCEPTION 'lease_expired' USING ERRCODE='P0001';
   END IF;
-  IF v_att.processing_lease_version <> _lease_version THEN
+  IF v_att.processing_lease_version IS DISTINCT FROM _lease_version THEN
     RAISE EXCEPTION 'lease_superseded' USING ERRCODE='P0001';
   END IF;
   IF v_att.processing_lease_holder IS DISTINCT FROM _holder THEN
@@ -1084,8 +1138,10 @@ AS $$
 DECLARE v_att public.pcp_ingestion_attempts%ROWTYPE;
         v_new_hash bytea; v_new_ver integer; v_exp timestamptz;
 BEGIN
-  IF _lease_ttl IS NULL OR _lease_ttl <= interval '0'
-     OR _new_holder IS NULL OR _new_holder = '' THEN
+  IF _attempt_id IS NULL
+     OR _new_lease_token IS NULL OR btrim(_new_lease_token) = ''
+     OR _new_holder IS NULL OR btrim(_new_holder) = ''
+     OR _lease_ttl IS NULL OR _lease_ttl <= interval '0' THEN
     RAISE EXCEPTION 'lease_takeover_arg_invalid' USING ERRCODE='P0001';
   END IF;
   SELECT * INTO v_att FROM public.pcp_ingestion_attempts
@@ -1126,7 +1182,10 @@ GRANT  EXECUTE ON FUNCTION public.pcp_lease_takeover(uuid,text,text,interval)
   TO service_role;
 
 -- =============================================================================
--- 12. RPC: pcp_open_import_batch_system  (inalterada estruturalmente)
+-- 12. RPC: pcp_open_import_batch_system
+--     Item 3 (B.1): replay endurecido — valida lease vigente, snapshot open_*,
+--     linha real de import_batches, current_attempt_id da ingestão e estados
+--     compatíveis. Nenhuma unique/check/FK/enum violation escapa como contrato.
 -- =============================================================================
 CREATE OR REPLACE FUNCTION public.pcp_open_import_batch_system(
   _attempt_id                 uuid,
@@ -1145,13 +1204,19 @@ DECLARE
   v_source constant text := 'connect';
   v_att       public.pcp_ingestion_attempts%ROWTYPE;
   v_ing       public.pcp_ingestions%ROWTYPE;
+  v_batch     public.import_batches%ROWTYPE;
   v_hash      bytea;
   v_batch_id  uuid;
   v_source_id uuid;
   v_fh_norm   text;
 BEGIN
-  IF _attempt_id IS NULL OR _processing_lease_token IS NULL
-     OR _processing_lease_holder IS NULL OR _processing_lease_holder = ''
+  -- Item 2 (B.1): validação completa de argumentos ANTES de qualquer leitura.
+  IF _attempt_id IS NULL
+     OR _processing_lease_token IS NULL OR btrim(_processing_lease_token) = ''
+     OR _processing_lease_version IS NULL OR _processing_lease_version < 1
+     OR _processing_lease_holder IS NULL OR btrim(_processing_lease_holder) = ''
+     OR _layout_version IS NULL OR btrim(_layout_version) = ''
+     OR _file_name IS NULL OR btrim(_file_name) = ''
      OR _total_rows IS NULL OR _total_rows < 0
      OR _file_hash IS NULL THEN
     RAISE EXCEPTION 'open_batch_arg_invalid' USING ERRCODE='P0001';
@@ -1170,31 +1235,108 @@ BEGIN
 
   v_hash := public.pcp_hash_token('processing-lease:v1', _processing_lease_token);
 
+  -- Carrega ingestion (usada tanto no replay quanto no fluxo novo).
+  SELECT * INTO v_ing FROM public.pcp_ingestions
+   WHERE id = v_att.ingestion_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'invalid_state' USING ERRCODE='P0001',
+      DETAIL='ingestion_missing';
+  END IF;
+
+  -- ===================================================================
+  -- Ramo REPLAY: import_batch_id já presente.
+  -- Item 3 (B.1): valida integralmente estado, lease vigente, snapshot,
+  -- linha real do batch e vínculo bidirecional antes de retornar.
+  -- ===================================================================
   IF v_att.import_batch_id IS NOT NULL THEN
-    IF v_att.processing_lease_version <> _processing_lease_version THEN
-      RAISE EXCEPTION 'idempotent_conflict' USING ERRCODE='P0001',
-        DETAIL='lease_version';
+    -- (1) tentativa deve estar em 'processing'; qualquer outra
+    -- (uploaded/succeeded/failed_*/expired/orphaned) invalida o replay.
+    IF v_att.state <> 'processing' THEN
+      RAISE EXCEPTION 'invalid_state' USING ERRCODE='P0001',
+        DETAIL = format('replay_expected=processing actual=%s', v_att.state);
+    END IF;
+
+    -- (2) lease deve estar vigente.
+    IF v_att.processing_lease_expires_at IS NULL
+       OR v_att.processing_lease_expires_at < now() THEN
+      RAISE EXCEPTION 'lease_expired' USING ERRCODE='P0001';
+    END IF;
+
+    -- (3) versão / token / holder atuais devem bater com os fornecidos.
+    IF v_att.processing_lease_version IS DISTINCT FROM _processing_lease_version THEN
+      RAISE EXCEPTION 'lease_superseded' USING ERRCODE='P0001';
     END IF;
     IF NOT public.pcp_bytea_eq_ct(v_hash, v_att.processing_lease_token_hash) THEN
-      RAISE EXCEPTION 'idempotent_conflict' USING ERRCODE='P0001',
-        DETAIL='lease_token';
+      RAISE EXCEPTION 'lease_invalid' USING ERRCODE='P0001',
+        DETAIL='token';
     END IF;
     IF v_att.processing_lease_holder IS DISTINCT FROM _processing_lease_holder THEN
-      RAISE EXCEPTION 'idempotent_conflict' USING ERRCODE='P0001',
-        DETAIL='lease_holder';
+      RAISE EXCEPTION 'lease_invalid' USING ERRCODE='P0001',
+        DETAIL='holder';
     END IF;
-    IF v_att.open_layout_version IS DISTINCT FROM _layout_version
-       OR v_att.open_file_name IS DISTINCT FROM _file_name
-       OR v_att.open_file_hash IS DISTINCT FROM v_fh_norm
-       OR v_att.open_total_rows IS DISTINCT FROM _total_rows
+
+    -- (4) snapshot open_* deve bater exatamente com os args e com a
+    -- versão/holder correntes (defesa contra takeover posterior).
+    IF v_att.open_lease_version IS DISTINCT FROM v_att.processing_lease_version
        OR v_att.open_lease_version IS DISTINCT FROM _processing_lease_version
-       OR v_att.open_lease_holder IS DISTINCT FROM _processing_lease_holder THEN
+       OR v_att.open_lease_holder  IS DISTINCT FROM v_att.processing_lease_holder
+       OR v_att.open_lease_holder  IS DISTINCT FROM _processing_lease_holder
+       OR v_att.open_layout_version IS DISTINCT FROM _layout_version
+       OR v_att.open_file_name      IS DISTINCT FROM _file_name
+       OR v_att.open_file_hash      IS DISTINCT FROM v_fh_norm
+       OR v_att.open_total_rows     IS DISTINCT FROM _total_rows THEN
       RAISE EXCEPTION 'idempotent_conflict' USING ERRCODE='P0001',
-        DETAIL='open_metadata';
+        DETAIL='open_snapshot';
     END IF;
+
+    -- (5) ingestion deve continuar apontando esta attempt e em estado
+    -- compatível.
+    IF v_ing.current_attempt_id IS DISTINCT FROM v_att.id THEN
+      RAISE EXCEPTION 'invalid_state' USING ERRCODE='P0001',
+        DETAIL='ingestion_current_attempt_moved';
+    END IF;
+    IF v_ing.status NOT IN ('active') THEN
+      RAISE EXCEPTION 'invalid_state' USING ERRCODE='P0001',
+        DETAIL = format('ingestion_status=%s', v_ing.status);
+    END IF;
+
+    -- (6) linha real do batch precisa existir e bater com attempt + args.
+    SELECT * INTO v_batch FROM public.import_batches
+     WHERE id = v_att.import_batch_id;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'batch_replay_incompatible' USING ERRCODE='P0001',
+        DETAIL='batch_missing';
+    END IF;
+    IF v_batch.pcp_attempt_id IS DISTINCT FROM v_att.id
+       OR v_batch.actor_kind  IS DISTINCT FROM 'system'
+       OR v_batch.origin      IS DISTINCT FROM 'pcp-connect'
+       OR v_batch.imported_by IS NOT NULL
+       OR v_batch.status      IS DISTINCT FROM 'running'
+       OR v_batch.layout_version IS DISTINCT FROM _layout_version
+       OR v_batch.file_name      IS DISTINCT FROM _file_name
+       OR v_batch.file_hash      IS DISTINCT FROM v_fh_norm
+       OR v_batch.total_rows     IS DISTINCT FROM _total_rows THEN
+      RAISE EXCEPTION 'batch_replay_incompatible' USING ERRCODE='P0001',
+        DETAIL='batch_snapshot';
+    END IF;
+
+    -- (7) fonte connect esperada.
+    SELECT id INTO v_source_id FROM public.data_sources
+     WHERE code = v_source AND active = true;
+    IF v_source_id IS NULL THEN
+      RAISE EXCEPTION 'source_not_found' USING ERRCODE='P0001';
+    END IF;
+    IF v_batch.data_source_id IS DISTINCT FROM v_source_id THEN
+      RAISE EXCEPTION 'batch_replay_incompatible' USING ERRCODE='P0001',
+        DETAIL='data_source';
+    END IF;
+
     RETURN v_att.import_batch_id;
   END IF;
 
+  -- ===================================================================
+  -- Ramo NOVO: abertura de batch.
+  -- ===================================================================
   IF v_att.state <> 'uploaded' THEN
     RAISE EXCEPTION 'invalid_state' USING ERRCODE='P0001',
       DETAIL = format('expected=uploaded actual=%s', v_att.state);
@@ -1203,7 +1345,7 @@ BEGIN
      OR v_att.processing_lease_expires_at < now() THEN
     RAISE EXCEPTION 'lease_expired' USING ERRCODE='P0001';
   END IF;
-  IF v_att.processing_lease_version <> _processing_lease_version THEN
+  IF v_att.processing_lease_version IS DISTINCT FROM _processing_lease_version THEN
     RAISE EXCEPTION 'lease_superseded' USING ERRCODE='P0001';
   END IF;
   IF NOT public.pcp_bytea_eq_ct(v_hash, v_att.processing_lease_token_hash) THEN
@@ -1215,13 +1357,11 @@ BEGIN
       DETAIL='holder';
   END IF;
 
-  SELECT * INTO v_ing FROM public.pcp_ingestions
-   WHERE id = v_att.ingestion_id;
   IF v_fh_norm <> v_ing.sha256 THEN
     RAISE EXCEPTION 'open_batch_content_mismatch' USING ERRCODE='P0001',
       DETAIL='file_hash';
   END IF;
-  IF _total_rows <> v_ing.row_count THEN
+  IF _total_rows IS DISTINCT FROM v_ing.row_count THEN
     RAISE EXCEPTION 'open_batch_content_mismatch' USING ERRCODE='P0001',
       DETAIL='total_rows';
   END IF;
@@ -1265,7 +1405,10 @@ GRANT  EXECUTE ON FUNCTION public.pcp_open_import_batch_system(uuid,text,integer
   TO service_role;
 
 -- =============================================================================
--- 13. RPC: pcp_finalize  (inalterada estruturalmente; usa constraints r3)
+-- 13. RPC: pcp_finalize
+--     Item 2 (B.1): validação completa de argumentos + IS DISTINCT FROM.
+--     Item 4 (B.1): integrity_cause validada ANTES do cast; texto canônico
+--     usado em digest, replay, armazenamento e cast.
 -- =============================================================================
 CREATE OR REPLACE FUNCTION public.pcp_finalize(
   _attempt_id                   uuid,
@@ -1287,6 +1430,7 @@ DECLARE
   v_hash       bytea;
   v_counters   jsonb;
   v_facts      jsonb;
+  v_cause_txt  text;
   v_cause      public.pcp_integrity_cause;
   v_digest     bytea;
   v_state      public.pcp_attempt_state;
@@ -1294,12 +1438,16 @@ DECLARE
   v_upd_batch  integer;
   v_err_msg    text;
 BEGIN
+  -- Item 2 (B.1): args obrigatórios.
+  IF _attempt_id IS NULL
+     OR _processing_lease_token IS NULL OR btrim(_processing_lease_token) = ''
+     OR _processing_lease_version IS NULL OR _processing_lease_version < 1
+     OR _processing_lease_holder IS NULL OR btrim(_processing_lease_holder) = '' THEN
+    RAISE EXCEPTION 'finalize_arg_invalid' USING ERRCODE='P0001';
+  END IF;
+
   IF _result NOT IN ('succeeded','failed_retryable','failed_terminal') THEN
     RAISE EXCEPTION 'invalid_result' USING ERRCODE='P0001';
-  END IF;
-  IF _processing_lease_holder IS NULL OR _processing_lease_holder = '' THEN
-    RAISE EXCEPTION 'finalize_arg_invalid' USING ERRCODE='P0001',
-      DETAIL='holder';
   END IF;
 
   IF _result = 'succeeded' AND _error_code IS NOT NULL THEN
@@ -1331,21 +1479,36 @@ BEGIN
      AND _error_code <> 'content_integrity_conflict' THEN
     RAISE EXCEPTION 'integrity_requires_content_conflict' USING ERRCODE='P0001';
   END IF;
-  -- Item 6 (r3): content_integrity_conflict exige cause+facts.
   IF _error_code = 'content_integrity_conflict'
      AND (_integrity_cause IS NULL OR _integrity_facts IS NULL) THEN
     RAISE EXCEPTION 'content_conflict_requires_cause' USING ERRCODE='P0001';
   END IF;
 
+  -- Item 4 (B.1): normalização textual ANTES do cast.
+  IF _integrity_cause IS NULL THEN
+    v_cause_txt := NULL;
+    v_cause     := NULL;
+  ELSE
+    v_cause_txt := lower(btrim(_integrity_cause));
+    IF v_cause_txt = '' THEN
+      RAISE EXCEPTION 'integrity_cause_invalid' USING ERRCODE='P0001',
+        DETAIL='empty';
+    END IF;
+    IF v_cause_txt NOT IN ('sha_mismatch','size_mismatch',
+                           'object_missing','object_path_conflict','unknown') THEN
+      RAISE EXCEPTION 'integrity_cause_invalid' USING ERRCODE='P0001',
+        DETAIL='unknown';
+    END IF;
+    v_cause := v_cause_txt::public.pcp_integrity_cause;
+  END IF;
+
   v_counters := public.pcp_normalize_counters(coalesce(_counters, '{}'::jsonb),
                                               _result);
   v_facts    := public.pcp_normalize_integrity_facts(_integrity_facts);
-  v_cause    := CASE WHEN _integrity_cause IS NULL OR _integrity_cause = ''
-                     THEN NULL
-                     ELSE _integrity_cause::public.pcp_integrity_cause END;
 
+  -- Digest usa texto canônico (item 4 B.1).
   v_digest := public.pcp_finalization_digest(
-    _attempt_id, _result, v_counters, _integrity_cause, v_facts,
+    _attempt_id, _result, v_counters, v_cause_txt, v_facts,
     _error_code::text);
 
   SELECT * INTO v_att FROM public.pcp_ingestion_attempts
@@ -1355,7 +1518,7 @@ BEGIN
   END IF;
 
   v_hash := public.pcp_hash_token('processing-lease:v1',
-                                  coalesce(_processing_lease_token, ''));
+                                  _processing_lease_token);
 
   IF v_att.state IN ('succeeded','failed_retryable','failed_terminal',
                      'expired','orphaned') THEN
@@ -1364,9 +1527,9 @@ BEGIN
         DETAIL='no_prior_finalization';
     END IF;
     IF NOT public.pcp_bytea_eq_ct(v_hash, v_att.finalization_lease_token_hash)
-       OR v_att.finalization_lease_version <> _processing_lease_version
-       OR v_att.finalization_lease_holder IS DISTINCT FROM _processing_lease_holder
-       OR v_att.finalization_result <> _result
+       OR v_att.finalization_lease_version IS DISTINCT FROM _processing_lease_version
+       OR v_att.finalization_lease_holder  IS DISTINCT FROM _processing_lease_holder
+       OR v_att.finalization_result        IS DISTINCT FROM _result
        OR NOT public.pcp_bytea_eq_ct(v_digest, v_att.finalization_payload_digest) THEN
       RAISE EXCEPTION 'idempotent_conflict' USING ERRCODE='P0001';
     END IF;
@@ -1384,7 +1547,7 @@ BEGIN
      OR v_att.processing_lease_expires_at < now() THEN
     RAISE EXCEPTION 'lease_expired' USING ERRCODE='P0001';
   END IF;
-  IF v_att.processing_lease_version <> _processing_lease_version THEN
+  IF v_att.processing_lease_version IS DISTINCT FROM _processing_lease_version THEN
     RAISE EXCEPTION 'lease_superseded' USING ERRCODE='P0001';
   END IF;
   IF NOT public.pcp_bytea_eq_ct(v_hash, v_att.processing_lease_token_hash) THEN
@@ -1415,7 +1578,7 @@ BEGIN
   IF _result = 'succeeded' THEN
     SELECT * INTO v_ing FROM public.pcp_ingestions
      WHERE id = v_att.ingestion_id;
-    IF (v_counters->>'totalRows')::bigint <> v_ing.row_count THEN
+    IF (v_counters->>'totalRows')::bigint IS DISTINCT FROM v_ing.row_count THEN
       RAISE EXCEPTION 'counters_invalid' USING ERRCODE='P0001',
         DETAIL='total_rows_ne_ingestion_row_count';
     END IF;
@@ -1518,14 +1681,22 @@ ALTER TABLE public.pcp_ingestions
 COMMIT;
 
 -- =============================================================================
--- ROLLBACK EXECUTÁVEL (item 9 do Turno B — restaura snapshot pré-F1 completo).
+-- 15. ROLLBACK EXECUTÁVEL — item 6 (B.1).
+-- Ordem endurecida para funcionar mesmo com batches sistêmicos já criados
+-- (imported_by NULL). Exclui EXCLUSIVAMENTE batches criados pela F1
+-- (actor_kind='system' AND origin='pcp-connect' AND imported_by IS NULL)
+-- antes de restaurar NOT NULL em import_batches.imported_by. Nenhum
+-- UPDATE atribui UUID fictício. Nenhum DELETE ocorre fora deste bloco.
 -- Bloco único, executável e mecanicamente extraível entre os marcadores
 -- literais abaixo. Não existe nenhum outro corpo de rollback neste arquivo.
 -- =============================================================================
 -- >>> BEGIN F1 ROLLBACK EXECUTABLE <<<
 BEGIN;
+  -- (1) FKs circulares.
   ALTER TABLE public.pcp_ingestions DROP CONSTRAINT pcp_ingestions_succeeded_attempt_fk;
   ALTER TABLE public.pcp_ingestions DROP CONSTRAINT pcp_ingestions_current_attempt_fk;
+
+  -- (2) RPCs que dependem dos objetos F1.
   DROP FUNCTION public.pcp_finalize(uuid,text,integer,text,text,jsonb,text,jsonb,public.pcp_error_code);
   DROP FUNCTION public.pcp_open_import_batch_system(uuid,text,integer,text,text,text,text,integer);
   DROP FUNCTION public.pcp_lease_takeover(uuid,text,text,interval);
@@ -1536,11 +1707,67 @@ BEGIN;
   DROP FUNCTION public.pcp_normalize_integrity_facts(jsonb);
   DROP FUNCTION public.pcp_normalize_counters(jsonb, text);
   DROP FUNCTION public.pcp_json_to_uint32(jsonb, boolean);
+
+  -- (3) Triggers de espelho attempt ↔ batch.
   DROP TRIGGER pcp_batch_attempt_mirror_chk ON public.import_batches;
-  DROP FUNCTION public.pcp_check_batch_attempt_mirror();
   DROP TRIGGER pcp_attempt_batch_mirror_chk ON public.pcp_ingestion_attempts;
+
+  -- (4) Funções dos triggers de espelho.
+  DROP FUNCTION public.pcp_check_batch_attempt_mirror();
   DROP FUNCTION public.pcp_check_attempt_batch_mirror();
-  -- Restaura ACL pré-F1 de import_batches (registrada em §3 do preflight r3.1).
+
+  -- (5) Índice único parcial de pcp_attempt_id.
+  DROP INDEX public.import_batches_pcp_attempt_uk;
+
+  -- (6) CHECK de forma de ator (deve sair antes de dropar as colunas).
+  ALTER TABLE public.import_batches DROP CONSTRAINT import_batches_actor_shape_chk;
+
+  -- (7) Remove APENAS a coluna FK circular pcp_attempt_id.
+  ALTER TABLE public.import_batches DROP COLUMN pcp_attempt_id;
+
+  -- (8) Triggers current/succeeded de pcp_ingestions.
+  DROP TRIGGER pcp_ingestions_succeeded_attempt_chk ON public.pcp_ingestions;
+  DROP TRIGGER pcp_ingestions_current_attempt_chk  ON public.pcp_ingestions;
+
+  -- (9) Funções desses triggers.
+  DROP FUNCTION public.pcp_ingestions_check_succeeded_attempt();
+  DROP FUNCTION public.pcp_ingestions_check_current_attempt();
+
+  -- (10) Tabelas F1.
+  DROP TABLE public.pcp_ingestion_attempts;
+  DROP TABLE public.pcp_ingestions;
+
+  -- (11) DELETE restrito EXCLUSIVAMENTE aos batches sistêmicos criados
+  -- pela própria F1. Nenhum outro registro é afetado.
+  DELETE FROM public.import_batches
+   WHERE actor_kind = 'system'
+     AND origin = 'pcp-connect'
+     AND imported_by IS NULL;
+
+  -- (12) Fail-fast: nenhuma linha com imported_by IS NULL pode restar.
+  DO $chk$ DECLARE n integer;
+  BEGIN
+    SELECT count(*) INTO n FROM public.import_batches WHERE imported_by IS NULL;
+    IF n <> 0 THEN
+      RAISE EXCEPTION
+        'rollback_aborted:import_batches_still_has_null_imported_by count=%', n
+        USING ERRCODE='P0001';
+    END IF;
+  END $chk$;
+
+  -- (13) Remove colunas origin e actor_kind.
+  ALTER TABLE public.import_batches DROP COLUMN origin;
+  ALTER TABLE public.import_batches DROP COLUMN actor_kind;
+
+  -- (14) Restaura imported_by NOT NULL.
+  ALTER TABLE public.import_batches ALTER COLUMN imported_by SET NOT NULL;
+
+  -- (15) Restaura policy e ACL pré-F1 de import_batches.
+  DROP POLICY import_batches_select_own_or_mgmt ON public.import_batches;
+  CREATE POLICY import_batches_select_own_or_mgmt ON public.import_batches
+    FOR SELECT TO authenticated
+    USING (public.is_management(auth.uid()) OR imported_by = auth.uid());
+
   REVOKE ALL ON public.import_batches FROM authenticated, service_role;
   GRANT INSERT, SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
     ON public.import_batches TO anon;
@@ -1558,21 +1785,8 @@ BEGIN;
       EXECUTE 'GRANT MAINTAIN ON public.import_batches TO anon, authenticated, service_role';
     END IF;
   END $do$;
-  DROP INDEX public.import_batches_pcp_attempt_uk;
-  DROP POLICY import_batches_select_own_or_mgmt ON public.import_batches;
-  CREATE POLICY import_batches_select_own_or_mgmt ON public.import_batches
-    FOR SELECT TO authenticated
-    USING (public.is_management(auth.uid()) OR imported_by = auth.uid());
-  ALTER TABLE public.import_batches DROP CONSTRAINT import_batches_actor_shape_chk;
-  ALTER TABLE public.import_batches
-    DROP COLUMN pcp_attempt_id, DROP COLUMN origin, DROP COLUMN actor_kind;
-  ALTER TABLE public.import_batches ALTER COLUMN imported_by SET NOT NULL;
-  DROP TRIGGER pcp_ingestions_succeeded_attempt_chk ON public.pcp_ingestions;
-  DROP FUNCTION public.pcp_ingestions_check_succeeded_attempt();
-  DROP TRIGGER pcp_ingestions_current_attempt_chk ON public.pcp_ingestions;
-  DROP FUNCTION public.pcp_ingestions_check_current_attempt();
-  DROP TABLE public.pcp_ingestion_attempts;
-  DROP TABLE public.pcp_ingestions;
+
+  -- (16) Helpers e tipos restantes.
   DROP FUNCTION public.pcp_error_message_for(text, public.pcp_error_code);
   DROP FUNCTION public.pcp_norm_extracted_at(timestamptz);
   DROP FUNCTION public.pcp_bytea_eq_ct(bytea,bytea);
@@ -1583,4 +1797,3 @@ BEGIN;
   DROP TYPE public.pcp_ingestion_status;
 COMMIT;
 -- >>> END F1 ROLLBACK EXECUTABLE <<<
-
