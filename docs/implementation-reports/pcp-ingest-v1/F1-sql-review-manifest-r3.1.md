@@ -112,9 +112,9 @@ de baseline mecânica.
 **Pontos abertos (não fechados por C.1.a.3):**
 
 - Aprovação do próprio C.1.a (C.1.a.3 pendente de auditoria).
-- C.1.b — reescrita do `F1-test-plan-r3.1.sql`.
-- C.1.c — verificação cruzada test plan ↔ baseline.
-- C.1.d — encerramento formal do Turno C.
+- C.1.b — reescrita de T1–T20, helpers `pg_temp` e T28.
+- C.1.c — reescrita comportamental de T21–T27 e T30–T58.
+- C.1.d — T59/T60, incorporação mecânica de T29 e manifesto final.
 - Auditoria final do Turno C.
 
 ## 10. Confirmação de zero execução / zero mutação
