@@ -1456,7 +1456,15 @@ BEGIN
     RAISE EXCEPTION 'finalize_arg_invalid' USING ERRCODE='P0001';
   END IF;
 
-  IF _result NOT IN ('succeeded','failed_retryable','failed_terminal') THEN
+  -- Item 2 (B.2): _result NULL é rejeitado explicitamente antes de
+  -- qualquer digest/cast/UPDATE ou constraint.
+  IF _result IS NULL
+     OR _result NOT IN (
+       'succeeded',
+       'failed_retryable',
+       'failed_terminal'
+     )
+  THEN
     RAISE EXCEPTION 'invalid_result' USING ERRCODE='P0001';
   END IF;
 
@@ -1479,22 +1487,9 @@ BEGIN
       DETAIL='terminal';
   END IF;
 
-  IF (_integrity_cause IS NULL) <> (_integrity_facts IS NULL) THEN
-    RAISE EXCEPTION 'integrity_pair_invalid' USING ERRCODE='P0001';
-  END IF;
-  IF _integrity_cause IS NOT NULL AND _result <> 'failed_terminal' THEN
-    RAISE EXCEPTION 'integrity_requires_terminal' USING ERRCODE='P0001';
-  END IF;
-  IF _integrity_cause IS NOT NULL
-     AND _error_code <> 'content_integrity_conflict' THEN
-    RAISE EXCEPTION 'integrity_requires_content_conflict' USING ERRCODE='P0001';
-  END IF;
-  IF _error_code = 'content_integrity_conflict'
-     AND (_integrity_cause IS NULL OR _integrity_facts IS NULL) THEN
-    RAISE EXCEPTION 'content_conflict_requires_cause' USING ERRCODE='P0001';
-  END IF;
-
-  -- Item 4 (B.1): normalização textual ANTES do cast.
+  -- Item 1 (B.2): normalização textual de integrity_cause ANTES das
+  -- regras de par/terminal/conflict/cause. As regras subsequentes
+  -- consomem v_cause_txt, nunca o input bruto _integrity_cause.
   IF _integrity_cause IS NULL THEN
     v_cause_txt := NULL;
     v_cause     := NULL;
@@ -1510,6 +1505,22 @@ BEGIN
         DETAIL='unknown';
     END IF;
     v_cause := v_cause_txt::public.pcp_integrity_cause;
+  END IF;
+
+  -- Regras de par/terminal/conflict/cause aplicadas SOBRE v_cause_txt.
+  IF (v_cause_txt IS NULL) <> (_integrity_facts IS NULL) THEN
+    RAISE EXCEPTION 'integrity_pair_invalid' USING ERRCODE='P0001';
+  END IF;
+  IF v_cause_txt IS NOT NULL AND _result <> 'failed_terminal' THEN
+    RAISE EXCEPTION 'integrity_requires_terminal' USING ERRCODE='P0001';
+  END IF;
+  IF v_cause_txt IS NOT NULL
+     AND _error_code <> 'content_integrity_conflict' THEN
+    RAISE EXCEPTION 'integrity_requires_content_conflict' USING ERRCODE='P0001';
+  END IF;
+  IF _error_code = 'content_integrity_conflict'
+     AND (v_cause_txt IS NULL OR _integrity_facts IS NULL) THEN
+    RAISE EXCEPTION 'content_conflict_requires_cause' USING ERRCODE='P0001';
   END IF;
 
   v_counters := public.pcp_normalize_counters(coalesce(_counters, '{}'::jsonb),
