@@ -561,7 +561,7 @@ C.1.a.3:
 | 997 | `idempotent_conflict` | P0001 | `lease_token` | Hash do novo processing-lease do replay difere |
 | 1001 | `idempotent_conflict` | P0001 | `holder_mismatch` | Holder difere no replay |
 | 1005 | `idempotent_conflict` | P0001 | `lease_ttl_mismatch` | `processing_lease_ttl_snapshot` difere no replay |
-| 1017 | `invalid_state` | P0001 | dinâmico | `state NOT IN ('reserved','uploaded')` |
+| 1017 | `invalid_state` | P0001 | `format('expected=reserved actual=%s', v_att.state)` | `v_att.state <> 'reserved'`. O ramo `state='uploaded'` já foi processado e retornado anteriormente pelo replay idempotente (§ap-4.9, guardas 987..1005). |
 | 1021 | `reservation_expired` | P0001 | (nenhum) | `commit_deadline < now()` |
 | 1024 | `reservation_token_superseded` | P0001 | (nenhum) | Versão diverge |
 | 1027 | `reservation_token_invalid` | P0001 | (nenhum) | Hash não bate |
