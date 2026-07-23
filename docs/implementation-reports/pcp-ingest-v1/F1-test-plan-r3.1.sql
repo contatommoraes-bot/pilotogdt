@@ -208,15 +208,32 @@ BEGIN
 END
 $fn$;
 
--- pg_temp.assert_fk_definition: resolve schema/tabela/coluna de origem e
--- destino, confdeltype e deferrability por conname.
+-- pg_temp.assert_fk_definition: resolve destino/coluna/confdeltype/
+-- deferrability de UMA FK identificada pela combinação exata
+-- (schema de origem, tabela de origem, nome da constraint). Filtra
+-- fisicamente por conrelid = format('%I.%I', _src_schema, _src_table)
+-- ::regclass, exigindo exatamente uma linha. Não seleciona por conname
+-- isolado — evita colisão com FKs homônimas em outros schemas/tabelas.
 CREATE OR REPLACE FUNCTION pg_temp.assert_fk_definition(
-  _conname text,
+  _src_schema text, _src_table text, _conname text,
   OUT src_schema text, OUT src_tbl text, OUT src_col text,
   OUT dst_schema text, OUT dst_tbl text, OUT dst_col text,
   OUT confdel "char", OUT defer bool, OUT deferred bool
 ) RETURNS record LANGUAGE plpgsql STABLE AS $fn$
+DECLARE
+  v_count int;
 BEGIN
+  SELECT count(*) INTO v_count
+    FROM pg_constraint c
+   WHERE c.conrelid = format('%I.%I', _src_schema, _src_table)::regclass
+     AND c.conname  = _conname
+     AND c.contype  = 'f';
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'assert_fk_definition: expected EXACTLY 1 FK %.%.% (conrelid+conname), got %',
+      _src_schema, _src_table, _conname, v_count
+      USING ERRCODE = 'P0001';
+  END IF;
+
   SELECT sn.nspname, st.relname,
          (SELECT sa.attname FROM pg_attribute sa
            WHERE sa.attrelid = c.conrelid AND sa.attnum = c.conkey[1]),
@@ -232,11 +249,9 @@ BEGIN
     JOIN pg_namespace sn ON sn.oid = st.relnamespace
     JOIN pg_class     dt ON dt.oid = c.confrelid
     JOIN pg_namespace dn ON dn.oid = dt.relnamespace
-   WHERE c.conname = _conname AND c.contype = 'f';
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'assert_fk_definition: FK % not found', _conname
-      USING ERRCODE = 'P0001';
-  END IF;
+   WHERE c.conrelid = format('%I.%I', _src_schema, _src_table)::regclass
+     AND c.conname  = _conname
+     AND c.contype  = 'f';
 END
 $fn$;
 
