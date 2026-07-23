@@ -723,7 +723,7 @@ BEGIN
   SELECT * INTO v_src_schema, v_src_tbl, v_src_col,
                 v_dst_schema, v_dst_tbl, v_dst_col,
                 v_confdel, v_defer, v_deferred
-    FROM pg_temp.assert_fk_definition('pcp_ingestions_succeeded_attempt_fk');
+    FROM pg_temp.assert_fk_definition('public','pcp_ingestions','pcp_ingestions_succeeded_attempt_fk');
   PERFORM pg_temp.assert_true(
     v_src_schema='public' AND v_src_tbl='pcp_ingestions' AND v_src_col='succeeded_attempt_id',
     format('T9: succeeded_attempt_fk source must be public.pcp_ingestions.succeeded_attempt_id, got %I.%I.%I',
