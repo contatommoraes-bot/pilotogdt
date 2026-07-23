@@ -1,14 +1,14 @@
 # F1 SQL Review Manifest — r3.1
 
-Status: **RASCUNHO DOCUMENTAL — CORREÇÃO C.1.a.3 APLICADA**. Somente
+Status: **RASCUNHO DOCUMENTAL — CORREÇÃO C.1.a.4 APLICADA**. Somente
 este manifesto foi alterado nesta fatia. Nenhum SQL executado. Nenhum
 arquivo de produção alterado. **F1-EXEC permanece NÃO AUTORIZADA.**
 
-### Estágio documental — C.1.a.3
+### Estágio documental — C.1.a.4
 
-- **C.1.a.1** e **C.1.a.2** são **históricos**.
-- **C.1.a.3** é a **revisão corrente** deste manifesto (correção
-  cirúrgica final da baseline mecânica congelada).
+- **C.1.a.1**, **C.1.a.2** e **C.1.a.3** são **históricos**.
+- **C.1.a.4** é a **revisão corrente** deste manifesto (correção
+  editorial normativa final da baseline mecânica congelada).
 - **C.1.b**, **C.1.c** e **C.1.d** **não começaram**.
 - `F1-test-plan-r3.1.sql` permanece **NÃO APROVADO**.
 - **F1-EXEC permanece NÃO AUTORIZADA.**
@@ -112,9 +112,9 @@ de baseline mecânica.
 **Pontos abertos (não fechados por C.1.a.3):**
 
 - Aprovação do próprio C.1.a (C.1.a.3 pendente de auditoria).
-- C.1.b — reescrita do `F1-test-plan-r3.1.sql`.
-- C.1.c — verificação cruzada test plan ↔ baseline.
-- C.1.d — encerramento formal do Turno C.
+- C.1.b — reescrita de T1–T20, helpers `pg_temp` e T28.
+- C.1.c — reescrita comportamental de T21–T27 e T30–T58.
+- C.1.d — T59/T60, incorporação mecânica de T29 e manifesto final.
 - Auditoria final do Turno C.
 
 ## 10. Confirmação de zero execução / zero mutação
@@ -546,7 +546,7 @@ C.1.a.3:
 | 799 | `row_count_invalid` | P0001 | (nenhum) | `_row_count IS NULL OR < 0` |
 | 805 | `prepare_arg_invalid` | P0001 | (nenhum) | Demais args obrigatórios NULL/vazios |
 | 824 | `content_metadata_conflict` | P0001 | (nenhum) | Ingestão existente com `size_bytes` / `row_count` / `reference_date` divergente |
-| 844 | `previous_attempt_blocks_new` | P0001 | (nenhum) | Reserved existente; **não compara token anterior** |
+| 844 | `previous_attempt_blocks_new` | P0001 | (nenhum) | Existe tentativa para o mesmo `github_run_id`, mas `v_att.state <> 'reserved'`. Quando `state='reserved'`, `pcp_prepare` substitui `reservation_token_hash`, incrementa `reservation_token_version` e retorna replay; **não compara o token anterior**. |
 | 867 | `ingestion_state_forbids_new_attempt` | P0001 | (nenhum) | `status ∉ ('active','failed')` |
 | 876 | `previous_attempt_blocks_new` | P0001 | (nenhum) | `current_attempt` em estado não retomável |
 
@@ -561,7 +561,7 @@ C.1.a.3:
 | 997 | `idempotent_conflict` | P0001 | `lease_token` | Hash do novo processing-lease do replay difere |
 | 1001 | `idempotent_conflict` | P0001 | `holder_mismatch` | Holder difere no replay |
 | 1005 | `idempotent_conflict` | P0001 | `lease_ttl_mismatch` | `processing_lease_ttl_snapshot` difere no replay |
-| 1017 | `invalid_state` | P0001 | dinâmico | `state NOT IN ('reserved','uploaded')` |
+| 1017 | `invalid_state` | P0001 | `format('expected=reserved actual=%s', v_att.state)` | `v_att.state <> 'reserved'`. O ramo `state='uploaded'` já foi processado e retornado anteriormente pelo replay idempotente (§ap-4.9, guardas 987..1005). |
 | 1021 | `reservation_expired` | P0001 | (nenhum) | `commit_deadline < now()` |
 | 1024 | `reservation_token_superseded` | P0001 | (nenhum) | Versão diverge |
 | 1027 | `reservation_token_invalid` | P0001 | (nenhum) | Hash não bate |
