@@ -1,16 +1,23 @@
 -- =============================================================================
--- F1-migration-draft-r3.sql
--- STATUS: RASCUNHO DOCUMENTAL. NÃO deve ser aplicado por nenhum mecanismo
--- automático. F1-EXEC não autorizada. Nenhum DDL/DML foi executado.
+-- F1-migration-draft-r3.1.sql
+-- STATUS: RASCUNHO DOCUMENTAL (Turno B). NÃO deve ser aplicado por nenhum
+-- mecanismo automático. F1-EXEC não autorizada. Nenhum DDL/DML foi executado.
 --
--- Substitui integralmente F1-migration-draft-r2.sql. Autossuficiente.
+-- Substitui integralmente F1-migration-draft-r3.sql. Autossuficiente.
 --
--- Baseline normativa: F0-4-pre-f1-architectural-decisions-r1.md (APROVADO),
--- F1-technical-plan-r2-final.md (APROVADO com erratas E1..E6),
--- "AJUSTE PONTUAL FINAL — F1-DOC SQL r3" itens 1..11.
+-- Baseline normativa congelada:
+--   * F0-4-pre-f1-architectural-decisions-r1.md (APROVADO)
+--   * F1-technical-plan-r2-final.md (APROVADO com erratas E1..E6)
+--   * F1-schema-preflight-r3.1.md (Turno A.4.1 APROVADO com erratas
+--     editoriais NÃO bloqueantes)
+--   * Todos os itens 1..11 da instrução "TURNO B — F1-DOC SQL r3.1".
 --
--- Todo o pacote está envolvido em BEGIN;...COMMIT;. Qualquer falha
--- desfaz tudo. O bloco de ROLLBACK ao final é executável (item 9).
+-- Todo o pacote principal está envolvido em BEGIN;...COMMIT;. Qualquer
+-- falha desfaz tudo. O ROLLBACK completo aparece EXATAMENTE UMA VEZ,
+-- executável, delimitado pelos marcadores literais:
+--   -- >>> BEGIN F1 ROLLBACK EXECUTABLE <<<
+--   -- >>> END F1 ROLLBACK EXECUTABLE <<<
+-- (consumidos por extração mecânica no T29 do Turno C).
 -- =============================================================================
 
 BEGIN;
