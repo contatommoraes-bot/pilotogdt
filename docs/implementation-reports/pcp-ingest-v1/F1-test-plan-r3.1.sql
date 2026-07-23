@@ -489,81 +489,64 @@ ROLLBACK;
 
 -- =====================================================================
 -- =====================================================================
--- T6: import_batches_actor_shape_chk existe e a definição física carrega
---     EXATAMENTE dois grupos completos (user e system) ligados por um
---     único OR de topo. Nenhuma condição pode aparecer no grupo oposto e
---     nenhum terceiro braço é aceito.
+-- T6: import_batches_actor_shape_chk é EXATAMENTE UMA CHECK constraint em
+--     public.import_batches e a expressão parseada (pg_get_expr sobre
+--     conbin) é semanticamente equivalente SOMENTE à disjunção fechada:
+--
+--       ( actor_kind = 'user'
+--         AND imported_by  IS NOT NULL
+--         AND origin       IS NULL
+--         AND pcp_attempt_id IS NULL )
+--       OR
+--       ( actor_kind = 'system'
+--         AND imported_by  IS NULL
+--         AND origin       = 'pcp-connect'
+--         AND pcp_attempt_id IS NOT NULL )
+--
+--     A verificação usa canonicalização integral determinística: tolera
+--     apenas whitespace, parênteses redundantes, casts ::text e
+--     qualificação public.. Qualquer terceira condição, terceiro braço
+--     OR, coluna adicional, operador divergente ou ordem trocada entre
+--     ramos altera a string canônica e falha o teste.
 -- =====================================================================
 BEGIN;
 DO $t6$
 DECLARE
-  v_def   text;
+  v_count int;
+  v_expr  text;
   v_norm  text;
-  v_groups text[];
-  v_g     text;
-  v_user_hits    int := 0;
-  v_system_hits  int := 0;
-  v_or_count     int;
+  c_expected constant text :=
+    'actor_kind=''user''ANDimported_byISNOTNULLANDoriginISNULLANDpcp_attempt_idISNULLORactor_kind=''system''ANDimported_byISNULLANDorigin=''pcp-connect''ANDpcp_attempt_idISNOTNULL';
 BEGIN
-  SELECT pg_get_constraintdef(oid) INTO v_def
-    FROM pg_constraint
-   WHERE conname='import_batches_actor_shape_chk'
-     AND conrelid='public.import_batches'::regclass;
-  PERFORM pg_temp.assert_true(v_def IS NOT NULL,
-    'T6: import_batches_actor_shape_chk missing');
+  SELECT count(*)
+    INTO v_count
+    FROM pg_constraint c
+   WHERE c.conname  = 'import_batches_actor_shape_chk'
+     AND c.conrelid = 'public.import_batches'::regclass
+     AND c.contype  = 'c';
+  PERFORM pg_temp.assert_true(v_count = 1,
+    format('T6: expected EXACTLY 1 CHECK import_batches_actor_shape_chk on public.import_batches, got %s',
+           v_count));
 
-  -- Normalização leve para tolerar variações de whitespace.
-  v_norm := regexp_replace(v_def, '\s+', ' ', 'g');
+  SELECT pg_get_expr(c.conbin, c.conrelid, false)
+    INTO v_expr
+    FROM pg_constraint c
+   WHERE c.conname  = 'import_batches_actor_shape_chk'
+     AND c.conrelid = 'public.import_batches'::regclass
+     AND c.contype  = 'c';
+  PERFORM pg_temp.assert_true(v_expr IS NOT NULL,
+    'T6: pg_get_expr(conbin) returned NULL for import_batches_actor_shape_chk');
 
-  -- Extrai os grupos entre parênteses que NÃO contêm parênteses aninhados.
-  v_groups := ARRAY(
-    SELECT (regexp_matches(v_norm, '\(([^()]+)\)', 'g'))[1]
-  );
+  -- Canonicalização integral determinística sobre a expressão INTEIRA.
+  -- Ordem: strip ::text → strip public. → strip whitespace/parênteses.
+  v_norm := regexp_replace(v_expr, '::text', '', 'g');
+  v_norm := regexp_replace(v_norm, 'public\.', '', 'g');
+  v_norm := regexp_replace(v_norm, '[\s()]+', '', 'g');
 
-  FOREACH v_g IN ARRAY v_groups LOOP
-    IF v_g ~ $re$actor_kind\s*=\s*'user'::text$re$
-       AND v_g ~ 'imported_by\s+IS\s+NOT\s+NULL'
-       AND v_g ~ 'origin\s+IS\s+NULL'
-       AND v_g ~ 'pcp_attempt_id\s+IS\s+NULL'
-    THEN
-      v_user_hits := v_user_hits + 1;
-    ELSIF v_g ~ $re$actor_kind\s*=\s*'system'::text$re$
-       AND v_g ~ 'imported_by\s+IS\s+NULL'
-       AND v_g ~ $re$origin\s*=\s*'pcp-connect'::text$re$
-       AND v_g ~ 'pcp_attempt_id\s+IS\s+NOT\s+NULL'
-    THEN
-      v_system_hits := v_system_hits + 1;
-    ELSE
-      -- Qualquer grupo que mencione actor_kind mas não bata em user/system
-      -- indica shape incompleto, condição deslocada ou terceiro braço.
-      IF v_g ~ 'actor_kind' THEN
-        RAISE EXCEPTION
-          'T6: unexpected/incomplete actor_kind group: %  def=%',
-          v_g, v_def USING ERRCODE = 'P0001';
-      END IF;
-    END IF;
-  END LOOP;
-
-  PERFORM pg_temp.assert_true(v_user_hits = 1,
-    format('T6: expected exactly ONE complete user shape (actor_kind=user AND imported_by IS NOT NULL AND origin IS NULL AND pcp_attempt_id IS NULL), got %s, def=%s',
-           v_user_hits, v_def));
-  PERFORM pg_temp.assert_true(v_system_hits = 1,
-    format('T6: expected exactly ONE complete system shape (actor_kind=system AND imported_by IS NULL AND origin=pcp-connect AND pcp_attempt_id IS NOT NULL), got %s, def=%s',
-           v_system_hits, v_def));
-
-  -- Exatamente um separador ") OR (" entre os dois grupos.
-  SELECT count(*) INTO v_or_count
-    FROM regexp_matches(v_norm, '\)\s*OR\s*\(', 'g');
-  PERFORM pg_temp.assert_true(v_or_count = 1,
-    format('T6: must contain exactly one ") OR (" separator, got %s, def=%s',
-           v_or_count, v_def));
-
-  -- Nenhum OR adicional em qualquer nível (evita terceiro braço).
-  SELECT count(*) INTO v_or_count
-    FROM regexp_matches(v_norm, '\sOR\s', 'g');
-  PERFORM pg_temp.assert_true(v_or_count = 1,
-    format('T6: must contain exactly one OR total, got %s, def=%s',
-           v_or_count, v_def));
+  PERFORM pg_temp.assert_true(
+    v_norm = c_expected,
+    format('T6: actor_shape CHECK expression must be canonically equivalent to the closed two-branch disjunction. expected_norm=%L got_norm=%L raw=%L',
+           c_expected, v_norm, v_expr));
 END
 $t6$;
 ROLLBACK;
