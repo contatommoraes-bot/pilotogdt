@@ -1,14 +1,14 @@
 # F1 SQL Review Manifest — r3.1
 
-Status: **RASCUNHO DOCUMENTAL — CORREÇÃO C.1.a.3 APLICADA**. Somente
+Status: **RASCUNHO DOCUMENTAL — CORREÇÃO C.1.a.4 APLICADA**. Somente
 este manifesto foi alterado nesta fatia. Nenhum SQL executado. Nenhum
 arquivo de produção alterado. **F1-EXEC permanece NÃO AUTORIZADA.**
 
-### Estágio documental — C.1.a.3
+### Estágio documental — C.1.a.4
 
-- **C.1.a.1** e **C.1.a.2** são **históricos**.
-- **C.1.a.3** é a **revisão corrente** deste manifesto (correção
-  cirúrgica final da baseline mecânica congelada).
+- **C.1.a.1**, **C.1.a.2** e **C.1.a.3** são **históricos**.
+- **C.1.a.4** é a **revisão corrente** deste manifesto (correção
+  editorial normativa final da baseline mecânica congelada).
 - **C.1.b**, **C.1.c** e **C.1.d** **não começaram**.
 - `F1-test-plan-r3.1.sql` permanece **NÃO APROVADO**.
 - **F1-EXEC permanece NÃO AUTORIZADA.**
