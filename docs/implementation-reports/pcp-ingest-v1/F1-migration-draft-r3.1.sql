@@ -1436,7 +1436,8 @@ AS $$
 DECLARE
   v_att        public.pcp_ingestion_attempts%ROWTYPE;
   v_ing        public.pcp_ingestions%ROWTYPE;
-  v_hash       bytea;
+  v_processing_hash   bytea;
+  v_finalization_hash bytea;
   v_counters   jsonb;
   v_facts      jsonb;
   v_cause_txt  text;
