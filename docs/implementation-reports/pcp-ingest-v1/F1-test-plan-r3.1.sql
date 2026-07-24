@@ -3571,6 +3571,45 @@ BEGIN
     'P0001', 'lease_takeover_arg_invalid', NULL,
     'T40-arg_ttl_zero'
   );
+
+  -- attempt_not_found: UUID inexistente com args formalmente válidos.
+  PERFORM pg_temp.assert_raises_exact(
+    format('SELECT public.pcp_lease_takeover(%L::uuid, %L, %L, %L::interval)',
+           gen_random_uuid(), v_tok_new, 'holder', interval '10 minutes'),
+    'P0001', 'attempt_not_found', NULL,
+    'T40-attempt_not_found'
+  );
+
+  -- invalid_state: attempt em 'reserved' (sem commit) com args válidos.
+  DECLARE
+    v_sha_r  text  := pg_temp.pcp_fixture_sha('t40-reserved');
+    v_tok_rr text  := pg_temp.pcp_fixture_token('t40-reserved-res');
+    v_hash_rr bytea := public.pcp_hash_token('reservation:v1', v_tok_rr);
+    v_run_r  text  := pg_temp.pcp_fixture_run_id('t40-reserved');
+    v_prep_r jsonb;
+    v_att_res uuid;
+  BEGIN
+    SELECT public.pcp_prepare(v_sha_r, 1024::bigint, 1, current_date,
+             clock_timestamp(), v_run_r, v_hash_rr) INTO v_prep_r;
+    v_att_res := (v_prep_r->>'attempt_id')::uuid;
+    PERFORM pg_temp.assert_raises_exact(
+      format('SELECT public.pcp_lease_takeover(%L::uuid, %L, %L, %L::interval)',
+             v_att_res, v_tok_new, 'holder', interval '10 minutes'),
+      'P0001', 'invalid_state', NULL,
+      'T40-invalid_state_reserved'
+    );
+  END;
+
+  -- Estado físico do attempt principal preservado (takeover não aconteceu).
+  DECLARE
+    r_att public.pcp_ingestion_attempts%ROWTYPE;
+  BEGIN
+    SELECT * INTO r_att FROM public.pcp_ingestion_attempts WHERE id = v_att_id;
+    IF r_att.processing_lease_holder IS DISTINCT FROM 'holder-t40'
+       OR r_att.processing_lease_version IS DISTINCT FROM (v_cb->>'lease_version')::int THEN
+      RAISE EXCEPTION 'T40: estado físico do attempt principal foi alterado';
+    END IF;
+  END;
 END
 $t40$;
 ROLLBACK;
