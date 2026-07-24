@@ -6,25 +6,38 @@
 -- F1-EXEC:               NÃO AUTORIZADA e NÃO INICIADA.
 -- Executar SQL agora:    PROIBIDO (nem local, nem remoto).
 --
--- Sub-turno corrente:    C.1.c (correção cirúrgica sobre a entrega
---                        anterior de C.1.c: adequação estrita às
---                        assinaturas reais das RPCs jsonb, T22 sem
---                        comparação inter-transação de deadlines, T26
---                        ancorada em transaction_timestamp(), T35 com
---                        o sexto caso commit_begin_arg_invalid para
---                        _new_processing_lease_token vazio/nulo, T41
---                        preservando IDs entre DO blocks via GUC de
---                        transação e validando colunas físicas reais
---                        de import_batches, T42 adulterando file_name
---                        (nunca open_file_name em import_batches),
---                        T44B usando status='orphaned', T46 usando
---                        data_sources.active, T53 sem ENUMs inexistentes
---                        (literais fora do ENUM pcp_integrity_cause),
---                        T54 exercitando chaves reais do whitelist,
---                        T56/T58 usando exclusivamente literais do ENUM pcp_finalization_result e T21/T41/T49
---                        sem dependência de banco vazio ou "última
---                        linha". Nenhum byte alterado em demais
---                        helpers, T1..T20, T28, T29 e T59/T60.
+-- Sub-turno corrente:    C.1.c (correção cirúrgica adicional sobre a
+--                        entrega anterior de C.1.c: cobertura completa
+--                        de pcp_lease_renew em T36-T38 e de
+--                        pcp_lease_takeover em T39-T40; T41 e T49 com
+--                        SET CONSTRAINTS ALL IMMEDIATE externo e
+--                        assercao count(*)=1 por attempt_id; T42
+--                        reintroduzindo replay valido + divergencia de
+--                        snapshot + adulteracao de file_name; T43
+--                        voltando a testar lease_expired via
+--                        adulteracao de processing_lease_expires_at;
+--                        T44 cobrindo ingestion_current_attempt_moved
+--                        alem de status='orphaned' e attempt reserved;
+--                        T47 restaurado como prova comportamental de
+--                        unicidade (uma linha por pcp_attempt_id, um
+--                        vinculo attempt.import_batch_id, replay
+--                        preservando o mesmo UUID); T48 cobrindo
+--                        argumentos invalidos, attempt_not_found,
+--                        lease_superseded e lease_invalid nos ramos
+--                        token e holder; T54 exercitando
+--                        pcp_normalize_integrity_facts diretamente;
+--                        T55 provando replay terminal apos expiracao
+--                        do processing lease preservando digest,
+--                        completed_at, result e hash de finalizacao;
+--                        T58 encerrando com caso valido de
+--                        pcp_normalize_counters para succeeded. O
+--                        cabecalho passa a mencionar "valores
+--                        permitidos do parametro textual _result" em
+--                        vez de qualquer ENUM inexistente. Nenhum
+--                        byte alterado nos 12 helpers originais,
+--                        T1-T20, T21-T27, T28, T29, T30-T35, T50-T53,
+--                        T56-T57 (salvo ajuste estritamente necessario
+--                        decorrente desta correcao) e T59-T60.
 --
 -- Base normativa congelada:
 --   * F0-4-pre-f1-architectural-decisions-r1.md  (APROVADO)
@@ -4500,9 +4513,10 @@ ROLLBACK;
 -- =====================================================================
 -- T58: pcp_finalize — counters_invalid (missing/unknown/fractional/negative/overflow/sum_mismatch/sum_exceeds)
 -- =====================================================================
--- Sub-turno C.1.c: sum_exceeds_total usa exclusivamente literais
--- reais do ENUM pcp_finalization_result: (failed_retryable,
--- transient_worker_error).
+-- Sub-turno C.1.c: sum_exceeds_total usa valores permitidos do
+-- parametro textual _result (failed_retryable) combinados com
+-- transient_worker_error. Encerra com caso VALIDO chamando
+-- pcp_normalize_counters diretamente para succeeded.
 -- =====================================================================
 BEGIN;
 DO $t58$
