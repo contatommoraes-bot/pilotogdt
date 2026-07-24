@@ -3340,23 +3340,42 @@ $t37$;
 ROLLBACK;
 
 -- =====================================================================
--- T38: pcp_lease_renew — erros específicos (arg_invalid, superseded, invalid)
+-- T38: pcp_lease_renew — erros específicos (cobertura completa)
+-- =====================================================================
+-- Cobre em cenários reais, com pg_temp.assert_raises_exact:
+--   * lease_renew_arg_invalid;
+--   * attempt_not_found;
+--   * invalid_state (attempt reserved, argumentos formalmente válidos);
+--   * lease_expired (lease válido com processing_lease_expires_at
+--     adulterado para o passado);
+--   * lease_superseded (version divergente);
+--   * lease_invalid via token divergente;
+--   * lease_invalid via holder divergente.
 -- =====================================================================
 BEGIN;
 DO $t38$
 DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t38');
-  v_tok_r  text  := pg_temp.pcp_fixture_token('t38-res');
-  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_tok_p  text  := pg_temp.pcp_fixture_token('t38-proc');
-  v_tok_bad text := pg_temp.pcp_fixture_token('t38-bad');
-  v_run    text  := pg_temp.pcp_fixture_run_id('t38');
-  v_holder text  := 'holder-t38';
-  v_prep   jsonb;
-  v_cb     jsonb;
-  v_att_id uuid;
-  v_ver    integer;
+  v_sha       text  := pg_temp.pcp_fixture_sha('t38');
+  v_tok_r     text  := pg_temp.pcp_fixture_token('t38-res');
+  v_hash_r    bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
+  v_tok_p     text  := pg_temp.pcp_fixture_token('t38-proc');
+  v_tok_bad   text  := pg_temp.pcp_fixture_token('t38-bad');
+  v_run       text  := pg_temp.pcp_fixture_run_id('t38');
+  v_holder    text  := 'holder-t38';
+  -- Cenário 'reserved' (invalid_state): attempt separada, SEM commit.
+  v_sha_r     text  := pg_temp.pcp_fixture_sha('t38-reserved');
+  v_tok_rr    text  := pg_temp.pcp_fixture_token('t38-reserved-res');
+  v_hash_rr   bytea := public.pcp_hash_token('reservation:v1', v_tok_rr);
+  v_run_r     text  := pg_temp.pcp_fixture_run_id('t38-reserved');
+  v_tok_pr    text  := pg_temp.pcp_fixture_token('t38-reserved-proc');
+  v_prep      jsonb;
+  v_cb        jsonb;
+  v_prep_r    jsonb;
+  v_att_id    uuid;
+  v_att_res   uuid;
+  v_ver       integer;
 BEGIN
+  -- Attempt principal (uploaded, lease vigente).
   SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
            clock_timestamp(), v_run, v_hash_r) INTO v_prep;
   v_att_id := (v_prep->>'attempt_id')::uuid;
@@ -3365,29 +3384,79 @@ BEGIN
            v_tok_p, v_holder, interval '10 minutes') INTO v_cb;
   v_ver := (v_cb->>'lease_version')::int;
 
+  -- Attempt paralela em 'reserved' (sem commit) para invalid_state.
+  SELECT public.pcp_prepare(v_sha_r, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run_r, v_hash_rr) INTO v_prep_r;
+  v_att_res := (v_prep_r->>'attempt_id')::uuid;
+
+  -- (1) arg_invalid: attempt NULL.
   PERFORM pg_temp.assert_raises_exact(
     format('SELECT public.pcp_lease_renew(NULL::uuid, %L, 1, %L, %L::interval)',
            v_tok_p, v_holder, interval '5 minutes'),
     'P0001', 'lease_renew_arg_invalid', NULL,
     'T38-arg_null_attempt'
   );
+  -- (2) arg_invalid: holder vazio.
   PERFORM pg_temp.assert_raises_exact(
     format('SELECT public.pcp_lease_renew(%L::uuid, %L, 1, %L, %L::interval)',
            v_att_id, v_tok_p, '   ', interval '5 minutes'),
     'P0001', 'lease_renew_arg_invalid', NULL,
     'T38-arg_holder_empty'
   );
+
+  -- (3) attempt_not_found: UUID inexistente com args formalmente válidos.
+  PERFORM pg_temp.assert_raises_exact(
+    format('SELECT public.pcp_lease_renew(%L::uuid, %L, 1, %L, %L::interval)',
+           gen_random_uuid(), v_tok_p, v_holder, interval '5 minutes'),
+    'P0001', 'attempt_not_found', NULL,
+    'T38-attempt_not_found'
+  );
+
+  -- (4) invalid_state: attempt em 'reserved' com args formalmente válidos.
+  PERFORM pg_temp.assert_raises_exact(
+    format('SELECT public.pcp_lease_renew(%L::uuid, %L, 1, %L, %L::interval)',
+           v_att_res, v_tok_pr, v_holder, interval '5 minutes'),
+    'P0001', 'invalid_state', NULL,
+    'T38-invalid_state_reserved'
+  );
+
+  -- (5) lease_expired: adultera expires_at para o passado no attempt principal.
+  UPDATE public.pcp_ingestion_attempts
+     SET processing_lease_expires_at = timestamptz '2000-01-01 00:00:00+00'
+   WHERE id = v_att_id;
+  PERFORM pg_temp.assert_raises_exact(
+    format('SELECT public.pcp_lease_renew(%L::uuid, %L, %s, %L, %L::interval)',
+           v_att_id, v_tok_p, v_ver::text, v_holder, interval '5 minutes'),
+    'P0001', 'lease_expired', NULL,
+    'T38-lease_expired'
+  );
+  -- Restaura para exercitar superseded/invalid a seguir.
+  UPDATE public.pcp_ingestion_attempts
+     SET processing_lease_expires_at = now() + interval '30 minutes'
+   WHERE id = v_att_id;
+
+  -- (6) lease_superseded: version divergente.
   PERFORM pg_temp.assert_raises_exact(
     format('SELECT public.pcp_lease_renew(%L::uuid, %L, %s, %L, %L::interval)',
            v_att_id, v_tok_p, (v_ver + 3)::text, v_holder, interval '5 minutes'),
     'P0001', 'lease_superseded', NULL,
     'T38-superseded'
   );
+
+  -- (7) lease_invalid via token divergente.
   PERFORM pg_temp.assert_raises_exact(
     format('SELECT public.pcp_lease_renew(%L::uuid, %L, %s, %L, %L::interval)',
            v_att_id, v_tok_bad, v_ver::text, v_holder, interval '5 minutes'),
     'P0001', 'lease_invalid', NULL,
     'T38-invalid_token'
+  );
+
+  -- (8) lease_invalid via holder divergente.
+  PERFORM pg_temp.assert_raises_exact(
+    format('SELECT public.pcp_lease_renew(%L::uuid, %L, %s, %L, %L::interval)',
+           v_att_id, v_tok_p, v_ver::text, 'holder-outro-t38', interval '5 minutes'),
+    'P0001', 'lease_invalid', NULL,
+    'T38-invalid_holder'
   );
 END
 $t38$;
