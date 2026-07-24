@@ -4393,6 +4393,10 @@ BEGIN
 END
 $t49a$;
 
+-- Força a checagem imediata das constraints diferidas (mirror bidirecional
+-- attempt<->batch, vínculo succeeded_attempt_id) antes das asserções físicas.
+SET CONSTRAINTS ALL IMMEDIATE;
+
 DO $t49b$
 DECLARE
   v_att_id uuid := current_setting('pcp.t49.aid')::uuid;
