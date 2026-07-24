@@ -6,14 +6,19 @@
 -- F1-EXEC:               NÃO AUTORIZADA.
 -- Executar SQL agora:    PROIBIDO (nem local, nem remoto).
 --
--- Sub-turno corrente:    C.1.b.3 (correção mecânica final sobre C.1.b.2:
---                        T6 por expressão integral via pg_get_expr(conbin);
---                        T7 one_open com comparação integral do predicado;
---                        helper assert_fk_definition filtra conrelid exato;
---                        T9 passa (schema,tabela) em cada chamada;
---                        T10 usa bits de tgtype e tgattr com contagem
---                        global fechada = 4; T17 compara USING inteiro).
---                        Nenhum byte alterado em T21..T27, T28 e T29..T60.
+-- Sub-turno corrente:    C.1.b.4 (correção cirúrgica sobre C.1.b.3:
+--                        preservação do agrupamento lógico em T6 e T17.
+--                        Novos helpers pg_temp de parsing consciente de
+--                        profundidade (pcp_strip_outer_parens, pcp_split_top,
+--                        pcp_norm_atom) substituem a canonicalização por
+--                        remoção global de parênteses. T6 e T17 passam a
+--                        validar a árvore booleana real: raiz OR com dois
+--                        ramos, ramos AND com átomos exatos, rejeitando
+--                        agrupamentos como A AND B AND C AND (D OR E) AND …
+--                        ou (is_management(auth.uid()) OR actor_kind='user')
+--                        AND imported_by=auth.uid(). Nenhum byte alterado
+--                        em demais helpers, T1..T5, T7..T16, T18..T20,
+--                        T21..T27, T28 e T29..T60.
 --
 -- Base normativa congelada:
 --   * F0-4-pre-f1-architectural-decisions-r1.md  (APROVADO)
