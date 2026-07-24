@@ -3513,6 +3513,27 @@ BEGIN
   IF r_att.processing_lease_ttl_snapshot IS DISTINCT FROM interval '20 minutes' THEN
     RAISE EXCEPTION 'T39: ttl_snapshot não foi atualizado';
   END IF;
+
+  -- A. Expiração retornada: chave presente, não nula e no futuro.
+  IF (v_take->>'lease_expires_at') IS NULL THEN
+    RAISE EXCEPTION 'T39: lease_expires_at ausente no retorno do takeover';
+  END IF;
+  IF (v_take->>'lease_expires_at')::timestamptz <= now() THEN
+    RAISE EXCEPTION 'T39: lease_expires_at retornado (%) não é posterior a now()',
+      v_take->>'lease_expires_at';
+  END IF;
+
+  -- B. Expiração física: valor gravado bate exatamente com o retornado.
+  IF r_att.processing_lease_expires_at
+       IS DISTINCT FROM (v_take->>'lease_expires_at')::timestamptz THEN
+    RAISE EXCEPTION 'T39: processing_lease_expires_at físico (%) diverge do retornado (%)',
+      r_att.processing_lease_expires_at, v_take->>'lease_expires_at';
+  END IF;
+
+  -- C. Estado preservado: takeover não muda o estado da attempt.
+  IF r_att.state IS DISTINCT FROM 'uploaded'::public.pcp_attempt_state THEN
+    RAISE EXCEPTION 'T39: state=% esperado=uploaded', r_att.state;
+  END IF;
 END
 $t39$;
 ROLLBACK;
