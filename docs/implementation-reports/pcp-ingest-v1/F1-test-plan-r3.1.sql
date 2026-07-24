@@ -650,34 +650,63 @@ ROLLBACK;
 -- =====================================================================
 -- =====================================================================
 -- T6: import_batches_actor_shape_chk é EXATAMENTE UMA CHECK constraint em
---     public.import_batches e a expressão parseada (pg_get_expr sobre
---     conbin) é semanticamente equivalente SOMENTE à disjunção fechada:
+--     public.import_batches e a árvore booleana da expressão parseada
+--     (pg_get_expr sobre conbin) precisa possuir EXATAMENTE a forma:
 --
---       ( actor_kind = 'user'
---         AND imported_by  IS NOT NULL
---         AND origin       IS NULL
---         AND pcp_attempt_id IS NULL )
---       OR
---       ( actor_kind = 'system'
---         AND imported_by  IS NULL
---         AND origin       = 'pcp-connect'
---         AND pcp_attempt_id IS NOT NULL )
+--       (raiz OR de nível superior, com dois ramos AND fechados)
 --
---     A verificação usa canonicalização integral determinística: tolera
---     apenas whitespace, parênteses redundantes, casts ::text e
---     qualificação public.. Qualquer terceira condição, terceiro braço
---     OR, coluna adicional, operador divergente ou ordem trocada entre
---     ramos altera a string canônica e falha o teste.
+--         ( actor_kind = 'user'
+--           AND imported_by  IS NOT NULL
+--           AND origin       IS NULL
+--           AND pcp_attempt_id IS NULL )
+--         OR
+--         ( actor_kind = 'system'
+--           AND imported_by  IS NULL
+--           AND origin       = 'pcp-connect'
+--           AND pcp_attempt_id IS NOT NULL )
+--
+--     A validação (C.1.b.4) é feita por análise consciente de
+--     profundidade de parênteses (helpers pg_temp.pcp_strip_outer_parens,
+--     pcp_split_top, pcp_norm_atom). NÃO usa remoção global de
+--     parênteses; parênteses de agrupamento lógico são preservados.
+--
+--     Exemplos de árvore booleana ACEITA / REJEITADA:
+--       ACEITA  : (A AND B AND C AND D) OR (E AND F AND G AND H)
+--       REJEITA : A AND B AND C AND (D OR E) AND F AND G AND H
+--       REJEITA : qualquer OR dentro de um ramo, qualquer AND acima do
+--                 OR raiz, terceiro ramo, condição deslocada, átomo
+--                 adicional, ausente, duplicado ou operador divergente.
 -- =====================================================================
 BEGIN;
 DO $t6$
 DECLARE
-  v_count int;
-  v_expr  text;
-  v_norm  text;
-  c_expected constant text :=
-    'actor_kind=''user''ANDimported_byISNOTNULLANDoriginISNULLANDpcp_attempt_idISNULLORactor_kind=''system''ANDimported_byISNULLANDorigin=''pcp-connect''ANDpcp_attempt_idISNOTNULL';
+  v_count       int;
+  v_expr        text;
+  v_root        text;
+  v_or_parts    text[];
+  v_left        text;
+  v_right       text;
+  v_left_ands   text[];
+  v_right_ands  text[];
+  v_left_atoms  text[];
+  v_right_atoms text[];
+  v_atom        text;
+  v_and_check   text[];
+  i             int;
+  c_left_expected  constant text[] := ARRAY[
+    'actor_kind=''user''',
+    'imported_by IS NOT NULL',
+    'origin IS NULL',
+    'pcp_attempt_id IS NULL'
+  ];
+  c_right_expected constant text[] := ARRAY[
+    'actor_kind=''system''',
+    'imported_by IS NULL',
+    'origin=''pcp-connect''',
+    'pcp_attempt_id IS NOT NULL'
+  ];
 BEGIN
+  -- 1) exatamente uma CHECK constraint com o nome esperado.
   SELECT count(*)
     INTO v_count
     FROM pg_constraint c
@@ -688,6 +717,7 @@ BEGIN
     format('T6: expected EXACTLY 1 CHECK import_batches_actor_shape_chk on public.import_batches, got %s',
            v_count));
 
+  -- 2) expressão inteira via pg_get_expr sobre conbin (árvore parseada).
   SELECT pg_get_expr(c.conbin, c.conrelid, false)
     INTO v_expr
     FROM pg_constraint c
@@ -697,19 +727,71 @@ BEGIN
   PERFORM pg_temp.assert_true(v_expr IS NOT NULL,
     'T6: pg_get_expr(conbin) returned NULL for import_batches_actor_shape_chk');
 
-  -- Canonicalização integral determinística sobre a expressão INTEIRA.
-  -- Ordem: strip ::text → strip public. → strip whitespace/parênteses.
-  v_norm := regexp_replace(v_expr, '::text', '', 'g');
-  v_norm := regexp_replace(v_norm, 'public\.', '', 'g');
-  v_norm := regexp_replace(v_norm, '[\s()]+', '', 'g');
-
+  -- 3) raiz precisa ser um OR de nível superior com EXATAMENTE dois
+  --    ramos. Casca externa redundante é removida somente quando
+  --    envolve integralmente a expressão inteira; parênteses internos
+  --    de agrupamento permanecem intactos.
+  v_root := pg_temp.pcp_strip_outer_parens(v_expr);
+  v_or_parts := pg_temp.pcp_split_top(v_root, 'OR');
   PERFORM pg_temp.assert_true(
-    v_norm = c_expected,
-    format('T6: actor_shape CHECK expression must be canonically equivalent to the closed two-branch disjunction. expected_norm=%L got_norm=%L raw=%L',
-           c_expected, v_norm, v_expr));
+    array_length(v_or_parts, 1) = 2,
+    format('T6: root must be a top-level OR with EXACTLY 2 branches, got %s. raw=%L root=%L',
+           array_length(v_or_parts, 1), v_expr, v_root));
+
+  v_left  := pg_temp.pcp_strip_outer_parens(v_or_parts[1]);
+  v_right := pg_temp.pcp_strip_outer_parens(v_or_parts[2]);
+
+  -- 4) NENHUM ramo pode conter OR de nível superior (rejeita árvores em
+  --    que o OR raiz é sombreado por AND acima ou por OR dentro do ramo).
+  v_and_check := pg_temp.pcp_split_top(v_left, 'OR');
+  PERFORM pg_temp.assert_true(
+    array_length(v_and_check, 1) = 1,
+    format('T6: left branch must NOT contain a top-level OR. branch=%L', v_left));
+  v_and_check := pg_temp.pcp_split_top(v_right, 'OR');
+  PERFORM pg_temp.assert_true(
+    array_length(v_and_check, 1) = 1,
+    format('T6: right branch must NOT contain a top-level OR. branch=%L', v_right));
+
+  -- 5) cada ramo é um AND de EXATAMENTE quatro átomos escalares.
+  v_left_ands  := pg_temp.pcp_split_top(v_left,  'AND');
+  v_right_ands := pg_temp.pcp_split_top(v_right, 'AND');
+  PERFORM pg_temp.assert_true(
+    array_length(v_left_ands, 1) = 4,
+    format('T6: left branch must be AND with EXACTLY 4 atoms, got %s. branch=%L',
+           array_length(v_left_ands, 1), v_left));
+  PERFORM pg_temp.assert_true(
+    array_length(v_right_ands, 1) = 4,
+    format('T6: right branch must be AND with EXACTLY 4 atoms, got %s. branch=%L',
+           array_length(v_right_ands, 1), v_right));
+
+  -- 6) normaliza os átomos preservando parênteses de agrupamento.
+  v_left_atoms  := ARRAY[]::text[];
+  v_right_atoms := ARRAY[]::text[];
+  FOR i IN 1..4 LOOP
+    v_atom := pg_temp.pcp_norm_atom(v_left_ands[i]);
+    v_left_atoms := v_left_atoms || v_atom;
+    v_atom := pg_temp.pcp_norm_atom(v_right_ands[i]);
+    v_right_atoms := v_right_atoms || v_atom;
+  END LOOP;
+
+  -- 7) compara átomos como CONJUNTO fechado (ordem entre átomos de um
+  --    AND é semanticamente irrelevante, mas o CONJUNTO é fechado).
+  PERFORM pg_temp.assert_true(
+    (SELECT count(*)::int FROM unnest(v_left_atoms) a
+      WHERE a = ANY (c_left_expected)) = 4
+      AND (SELECT count(DISTINCT a)::int FROM unnest(v_left_atoms) a) = 4,
+    format('T6: left branch atoms must be exactly %L, got %L. raw=%L',
+           c_left_expected, v_left_atoms, v_left));
+  PERFORM pg_temp.assert_true(
+    (SELECT count(*)::int FROM unnest(v_right_atoms) a
+      WHERE a = ANY (c_right_expected)) = 4
+      AND (SELECT count(DISTINCT a)::int FROM unnest(v_right_atoms) a) = 4,
+    format('T6: right branch atoms must be exactly %L, got %L. raw=%L',
+           c_right_expected, v_right_atoms, v_right));
 END
 $t6$;
 ROLLBACK;
+
 
 -- =====================================================================
 -- T7: cinco índices de pcp_ingestion_attempts com propriedades EXATAS
