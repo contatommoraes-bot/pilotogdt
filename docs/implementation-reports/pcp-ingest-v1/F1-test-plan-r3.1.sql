@@ -4661,7 +4661,18 @@ ROLLBACK;
 
 
 -- =====================================================================
--- T55: pcp_finalize — replay idempotente (mode='replay')
+-- T55: pcp_finalize — replay terminal idêntico após expiração do lease
+-- =====================================================================
+-- 1) Executa fluxo completo até succeeded;
+-- 2) Captura, antes do replay, os campos terminais da finalização
+--    (finalization_payload_digest, finalization_completed_at,
+--    finalization_result, finalization_lease_token_hash);
+-- 3) Adultera processing_lease_expires_at para o passado;
+-- 4) Chama pcp_finalize novamente com payload IDÊNTICO;
+-- 5) Confirma mode='replay', result='succeeded', que nenhum dos 4
+--    campos terminais foi reescrito e que attempt.state permanece
+--    'succeeded'. A expiração do processing lease NÃO impede o replay
+--    terminal idêntico.
 -- =====================================================================
 BEGIN;
 DO $t55$
@@ -4677,6 +4688,9 @@ DECLARE
   v_fin1   jsonb;
   v_fin2   jsonb;
   v_att_id uuid;
+  v_ver    integer;
+  r_before public.pcp_ingestion_attempts%ROWTYPE;
+  r_after  public.pcp_ingestion_attempts%ROWTYPE;
 BEGIN
   SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
            clock_timestamp(), v_run, v_hash_r) INTO v_prep;
@@ -4684,27 +4698,55 @@ BEGIN
   SELECT public.pcp_commit_begin(v_att_id, v_tok_r,
            (v_prep->>'reservation_token_version')::int,
            v_tok_p, v_holder, interval '15 minutes') INTO v_cb;
+  v_ver := (v_cb->>'lease_version')::int;
   PERFORM public.pcp_open_import_batch_system(
-    v_att_id, v_tok_p, (v_cb->>'lease_version')::int, v_holder,
+    v_att_id, v_tok_p, v_ver, v_holder,
     'connect@v1', 'file-t55.xlsx', v_sha, 1);
-  SELECT public.pcp_finalize(v_att_id, v_tok_p,
-           (v_cb->>'lease_version')::int, v_holder,
+  SELECT public.pcp_finalize(v_att_id, v_tok_p, v_ver, v_holder,
            'succeeded', pg_temp.pcp_counters_ok_one(), NULL, NULL, NULL
          ) INTO v_fin1;
-  SELECT public.pcp_finalize(v_att_id, v_tok_p,
-           (v_cb->>'lease_version')::int, v_holder,
+  IF (v_fin1->>'mode') IS DISTINCT FROM 'first_finalization' THEN
+    RAISE EXCEPTION 'T55: primeira finalização deveria ser first_finalization';
+  END IF;
+
+  SELECT * INTO r_before FROM public.pcp_ingestion_attempts WHERE id = v_att_id;
+
+  -- Adultera fisicamente o prazo do processing lease para o passado.
+  UPDATE public.pcp_ingestion_attempts
+     SET processing_lease_expires_at = now() - interval '1 hour'
+   WHERE id = v_att_id;
+
+  -- Replay terminal com payload IDÊNTICO. Não pode ser bloqueado por
+  -- lease_expired em cenário terminal succeeded.
+  SELECT public.pcp_finalize(v_att_id, v_tok_p, v_ver, v_holder,
            'succeeded', pg_temp.pcp_counters_ok_one(), NULL, NULL, NULL
          ) INTO v_fin2;
 
-  IF (v_fin1->>'mode') IS DISTINCT FROM 'first_finalization' THEN
-    RAISE EXCEPTION 'T55: primeiro finalize deveria ser first_finalization';
-  END IF;
   IF (v_fin2->>'mode') IS DISTINCT FROM 'replay' THEN
-    RAISE EXCEPTION 'T55: segundo finalize deveria ser replay (mode=%)',
+    RAISE EXCEPTION 'T55: replay deveria retornar mode=replay (=%)',
       v_fin2->>'mode';
   END IF;
   IF (v_fin2->>'result') IS DISTINCT FROM 'succeeded' THEN
-    RAISE EXCEPTION 'T55: result no replay divergente';
+    RAISE EXCEPTION 'T55: replay result=% esperado=succeeded', v_fin2->>'result';
+  END IF;
+
+  SELECT * INTO r_after FROM public.pcp_ingestion_attempts WHERE id = v_att_id;
+
+  IF r_after.state IS DISTINCT FROM 'succeeded'::public.pcp_attempt_state THEN
+    RAISE EXCEPTION 'T55: attempt.state=% esperado=succeeded após replay',
+      r_after.state;
+  END IF;
+  IF r_after.finalization_payload_digest IS DISTINCT FROM r_before.finalization_payload_digest THEN
+    RAISE EXCEPTION 'T55: finalization_payload_digest foi reescrito no replay';
+  END IF;
+  IF r_after.finalization_completed_at IS DISTINCT FROM r_before.finalization_completed_at THEN
+    RAISE EXCEPTION 'T55: finalization_completed_at foi reescrito no replay';
+  END IF;
+  IF r_after.finalization_result IS DISTINCT FROM r_before.finalization_result THEN
+    RAISE EXCEPTION 'T55: finalization_result foi reescrito no replay';
+  END IF;
+  IF r_after.finalization_lease_token_hash IS DISTINCT FROM r_before.finalization_lease_token_hash THEN
+    RAISE EXCEPTION 'T55: finalization_lease_token_hash foi reescrito no replay';
   END IF;
 END
 $t55$;
