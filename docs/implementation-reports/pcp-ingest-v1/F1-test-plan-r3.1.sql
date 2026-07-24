@@ -1398,23 +1398,50 @@ ROLLBACK;
 --      * existe EXATAMENTE UMA linha com esse nome;
 --      * cmd = SELECT;
 --      * roles = exatamente {authenticated};
---      * USING semanticamente equivalente SOMENTE a
+--      * expressão USING com árvore booleana EXATA:
+--
+--          (raiz OR de nível superior, com dois ramos)
+--
 --          public.is_management(auth.uid())
---          OR (actor_kind = 'user' AND imported_by = auth.uid())
---        — validado por comparação INTEGRAL do predicado após
---        canonicalização determinística (whitespace, parênteses
---        redundantes, casts ::text e qualificação public. tolerados).
---      Rejeita: terceiro braço OR, condição permissiva adicional,
---      coluna adicional, inversão de agrupamento, ausência do
---      agrupamento actor_kind/imported_by, ou qualquer outro predicado.
+--          OR
+--          ( actor_kind = 'user' AND imported_by = auth.uid() )
+--
+--      A validação (C.1.b.4) é feita por análise consciente de
+--      profundidade de parênteses (helpers pg_temp.pcp_strip_outer_parens,
+--      pcp_split_top, pcp_norm_atom). Parênteses de chamadas de função
+--      (auth.uid(), is_management(...)) e parênteses que definem o
+--      agrupamento AND do ramo direito são preservados.
+--
+--      Exemplos de árvore booleana REJEITADA:
+--        REJEITA : (is_management(auth.uid()) OR actor_kind='user')
+--                  AND imported_by=auth.uid()
+--          — nesse caso a raiz é AND, não OR; e o ramo direito perde o
+--          grupo actor_kind AND imported_by esperado.
+--        REJEITA : terceiro ramo OR, condição adicional em qualquer
+--          ramo, AND acima do OR raiz, OR dentro do ramo AND,
+--          inversão de agrupamento, ou qualquer outra função/coluna.
 -- =====================================================================
 BEGIN;
 DO $t17$
 DECLARE
-  v_count int;
-  v_cmd text; v_roles text[]; v_using text; v_norm text;
-  c_expected constant text :=
-    'is_managementauth.uidORactor_kind=''user''ANDimported_by=auth.uid';
+  v_count       int;
+  v_cmd         text;
+  v_roles       text[];
+  v_using       text;
+  v_root        text;
+  v_or_parts    text[];
+  v_left        text;
+  v_right       text;
+  v_left_check  text[];
+  v_right_ands  text[];
+  v_right_atoms text[];
+  v_left_atom   text;
+  i             int;
+  c_left_expected  constant text := 'is_management(auth.uid())';
+  c_right_expected constant text[] := ARRAY[
+    'actor_kind=''user''',
+    'imported_by=auth.uid()'
+  ];
 BEGIN
   SELECT count(*) INTO v_count
     FROM pg_policies
@@ -1436,19 +1463,65 @@ BEGIN
     v_roles = ARRAY['authenticated']::text[],
     format('T17: roles must be exactly {authenticated}, got %s', v_roles::text));
 
-  -- Canonicalização INTEGRAL determinística da expressão USING.
-  -- Ordem: strip ::text → strip public. → strip whitespace/parênteses.
-  v_norm := regexp_replace(coalesce(v_using,''), '::text', '', 'g');
-  v_norm := regexp_replace(v_norm, 'public\.', '', 'g');
-  v_norm := regexp_replace(v_norm, '[\s()]+', '', 'g');
+  PERFORM pg_temp.assert_true(v_using IS NOT NULL,
+    'T17: pg_policies.qual returned NULL for import_batches_select_own_or_mgmt');
+
+  -- Raiz precisa ser OR de nível superior com EXATAMENTE dois ramos.
+  v_root := pg_temp.pcp_strip_outer_parens(v_using);
+  v_or_parts := pg_temp.pcp_split_top(v_root, 'OR');
+  PERFORM pg_temp.assert_true(
+    array_length(v_or_parts, 1) = 2,
+    format('T17: root must be a top-level OR with EXACTLY 2 branches, got %s. raw=%L root=%L',
+           array_length(v_or_parts, 1), v_using, v_root));
+
+  v_left  := pg_temp.pcp_strip_outer_parens(v_or_parts[1]);
+  v_right := pg_temp.pcp_strip_outer_parens(v_or_parts[2]);
+
+  -- Nenhum ramo pode conter OR de nível superior.
+  v_left_check := pg_temp.pcp_split_top(v_left, 'OR');
+  PERFORM pg_temp.assert_true(
+    array_length(v_left_check, 1) = 1,
+    format('T17: left branch must NOT contain a top-level OR. branch=%L', v_left));
+  v_left_check := pg_temp.pcp_split_top(v_right, 'OR');
+  PERFORM pg_temp.assert_true(
+    array_length(v_left_check, 1) = 1,
+    format('T17: right branch must NOT contain a top-level OR. branch=%L', v_right));
+
+  -- Ramo esquerdo: átomo único = chamada de função is_management(auth.uid()).
+  --                não pode ser um AND (rejeita agrupamento indevido).
+  v_left_check := pg_temp.pcp_split_top(v_left, 'AND');
+  PERFORM pg_temp.assert_true(
+    array_length(v_left_check, 1) = 1,
+    format('T17: left branch must be a single atom (no top-level AND), got %s parts. branch=%L',
+           array_length(v_left_check, 1), v_left));
+  v_left_atom := pg_temp.pcp_norm_atom(v_left);
+  PERFORM pg_temp.assert_true(
+    v_left_atom = c_left_expected,
+    format('T17: left branch must be exactly %L, got %L. raw=%L',
+           c_left_expected, v_left_atom, v_left));
+
+  -- Ramo direito: AND de EXATAMENTE dois átomos, no conjunto fechado.
+  v_right_ands := pg_temp.pcp_split_top(v_right, 'AND');
+  PERFORM pg_temp.assert_true(
+    array_length(v_right_ands, 1) = 2,
+    format('T17: right branch must be AND with EXACTLY 2 atoms, got %s. branch=%L',
+           array_length(v_right_ands, 1), v_right));
+
+  v_right_atoms := ARRAY[]::text[];
+  FOR i IN 1..2 LOOP
+    v_right_atoms := v_right_atoms || pg_temp.pcp_norm_atom(v_right_ands[i]);
+  END LOOP;
 
   PERFORM pg_temp.assert_true(
-    v_norm = c_expected,
-    format('T17: USING expression must be canonically equivalent to public.is_management(auth.uid()) OR (actor_kind = ''user'' AND imported_by = auth.uid()). expected_norm=%L got_norm=%L raw=%L',
-           c_expected, v_norm, v_using));
+    (SELECT count(*)::int FROM unnest(v_right_atoms) a
+      WHERE a = ANY (c_right_expected)) = 2
+      AND (SELECT count(DISTINCT a)::int FROM unnest(v_right_atoms) a) = 2,
+    format('T17: right branch atoms must be exactly %L, got %L. raw=%L',
+           c_right_expected, v_right_atoms, v_right));
 END
 $t17$;
 ROLLBACK;
+
 
 -- =====================================================================
 -- T18: EXECUTE efetivo nulo para anon e authenticated sobre TODAS as 18
