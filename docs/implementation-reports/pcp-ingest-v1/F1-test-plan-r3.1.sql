@@ -3797,9 +3797,28 @@ BEGIN
   END IF;
 
   -- Fase 2: adultera coluna física real e prova batch_snapshot.
+  -- Fase 2a: adultera open_layout_version na attempt e prova
+  -- idempotent_conflict / DETAIL='open_snapshot'.
+  UPDATE public.pcp_ingestion_attempts
+     SET open_layout_version = 'connect@v-mutated'
+   WHERE id = v_att_id;
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, %s, %L, %L, %L, %L, %s)$q$,
+           v_att_id, v_tok_p, v_ver::text, v_holder,
+           'connect@v1', 'file-t42.xlsx', v_sha, 1::text),
+    'P0001', 'idempotent_conflict', 'open_snapshot',
+    'T42-open_snapshot_conflict'
+  );
+  -- Restaura o snapshot para exercitar batch_snapshot a seguir.
+  UPDATE public.pcp_ingestion_attempts
+     SET open_layout_version = 'connect@v1'
+   WHERE id = v_att_id;
+
+  -- Fase 2b: adultera coluna física real de import_batches (file_name)
+  -- e prova batch_replay_incompatible / DETAIL='batch_snapshot'.
   UPDATE public.import_batches SET file_name = 'file-t42-adulterado.xlsx'
    WHERE id = v_batch_id;
-
   PERFORM pg_temp.assert_raises_exact(
     format($q$SELECT public.pcp_open_import_batch_system(
              %L::uuid, %L, %s, %L, %L, %L, %L, %s)$q$,
@@ -3813,10 +3832,12 @@ $t42$;
 ROLLBACK;
 
 -- =====================================================================
--- T43: pcp_open_import_batch_system — replay open_snapshot na attempt
+-- T43: pcp_open_import_batch_system — lease_expired no replay
 -- =====================================================================
--- Adultera open_layout_version na attempt (não no batch) e prova
--- idempotent_conflict / DETAIL='open_snapshot'.
+-- Executa prepare + commit_begin + open, adultera
+-- processing_lease_expires_at para o passado e chama novamente
+-- pcp_open_import_batch_system esperando P0001 / lease_expired / DETAIL NULL.
+-- O cenário open_snapshot passa a ser coberto em T42.
 -- =====================================================================
 BEGIN;
 DO $t43$
@@ -3844,7 +3865,7 @@ BEGIN
     'connect@v1', 'file-t43.xlsx', v_sha, 1);
 
   UPDATE public.pcp_ingestion_attempts
-     SET open_layout_version = 'connect@v-mutated'
+     SET processing_lease_expires_at = timestamptz '2000-01-01 00:00:00+00'
    WHERE id = v_att_id;
 
   PERFORM pg_temp.assert_raises_exact(
@@ -3852,8 +3873,8 @@ BEGIN
              %L::uuid, %L, %s, %L, %L, %L, %L, %s)$q$,
            v_att_id, v_tok_p, v_ver::text, v_holder,
            'connect@v1', 'file-t43.xlsx', v_sha, 1::text),
-    'P0001', 'idempotent_conflict', 'open_snapshot',
-    'T43-open_snapshot_conflict'
+    'P0001', 'lease_expired', NULL,
+    'T43-lease_expired'
   );
 END
 $t43$;
