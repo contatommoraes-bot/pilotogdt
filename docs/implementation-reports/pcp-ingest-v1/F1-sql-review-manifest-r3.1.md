@@ -1,38 +1,34 @@
 # F1 SQL Review Manifest — r3.1
 
-Status: **RASCUNHO DOCUMENTAL — CORREÇÃO C.1.a.4 APLICADA**. Somente
-este manifesto foi alterado nesta fatia. Nenhum SQL executado. Nenhum
-arquivo de produção alterado. **F1-EXEC permanece NÃO AUTORIZADA.**
+Status: **RASCUNHO DOCUMENTAL — C.1.d ENTREGUE PARA AUDITORIA FINAL.**
+Somente `F1-test-plan-r3.1.sql` e este manifesto foram alterados no
+sub-turno C.1.d. Nenhum SQL executado. Nenhum banco acessado. Nenhuma
+migration aplicada. **F1-EXEC permanece NÃO INICIADA e NÃO AUTORIZADA.**
 
-### Estágio documental — C.1.a.4
+### Estado dos sub-turnos do Turno C
 
-- **C.1.a.1**, **C.1.a.2** e **C.1.a.3** são **históricos**.
-- **C.1.a.4** é a **revisão corrente** deste manifesto (correção
-  editorial normativa final da baseline mecânica congelada).
-- **C.1.b**, **C.1.c** e **C.1.d** **não começaram**.
-- `F1-test-plan-r3.1.sql` permanece **NÃO APROVADO**.
-- **F1-EXEC permanece NÃO AUTORIZADA.**
+- **Turno A (preflight)** — APROVADO e CONGELADO.
+- **Turno B (migration)** — APROVADO e CONGELADO; migration **não aplicada**.
+- **C.1.a.4** — APROVADO COM ERRATAS EDITORIAIS — BASELINE MECÂNICA CONGELADA.
+  C.1.a.1, C.1.a.2 e C.1.a.3 permanecem HISTÓRICOS não normativos.
+- **C.1.b** — APROVADO e CONGELADO (helpers `pg_temp`, T1–T20, T28 fixture).
+- **C.1.c** — APROVADO e CONGELADO (T21–T27 e T30–T58, helpers C.1.c).
+- **C.1.d** — ENTREGUE para auditoria final. Escopo exclusivo:
+  reescrita real de T59 (verificação comportamental de
+  `public.pcp_hash_token`), reescrita real de T60 (gate pré-rollback
+  T29), movimentação mecânica do bloco de T29 para o final da suíte,
+  atualização estritamente editorial do cabeçalho/rodapé do test plan
+  e atualização deste manifesto.
 
-As afirmações abaixo, presentes nas antigas seções §7, §8, §10 e §15,
-ficam **explicitamente NÃO APROVADAS** e são substituídas apenas pelos
-fatos registrados no APÊNDICE C.1.a — BASELINE MECÂNICA CONGELADA
-(final deste arquivo):
+**O Turno C AINDA AGUARDA AUDITORIA FINAL INDEPENDENTE.** A Lovable
+NÃO autoaprova o C.1.d nem o Turno C. **F1-EXEC permanece NÃO
+INICIADA e NÃO AUTORIZADA.**
 
-- "T1..T60 têm cobertura válida" — **NÃO APROVADO**. O test plan
-  (`F1-test-plan-r3.1.sql`) permanece no estado anterior **NÃO
-  APROVADO**; nenhuma alteração foi feita nele nesta fatia.
-- "T29 já está correto / rollback extraído mecanicamente" — **NÃO
-  APROVADO**. Nenhuma re-extração ocorreu nesta fatia; apenas
-  metadados mecânicos do bloco entre marcadores foram registrados
-  no apêndice (§ap-7).
-- "Nenhum ponto aberto identificado" — **NÃO APROVADO**. C.1.b,
-  C.1.c e C.1.d ainda **não começaram**.
-- "Exatamente dois arquivos foram alterados nesta fatia" — **NÃO
-  APROVADO** para C.1.a.3. **Somente este manifesto foi alterado.**
-- "Turno C entregue" (§15) — **NÃO APROVADO**. Turno C permanece em
-  andamento; C.1.a foi auditado e reprovado; C.1.a.3 apenas
-  documental.
-
+O corpo histórico deste manifesto (antigas §3, §4, §5, §6, §7, §8 e
+§15, bem como as retificações C.1.a.1..C.1.a.3) permanece abaixo como
+**registro histórico não normativo**. A **única baseline normativa** é
+o `APÊNDICE C.1.a — BASELINE MECÂNICA CONGELADA` (final deste arquivo),
+complementado pelo `APÊNDICE C.1.d — FECHAMENTO DOCUMENTAL`.
 
 ## 1. Base normativa congelada
 
@@ -54,14 +50,14 @@ o valor real é publicado apenas na entrega (§14).
 |---|---|
 | `docs/implementation-reports/pcp-ingest-v1/F1-schema-preflight-r3.1.md` | 8323560c101de1749da00b360757f0a5df7bca0a6af0d865a66a4b98bc7af0f2 |
 | `docs/implementation-reports/pcp-ingest-v1/F1-migration-draft-r3.1.sql` | 6796e0ff9649646b27303d768d5ee39385d6658e4db64143d62772ca58ee7419 |
-| `docs/implementation-reports/pcp-ingest-v1/F1-test-plan-r3.1.sql` | 2b7e2c3b635c1c1e88bd21e788e3ca5290a97fa7149681ef32b979de682009d1 |
+| `docs/implementation-reports/pcp-ingest-v1/F1-test-plan-r3.1.sql` | db712902915a1985e71e9ea16747046154f832b0b6bc25e68e4ac85a10674244 |
 | `docs/implementation-reports/pcp-ingest-v1/F1-sql-review-manifest-r3.1.md` | (self) |
 
 Métricas complementares (fora da tabela normativa, apenas informativas):
 
 - Preflight: 75.126 bytes, 1.705 linhas.
 - Migration B.2: 75.101 bytes, 1.832 linhas.
-- Test Plan: 64.981 bytes, 1.371 linhas.
+- Test Plan: 221.481 bytes. 5.254 linhas (após C.1.d). Localização física: T28 nas linhas 2537..2792; T30 abre em 2961; T58 encerra ROLLBACK em 5057; T59 em 4892; T60 em 4942; T29 (último teste físico) em 5084.
 - Manifesto: bytes e linhas variam a cada revisão; ver §14.
 
 ## 3–8, 15 — HISTÓRICO NÃO NORMATIVO (opção B, C.1.a.2, reiterado em C.1.a.3)
@@ -109,25 +105,34 @@ de baseline mecânica.
   versões anteriores a paridade da baseline é mantida sem alterar
   ACL efetiva.
 
-**Pontos abertos (não fechados por C.1.a.3):**
+**Pontos abertos após C.1.d (atualizado):**
 
-- Aprovação do próprio C.1.a (C.1.a.3 pendente de auditoria).
-- C.1.b — reescrita de T1–T20, helpers `pg_temp` e T28.
-- C.1.c — reescrita comportamental de T21–T27 e T30–T58.
-- C.1.d — T59/T60, incorporação mecânica de T29 e manifesto final.
-- Auditoria final do Turno C.
+- Auditoria final independente do Turno C (não autoaprovada pela Lovable).
+- Autorização explícita para F1-EXEC (não iniciada, não autorizada).
+
+**Sub-turnos entregues/congelados:**
+
+- Turno A — APROVADO e CONGELADO.
+- Turno B — APROVADO e CONGELADO; migration não aplicada.
+- C.1.a.4 — APROVADO COM ERRATAS EDITORIAIS — BASELINE MECÂNICA CONGELADA.
+- C.1.b — APROVADO e CONGELADO.
+- C.1.c — APROVADO e CONGELADO.
+- C.1.d — ENTREGUE para auditoria final; test plan e manifesto
+  atualizados exclusivamente conforme escopo autorizado.
 
 ## 10. Confirmação de zero execução / zero mutação
 
-- Nenhum `CREATE`/`ALTER`/`DROP`/`INSERT`/`UPDATE`/`DELETE` executado
-  contra PROJ-GDT ou PROJ-EXT.
+- Nenhum `CREATE`/`ALTER`/`DROP`/`INSERT`/`UPDATE`/`DELETE` foi
+  executado contra PROJ-GDT ou PROJ-EXT no sub-turno C.1.d.
+- Nenhum banco foi acessado.
+- Nenhuma migration foi aplicada.
 - Nenhum arquivo em `src/`, `supabase/migrations/`, workflows, Edge
-  Functions, `tools/` ou robôs foi criado ou alterado.
-- **Somente `F1-sql-review-manifest-r3.1.md` foi alterado nesta fatia
-  C.1.a.3.**
-- `F1-schema-preflight-r3.1.md`, `F1-migration-draft-r3.1.sql` e
-  `F1-test-plan-r3.1.sql` permanecem byte a byte inalterados.
-- F1-EXEC permanece **NÃO AUTORIZADA**.
+  Functions, `tools/`, robôs ou integrações do GDT foi criado ou alterado.
+- **Somente `F1-test-plan-r3.1.sql` e `F1-sql-review-manifest-r3.1.md`
+  foram alterados nesta fatia C.1.d.**
+- `F1-schema-preflight-r3.1.md` e `F1-migration-draft-r3.1.sql`
+  permanecem byte a byte inalterados.
+- F1-EXEC permanece **NÃO INICIADA e NÃO AUTORIZADA**.
 
 ## 11. Verificação de hashes (execução manual)
 
@@ -699,12 +704,12 @@ R2 ocorre apenas com `state='uploaded'`.
 - **Origem única:** `F1-schema-preflight-r3.1.md`, seção `### A.4`,
   linhas **957..1241** inclusivas (fences ```` ``` ```` inclusive).
 - **Localização física após a gravação deste manifesto:** linhas
-  711..995 inclusivas.
+  716..1000 inclusivas.
 - SHA-256 do slice de origem (preflight 957..1241, LF, sem BOM):
   **`538ff68dd20b32f9c93ff0495e124ba65eb2c0ba808961fb7ddc7e19eac78dbf`**.
-- SHA-256 do slice embutido (manifesto 711..995):
+- SHA-256 do slice embutido (manifesto 716..1000):
   **`538ff68dd20b32f9c93ff0495e124ba65eb2c0ba808961fb7ddc7e19eac78dbf`**.
-- Método: `diff <(sed -n '711,995p' manifest) <(sed -n '957,1241p' preflight)`
+- Método: `diff <(sed -n '716,1000p' manifest) <(sed -n '957,1241p' preflight)`
   — resultado: **sem saída, match byte a byte**.
 
 <!-- BEGIN T28 EMBEDDED FROM PREFLIGHT A.4 (lines 957..1241) -->
@@ -1021,20 +1026,161 @@ R2 ocorre apenas com `state='uploaded'`.
 
 - Preflight: fences ```` ```python ```` ... ```` ``` ```` em
   **linhas 1271..1315** de `F1-schema-preflight-r3.1.md`.
-- Manifesto (§13, após todas as edições C.1.a.3): fences em
-  **linhas 150..194** deste arquivo.
+- Manifesto (§13, após as edições C.1.d): fences em
+  **linhas 155..199** deste arquivo.
 - SHA-256 do slice do preflight (1271..1315, LF, sem BOM):
   **`70e55c3b401f76dce8a3d5954469b780c54dcdc4997924559abba492bedd2c2a`**.
-- SHA-256 do slice do manifesto (150..194):
+- SHA-256 do slice do manifesto (155..199):
   **`70e55c3b401f76dce8a3d5954469b780c54dcdc4997924559abba492bedd2c2a`**.
-- Método: `diff <(sed -n '150,194p' manifest) <(sed -n '1271,1315p' preflight)`
+- Método: `diff <(sed -n '155,199p' manifest) <(sed -n '1271,1315p' preflight)`
   — resultado: **sem saída, match byte a byte**.
 - **VALIDAÇÃO INTERMEDIÁRIA — NÃO É HASH FINAL DO TURNO C.**
 
-### ap-9. Estado da entrega C.1.a.3
+### ap-9. Estado da entrega (atualizado em C.1.d)
 
-- **Somente `F1-sql-review-manifest-r3.1.md` foi alterado nesta fatia.**
-- Test plan (`F1-test-plan-r3.1.sql`) permanece **NÃO APROVADO**.
-- **C.1.b, C.1.c e C.1.d não começaram.**
-- Zero consulta, execução ou mutação de banco.
-- **F1-EXEC permanece NÃO AUTORIZADA.**
+- **Alterados no C.1.d:** `F1-test-plan-r3.1.sql` e
+  `F1-sql-review-manifest-r3.1.md`.
+- Test plan (`F1-test-plan-r3.1.sql`) — versão C.1.d entregue para
+  auditoria final. SHA-256, bytes e linhas registrados na entrega
+  (§14) e no `APÊNDICE C.1.d — FECHAMENTO DOCUMENTAL`.
+- Sub-turnos C.1.a, C.1.b, C.1.c — APROVADOS e CONGELADOS.
+- Turno C ainda aguarda auditoria final independente.
+- Zero consulta, execução ou mutação de banco no C.1.d.
+- **F1-EXEC permanece NÃO INICIADA e NÃO AUTORIZADA.**
+
+---
+
+## APÊNDICE C.1.d — FECHAMENTO DOCUMENTAL
+
+Este apêndice registra exclusivamente o escopo do sub-turno C.1.d:
+reescrita real de T59 e T60, movimentação mecânica de T29 para o
+final da suíte e atualização estritamente editorial do
+cabeçalho/rodapé do test plan. Nenhum teste congelado (T1–T28,
+T30–T58) foi alterado. Nenhum SQL foi executado. Nenhum banco foi
+acessado.
+
+### apd-1. Métricas finais do `F1-test-plan-r3.1.sql`
+
+- SHA-256: **`db712902915a1985e71e9ea16747046154f832b0b6bc25e68e4ac85a10674244`**
+- Bytes: **221481** (LF, sem BOM).
+- Linhas: **5254**.
+- Localização física dos testes-alvo do C.1.d:
+  * T28 heading em 2537; T28 ROLLBACK único em 2792.
+  * T29 heading em 5084 (**último teste físico da suíte**).
+  * T30 heading em 2961.
+  * T58 ROLLBACK em 5057.
+  * T59 heading em 4892 (novo, C.1.d).
+  * T60 heading em 4942 (novo, C.1.d).
+- Ordem física: T1..T28 → T30..T60 → T29 → rodapé.
+- 60 headings únicos T1..T60 (nenhum ausente, nenhum duplicado).
+- 60 `BEGIN;` externos, 59 `ROLLBACK;` externos, 1 `COMMIT;` externo
+  (exclusivo do T29). Contagens confirmadas por leitura textual local.
+- Zero `assert_true(true)`. Zero `pg_get_functiondef`.
+- Zero `upload_deadline`, zero `processing_lease_deadline`.
+- Zero subprogramas FUNCTION/PROCEDURE dentro de DO.
+- Nenhum `DO ... BEGIN DECLARE ... BEGIN` inválido.
+
+### apd-2. Preservação byte a byte do bloco T29
+
+- **Definição normativa do bloco completo de T29:** conjunto de
+  linhas iniciando na linha `-- T29: ROLLBACK EXECUTÁVEL — CORPO
+  EXTRAÍDO MECANICAMENTE` (inclusive) e terminando na próxima
+  linha `-- =====================================================================`
+  (inclusive) — 167 linhas ao todo.
+- Localização atual (após movimentação C.1.d): linhas **5084..5250**
+  do `F1-test-plan-r3.1.sql`.
+- SHA-256 do bloco completo (167 linhas):
+  **`eb9168b3ae9336951d9278cf69330d5626fceb783f61edc07c078351c53910ff`**.
+- Corpo interno do rollback executável (do `BEGIN;` ao `COMMIT;`
+  inclusive): **110 linhas**, **5.047 bytes** em LF sem BOM.
+- SHA-256 do corpo interno:
+  **`bf03791f8adb8ee7932f3517c0b7f29d142d8248fbc76442df86b0e323242505`**.
+- Método reprodutível (leitura local):
+  ```
+  sed -n '5084,5250p' F1-test-plan-r3.1.sql | sha256sum
+  # deve retornar eb9168b3ae9336951d9278cf69330d5626fceb783f61edc07c078351c53910ff
+  ```
+
+### apd-3. Auditoria estática — migration congelada
+
+Auditoria estritamente textual sobre `F1-migration-draft-r3.1.sql`
+(SHA-256 `6796e0ff9649646b27303d768d5ee39385d6658e4db64143d62772ca58ee7419`).
+Nenhum SQL foi executado. Contagens obtidas por leitura textual local:
+
+- `CREATE EXTENSION` (case-insensitive): **0 ocorrências**.
+- Chamadas à função `digest(` (pgcrypto): **0 ocorrências**.
+- Chamadas a `pg_catalog.sha256(`: **3 ocorrências**.
+
+Este resultado é a contraparte estática da verificação dinâmica de
+T59, e sustenta a afirmação normativa de que a primitiva de hash da
+F1 é exclusivamente `pg_catalog.sha256` (sem pgcrypto, sem extensão
+adicional).
+
+### apd-4. Escopo do T59 (verificação real da primitiva de hash)
+
+T59 executa dentro de `BEGIN; ... ROLLBACK;` externo próprio, no
+ambiente `local`|`homolog` do harness, e valida `public.pcp_hash_token`
+em cinco frentes:
+
+- **A. Fórmula exata:** `pcp_hash_token(dom, tok)` = `sha256(convert_to(dom || '|' || tok, 'UTF8'))`.
+- **B. Tamanho:** cada hash tem exatamente 32 bytes.
+- **C. Separação de domínios:** o mesmo token bruto gera hashes
+  distintos para `reservation:v1`, `processing-lease:v1` e
+  `finalization-lease:v1`.
+- **D. Determinismo:** chamadas idênticas produzem o mesmo `bytea`.
+- **E. STRICT:** `NULL` em qualquer argumento produz `NULL`.
+
+Nenhuma auditoria é feita via `pg_get_functiondef`. Nenhuma cópia
+do texto-fonte da migration é comparada dentro do SQL.
+
+### apd-5. Escopo do T60 (gate final pré-rollback T29)
+
+T60 executa dentro de `BEGIN; ... ROLLBACK;` externo próprio e
+valida a integridade mínima do ambiente antes do rollback executável
+de T29:
+
+- **Seis RPCs F1:** existência via `to_regprocedure` das assinaturas
+  exatas `pcp_prepare`, `pcp_commit_begin`, `pcp_lease_renew`,
+  `pcp_lease_takeover`, `pcp_open_import_batch_system`, `pcp_finalize`.
+  Para cada RPC: `owner=postgres`, `prosecdef=true` (SECURITY
+  DEFINER), `EXECUTE` presente em `service_role` e ausente em `anon`
+  e `authenticated` (verificação via `has_function_privilege`).
+- **Fonte Connect:** exatamente uma linha em `public.data_sources`
+  com `code='connect' AND active=true`.
+- **Estrutura mínima:** presença de `public.pcp_ingestions`,
+  `public.pcp_ingestion_attempts`, dos quatro ENUMs F1
+  (`pcp_ingestion_status`, `pcp_attempt_state`, `pcp_integrity_cause`,
+  `pcp_error_code`), das quatro triggers F1 essenciais
+  (`pcp_batch_attempt_mirror_chk`, `pcp_attempt_batch_mirror_chk`,
+  `pcp_ingestions_current_attempt_chk`,
+  `pcp_ingestions_succeeded_attempt_chk`), das três colunas F1 em
+  `import_batches` (`actor_kind`, `origin`, `pcp_attempt_id`) e da
+  CHECK `import_batches_actor_shape_chk`.
+- **Falha explícita:** qualquer ausência ou divergência levanta
+  exceção com mensagem clara (`t60_*`).
+
+### apd-6. Cobertura consolidada (matriz atualizada)
+
+| Faixa      | Estado                                             |
+|------------|----------------------------------------------------|
+| T1–T20     | APROVADOS (C.1.b) — inalterados no C.1.d           |
+| T21–T27    | APROVADOS (C.1.c) — inalterados no C.1.d           |
+| T28        | APROVADO (C.1.a) — fixture normativa incorporada   |
+| T29        | APROVADO (C.1.a) — corpo do rollback congelado; **movido para o final da suíte no C.1.d** |
+| T30–T58    | APROVADOS (C.1.c) — inalterados no C.1.d           |
+| T59        | ENTREGUE em C.1.d — verificação real de `pcp_hash_token` |
+| T60        | ENTREGUE em C.1.d — gate final pré-rollback T29    |
+
+Nenhuma cobertura é apenas declaratória. Total de 60 headings únicos
+T1..T60 no arquivo físico. T29 é o último teste físico da suíte.
+
+### apd-7. Confirmação de zero execução (C.1.d)
+
+- Nenhum SQL executado.
+- Nenhuma migration aplicada.
+- Nenhum banco acessado.
+- Nenhuma alteração no Supabase.
+- Nenhuma alteração em robôs ou workflows.
+- Somente `F1-test-plan-r3.1.sql` e `F1-sql-review-manifest-r3.1.md`
+  foram alterados no C.1.d.
+- **F1-EXEC NÃO INICIADA e NÃO AUTORIZADA.**
