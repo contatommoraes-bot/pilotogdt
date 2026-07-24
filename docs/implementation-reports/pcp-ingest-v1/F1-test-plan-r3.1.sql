@@ -4662,20 +4662,16 @@ BEGIN
     'P0001', 'integrity_facts_rejected', 'non_boolean',
     'T54-non_boolean'
   );
-  -- processing_lease_version é uint32 → valor negativo é rejeitado com
-  -- DETAIL derivado do SQLERRM de pcp_json_to_uint32. Assert LIKE via
-  -- SQLSTATE + rótulo do MESSAGE_TEXT ('integrity_facts_rejected') e
-  -- verificação por chamada direta que a exceção seja levantada.
-  BEGIN
-    PERFORM public.pcp_normalize_integrity_facts(
-      '{"processing_lease_version":-1}'::jsonb);
-    RAISE EXCEPTION 'T54-negative: exceção esperada não foi levantada';
-  EXCEPTION WHEN SQLSTATE 'P0001' THEN
-    IF SQLERRM IS DISTINCT FROM 'integrity_facts_rejected' THEN
-      RAISE EXCEPTION 'T54-negative: MESSAGE=% esperado=integrity_facts_rejected',
-        SQLERRM;
-    END IF;
-  END;
+  -- processing_lease_version é uint32 → valor negativo é rejeitado.
+  -- A migration congelada produz deterministicamente:
+  --   pcp_normalize_integrity_facts:
+  --     MESSAGE_TEXT = integrity_facts_rejected
+  --     DETAIL       = negative
+  PERFORM pg_temp.assert_raises_exact(
+    $q$SELECT public.pcp_normalize_integrity_facts('{"processing_lease_version":-1}'::jsonb)$q$,
+    'P0001', 'integrity_facts_rejected', 'negative',
+    'T54-negative'
+  );
 END
 $t54$;
 ROLLBACK;
