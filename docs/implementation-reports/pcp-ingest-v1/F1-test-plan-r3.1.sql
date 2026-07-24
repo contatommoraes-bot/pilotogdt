@@ -3513,6 +3513,27 @@ BEGIN
   IF r_att.processing_lease_ttl_snapshot IS DISTINCT FROM interval '20 minutes' THEN
     RAISE EXCEPTION 'T39: ttl_snapshot não foi atualizado';
   END IF;
+
+  -- A. Expiração retornada: chave presente, não nula e no futuro.
+  IF (v_take->>'lease_expires_at') IS NULL THEN
+    RAISE EXCEPTION 'T39: lease_expires_at ausente no retorno do takeover';
+  END IF;
+  IF (v_take->>'lease_expires_at')::timestamptz <= now() THEN
+    RAISE EXCEPTION 'T39: lease_expires_at retornado (%) não é posterior a now()',
+      v_take->>'lease_expires_at';
+  END IF;
+
+  -- B. Expiração física: valor gravado bate exatamente com o retornado.
+  IF r_att.processing_lease_expires_at
+       IS DISTINCT FROM (v_take->>'lease_expires_at')::timestamptz THEN
+    RAISE EXCEPTION 'T39: processing_lease_expires_at físico (%) diverge do retornado (%)',
+      r_att.processing_lease_expires_at, v_take->>'lease_expires_at';
+  END IF;
+
+  -- C. Estado preservado: takeover não muda o estado da attempt.
+  IF r_att.state IS DISTINCT FROM 'uploaded'::public.pcp_attempt_state THEN
+    RAISE EXCEPTION 'T39: state=% esperado=uploaded', r_att.state;
+  END IF;
 END
 $t39$;
 ROLLBACK;
@@ -4641,20 +4662,16 @@ BEGIN
     'P0001', 'integrity_facts_rejected', 'non_boolean',
     'T54-non_boolean'
   );
-  -- processing_lease_version é uint32 → valor negativo é rejeitado com
-  -- DETAIL derivado do SQLERRM de pcp_json_to_uint32. Assert LIKE via
-  -- SQLSTATE + rótulo do MESSAGE_TEXT ('integrity_facts_rejected') e
-  -- verificação por chamada direta que a exceção seja levantada.
-  BEGIN
-    PERFORM public.pcp_normalize_integrity_facts(
-      '{"processing_lease_version":-1}'::jsonb);
-    RAISE EXCEPTION 'T54-negative: exceção esperada não foi levantada';
-  EXCEPTION WHEN SQLSTATE 'P0001' THEN
-    IF SQLERRM IS DISTINCT FROM 'integrity_facts_rejected' THEN
-      RAISE EXCEPTION 'T54-negative: MESSAGE=% esperado=integrity_facts_rejected',
-        SQLERRM;
-    END IF;
-  END;
+  -- processing_lease_version é uint32 → valor negativo é rejeitado.
+  -- A migration congelada produz deterministicamente:
+  --   pcp_normalize_integrity_facts:
+  --     MESSAGE_TEXT = integrity_facts_rejected
+  --     DETAIL       = negative
+  PERFORM pg_temp.assert_raises_exact(
+    $q$SELECT public.pcp_normalize_integrity_facts('{"processing_lease_version":-1}'::jsonb)$q$,
+    'P0001', 'integrity_facts_rejected', 'negative',
+    'T54-negative'
+  );
 END
 $t54$;
 ROLLBACK;
