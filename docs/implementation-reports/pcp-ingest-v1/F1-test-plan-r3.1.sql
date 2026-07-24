@@ -3736,11 +3736,17 @@ $t41b$;
 ROLLBACK;
 
 -- =====================================================================
--- T42: pcp_open_import_batch_system — replay com file_name adulterado
+-- T42: pcp_open_import_batch_system — replay válido + file_name adulterado
 -- =====================================================================
--- Sub-turno C.1.c: adultera coluna física real de import_batches
--- (file_name) e prova batch_replay_incompatible / DETAIL='batch_snapshot'.
--- NUNCA usa open_file_name em import_batches (essa coluna não existe).
+-- Fase 1: chama pcp_open_import_batch_system uma segunda vez com os
+--         MESMOS argumentos e comprova replay idempotente (mesmo
+--         batch_id retornado, count(*)=1 em import_batches por
+--         attempt_id, attempt.import_batch_id inalterado, nenhum
+--         segundo batch criado).
+-- Fase 2: adultera fisicamente import_batches.file_name e reexecuta
+--         com os args originais, esperando batch_replay_incompatible /
+--         DETAIL='batch_snapshot'. NUNCA usa colunas open_* em
+--         import_batches (essas colunas vivem em pcp_ingestion_attempts).
 -- =====================================================================
 BEGIN;
 DO $t42$
@@ -3755,7 +3761,10 @@ DECLARE
   v_cb     jsonb;
   v_att_id uuid;
   v_batch_id uuid;
+  v_batch_id_replay uuid;
   v_ver    integer;
+  v_cnt    bigint;
+  r_att    public.pcp_ingestion_attempts%ROWTYPE;
 BEGIN
   SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
            clock_timestamp(), v_run, v_hash_r) INTO v_prep;
@@ -3768,6 +3777,26 @@ BEGIN
     v_att_id, v_tok_p, v_ver, v_holder,
     'connect@v1', 'file-t42.xlsx', v_sha, 1);
 
+  -- Fase 1: replay válido com os MESMOS argumentos.
+  v_batch_id_replay := public.pcp_open_import_batch_system(
+    v_att_id, v_tok_p, v_ver, v_holder,
+    'connect@v1', 'file-t42.xlsx', v_sha, 1);
+
+  IF v_batch_id_replay IS DISTINCT FROM v_batch_id THEN
+    RAISE EXCEPTION 'T42: replay retornou batch_id divergente (=% esperado=%)',
+      v_batch_id_replay, v_batch_id;
+  END IF;
+  SELECT count(*) INTO v_cnt FROM public.import_batches
+   WHERE pcp_attempt_id = v_att_id;
+  IF v_cnt IS DISTINCT FROM 1 THEN
+    RAISE EXCEPTION 'T42: count(import_batches) por attempt_id=% esperado=1', v_cnt;
+  END IF;
+  SELECT * INTO r_att FROM public.pcp_ingestion_attempts WHERE id = v_att_id;
+  IF r_att.import_batch_id IS DISTINCT FROM v_batch_id THEN
+    RAISE EXCEPTION 'T42: attempt.import_batch_id foi alterado no replay';
+  END IF;
+
+  -- Fase 2: adultera coluna física real e prova batch_snapshot.
   UPDATE public.import_batches SET file_name = 'file-t42-adulterado.xlsx'
    WHERE id = v_batch_id;
 
