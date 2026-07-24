@@ -1069,8 +1069,8 @@ acessado.
 - Localização física dos testes-alvo do C.1.d:
   * T28 heading em 2537; T28 ROLLBACK único em 2792.
   * T29 heading em 5084 (**último teste físico da suíte**).
-  * T30 heading em 2961.
-  * T58 ROLLBACK em 5057.
+  * T30 heading em 2795.
+  * T58 ROLLBACK em 4890.
   * T59 heading em 4892 (novo, C.1.d).
   * T60 heading em 4942 (novo, C.1.d).
 - Ordem física: T1..T28 → T30..T60 → T29 → rodapé.
