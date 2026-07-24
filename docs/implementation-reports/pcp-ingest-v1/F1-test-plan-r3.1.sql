@@ -3,46 +3,50 @@
 -- PCP INGEST v1 — FASE F1 — PLANO DE TESTES DOCUMENTAL (Turno C)
 --
 -- Status:                RASCUNHO DOCUMENTAL.
--- F1-EXEC:               NÃO AUTORIZADA e NÃO INICIADA.
+-- F1-EXEC:               NÃO INICIADA e NÃO AUTORIZADA.
 -- Executar SQL agora:    PROIBIDO (nem local, nem remoto).
 --
--- Sub-turno corrente:    C.1.c (correção cirúrgica adicional sobre a
---                        entrega anterior de C.1.c: cobertura completa
---                        de pcp_lease_renew em T36-T38 e de
---                        pcp_lease_takeover em T39-T40; T41 e T49 com
---                        SET CONSTRAINTS ALL IMMEDIATE externo e
---                        assercao count(*)=1 por attempt_id; T42
---                        reintroduzindo replay valido + divergencia de
---                        snapshot + adulteracao de file_name; T43
---                        voltando a testar lease_expired via
---                        adulteracao de processing_lease_expires_at;
---                        T44 cobrindo ingestion_current_attempt_moved
---                        alem de status='orphaned' e attempt reserved;
---                        T47 restaurado como prova comportamental de
---                        unicidade (uma linha por pcp_attempt_id, um
---                        vinculo attempt.import_batch_id, replay
---                        preservando o mesmo UUID); T48 cobrindo
---                        argumentos invalidos, attempt_not_found,
---                        lease_superseded e lease_invalid nos ramos
---                        token e holder; T54 exercitando
---                        pcp_normalize_integrity_facts diretamente;
---                        T55 provando replay terminal apos expiracao
---                        do processing lease preservando digest,
---                        completed_at, result e hash de finalizacao;
---                        T58 encerrando com caso valido de
---                        pcp_normalize_counters para succeeded. O
---                        cabecalho passa a mencionar "valores
---                        permitidos do parametro textual _result" em
---                        vez de qualquer ENUM inexistente. Nenhum
---                        byte alterado nos 12 helpers originais,
---                        T1-T20, T21-T27, T28, T29, T30-T35, T50-T53,
---                        T56-T57 (salvo ajuste estritamente necessario
---                        decorrente desta correcao) e T59-T60.
+-- Sub-turno corrente:    C.1.d (fechamento documental).
+--                        Escopo desta entrega, exclusivamente:
+--                          * T59 reescrito como verificação comportamental
+--                            real da primitiva de hash (public.pcp_hash_token)
+--                            — fórmula, tamanho, separação de domínios,
+--                            determinismo e comportamento STRICT.
+--                          * T60 reescrito como gate final real pré-rollback
+--                            — assinaturas das seis RPCs F1, presença única
+--                            de data_sources.code='connect' com active=true,
+--                            estrutura mínima (tabelas, ENUMs, triggers,
+--                            colunas F1 de import_batches), segurança
+--                            (SECURITY DEFINER, owner=postgres, EXECUTE
+--                            restrito a service_role).
+--                          * T29 movido MECANICAMENTE para o final da suíte
+--                            (após T60), sem alteração de bytes internos.
+--                          * Cabeçalho e rodapé atualizados apenas para
+--                            refletir o Sub-turno corrente.
+--                        Nada mais foi alterado. Byte a byte preservados:
+--                          * todos os helpers (originais e adicionados no
+--                            C.1.c);
+--                          * T1..T28;
+--                          * T30..T58;
+--                          * o conteúdo executável do T29 (heading, corpo,
+--                            BEGIN/COMMIT internos e verificações
+--                            pós-rollback).
+--
+-- Sub-turnos anteriores:
+--   * C.1.c APROVADO E CONGELADO (T21..T27 e T30..T58, helpers C.1.c).
+--   * C.1.b APROVADO E CONGELADO (helpers pg_temp e T1..T20).
+--   * C.1.a APROVADO E CONGELADO (baseline mecânica, T28 fixture normativa).
+--
+-- Estado geral do Turno C:
+--   * Turno C AINDA AGUARDANDO AUDITORIA FINAL INDEPENDENTE.
+--   * A Lovable NÃO autoaprova o C.1.d nem o Turno C.
+--   * F1-EXEC NÃO INICIADA e NÃO AUTORIZADA.
 --
 -- Base normativa congelada:
 --   * F0-4-pre-f1-architectural-decisions-r1.md  (APROVADO)
 --   * F1-technical-plan-r2-final.md              (APROVADO — erratas E1..E6)
 --   * F1-schema-preflight-r3.1.md                (Turno A.4.1 APROVADO)
+--       SHA-256 = 8323560c101de1749da00b360757f0a5df7bca0a6af0d865a66a4b98bc7af0f2
 --   * F1-migration-draft-r3.1.sql                (Turno B.2 APROVADO)
 --       SHA-256 = 6796e0ff9649646b27303d768d5ee39385d6658e4db64143d62772ca58ee7419
 --       marcador BEGIN linha 1721
@@ -51,36 +55,32 @@
 --       Baseline mecânica congelada é a fonte única de verdade normativa.
 --
 -- Este arquivo contém fisicamente os testes T1..T60. Nenhum teste é
--- coberto apenas por comentário, referência ou manifesto. T29 incorpora
--- literalmente o rollback executável extraído entre os marcadores
--- literais do migration draft indicado (extração byte a byte, apenas
--- as duas linhas de marcador são omitidas).
+-- coberto apenas por comentário, referência ou manifesto. T29 é o último
+-- teste físico da suíte e incorpora literalmente o rollback executável
+-- extraído entre os marcadores literais do migration draft indicado
+-- (extração byte a byte, apenas as duas linhas de marcador são omitidas).
 --
--- Convenções (C.1.c):
+-- Ordem física após C.1.d:
+--   T1..T28 → T30..T60 → T29 → rodapé.
+--
+-- Convenções (inalteradas):
 --   * Sintaxe válida: DO $tag$ DECLARE ... BEGIN ... END $tag$;
 --     Proibido: DO ... BEGIN DECLARE ... BEGIN.
 --   * PROIBIDO declarar FUNCTION/PROCEDURE dentro do DECLARE de DO.
 --     Toda lógica auxiliar vive em helpers pg_temp criados UMA vez
 --     antes de T1 (e um bloco C.1.c adicional imediatamente antes de T21).
---   * RPCs jsonb (pcp_prepare, pcp_commit_begin, pcp_lease_renew,
---     pcp_lease_takeover, pcp_finalize) são chamadas exclusivamente
---     via SELECT ... INTO <var jsonb>; leitura por chaves reais
---     (attempt_id, ingestion_id, resolution, reservation_token_version,
---     commit_deadline, token_may_remain_valid_until, internal_path,
---     lease_version, lease_expires_at, mode, result). Nunca por campo
---     de record. Nomes processing_lease_* seguem existindo apenas como
---     colunas físicas de pcp_ingestion_attempts ou como parâmetros de
---     pcp_open_import_batch_system / pcp_finalize.
---   * Cada T1..T27 e T30..T58 possui isolamento externo próprio
+--   * RPCs jsonb são chamadas exclusivamente via SELECT ... INTO
+--     <var jsonb>; leitura por chaves reais. Nunca por campo de record.
+--   * Cada T1..T27, T30..T60 possui isolamento externo próprio
 --     (BEGIN;/ROLLBACK;). T28 usa BEGIN;/ROLLBACK; único. T29 executa
---     BEGIN;/COMMIT; (rollback executável congelado).
+--     BEGIN;/COMMIT; (rollback executável congelado) e é o último teste
+--     físico da suíte.
 --   * Nenhum BEGIN/COMMIT/ROLLBACK/SAVEPOINT dentro de DO ou funções.
 --   * Helpers vivem em pg_temp (schema temporário da sessão).
 --   * Nenhum objeto permanente é criado por esta suíte.
---   * Contagens comportamentais sempre restringidas ao cenário
---     (ingestion_id / attempt_id / pcp_attempt_id / SHA da fixture).
---     Proibido count(*) sobre a tabela inteira ou ORDER BY created_at
---     DESC LIMIT 1 para localizar linhas do teste corrente.
+--   * Contagens totais esperadas após C.1.d: 60 headings únicos,
+--     60 BEGIN externos, 59 ROLLBACK externos, 1 COMMIT (exclusivo do
+--     T29). Zero assert_true(true). Zero pg_get_functiondef.
 -- =====================================================================
 
 \set ON_ERROR_STOP on
@@ -2792,173 +2792,6 @@ RESET ROLE;
 ROLLBACK;   -- único; descarta auth.users, user_profiles, audit rows, os dois import_batches e o GUC local.
 
 -- =====================================================================
--- T29: ROLLBACK EXECUTÁVEL — CORPO EXTRAÍDO MECANICAMENTE
--- Fonte: docs/implementation-reports/pcp-ingest-v1/F1-migration-draft-r3.1.sql
---   SHA-256 do arquivo fonte: 6796e0ff9649646b27303d768d5ee39385d6658e4db64143d62772ca58ee7419
---   Marcadores literais:
---     BEGIN — linha 1721: -- >>> BEGIN F1 ROLLBACK EXECUTABLE <<<
---     END   — linha 1832: -- >>> END F1 ROLLBACK EXECUTABLE <<<
---   Método de extração: leitura textual das linhas (1722..1831)
---     do migration draft; nenhuma linha adicionada, removida ou alterada;
---     somente as DUAS linhas dos marcadores são omitidas.
---   Byte a byte igual ao trecho extraído (verificação estática no §
---   "Verificação estática final" desta suíte).
--- =====================================================================
-BEGIN;
-  -- (1) FKs circulares.
-  ALTER TABLE public.pcp_ingestions DROP CONSTRAINT pcp_ingestions_succeeded_attempt_fk;
-  ALTER TABLE public.pcp_ingestions DROP CONSTRAINT pcp_ingestions_current_attempt_fk;
-
-  -- (2) RPCs que dependem dos objetos F1.
-  DROP FUNCTION public.pcp_finalize(uuid,text,integer,text,text,jsonb,text,jsonb,public.pcp_error_code);
-  DROP FUNCTION public.pcp_open_import_batch_system(uuid,text,integer,text,text,text,text,integer);
-  DROP FUNCTION public.pcp_lease_takeover(uuid,text,text,interval);
-  DROP FUNCTION public.pcp_lease_renew(uuid,text,integer,text,interval);
-  DROP FUNCTION public.pcp_commit_begin(uuid,text,integer,text,text,interval);
-  DROP FUNCTION public.pcp_prepare(text,bigint,integer,date,timestamptz,text,bytea);
-  DROP FUNCTION public.pcp_finalization_digest(uuid,text,jsonb,text,jsonb,text);
-  DROP FUNCTION public.pcp_normalize_integrity_facts(jsonb);
-  DROP FUNCTION public.pcp_normalize_counters(jsonb, text);
-  DROP FUNCTION public.pcp_json_to_uint32(jsonb, boolean);
-
-  -- (3) Triggers de espelho attempt ↔ batch.
-  DROP TRIGGER pcp_batch_attempt_mirror_chk ON public.import_batches;
-  DROP TRIGGER pcp_attempt_batch_mirror_chk ON public.pcp_ingestion_attempts;
-
-  -- (4) Funções dos triggers de espelho.
-  DROP FUNCTION public.pcp_check_batch_attempt_mirror();
-  DROP FUNCTION public.pcp_check_attempt_batch_mirror();
-
-  -- (5) Índice único parcial de pcp_attempt_id.
-  DROP INDEX public.import_batches_pcp_attempt_uk;
-
-  -- (6) CHECK de forma de ator (deve sair antes de dropar as colunas).
-  ALTER TABLE public.import_batches DROP CONSTRAINT import_batches_actor_shape_chk;
-
-  -- (7) Remove APENAS a coluna FK circular pcp_attempt_id.
-  ALTER TABLE public.import_batches DROP COLUMN pcp_attempt_id;
-
-  -- (8) Triggers current/succeeded de pcp_ingestions.
-  DROP TRIGGER pcp_ingestions_succeeded_attempt_chk ON public.pcp_ingestions;
-  DROP TRIGGER pcp_ingestions_current_attempt_chk  ON public.pcp_ingestions;
-
-  -- (9) Funções desses triggers.
-  DROP FUNCTION public.pcp_ingestions_check_succeeded_attempt();
-  DROP FUNCTION public.pcp_ingestions_check_current_attempt();
-
-  -- (10) Tabelas F1.
-  DROP TABLE public.pcp_ingestion_attempts;
-  DROP TABLE public.pcp_ingestions;
-
-  -- (11) DELETE restrito EXCLUSIVAMENTE aos batches sistêmicos criados
-  -- pela própria F1. Nenhum outro registro é afetado.
-  DELETE FROM public.import_batches
-   WHERE actor_kind = 'system'
-     AND origin = 'pcp-connect'
-     AND imported_by IS NULL;
-
-  -- (12) Fail-fast: nenhuma linha com imported_by IS NULL pode restar.
-  DO $chk$ DECLARE n integer;
-  BEGIN
-    SELECT count(*) INTO n FROM public.import_batches WHERE imported_by IS NULL;
-    IF n <> 0 THEN
-      RAISE EXCEPTION
-        'rollback_aborted:import_batches_still_has_null_imported_by count=%', n
-        USING ERRCODE='P0001';
-    END IF;
-  END $chk$;
-
-  -- (13) Remove colunas origin e actor_kind.
-  ALTER TABLE public.import_batches DROP COLUMN origin;
-  ALTER TABLE public.import_batches DROP COLUMN actor_kind;
-
-  -- (14) Restaura imported_by NOT NULL.
-  ALTER TABLE public.import_batches ALTER COLUMN imported_by SET NOT NULL;
-
-  -- (15) Restaura policy e ACL pré-F1 de import_batches.
-  DROP POLICY import_batches_select_own_or_mgmt ON public.import_batches;
-  CREATE POLICY import_batches_select_own_or_mgmt ON public.import_batches
-    FOR SELECT TO authenticated
-    USING (public.is_management(auth.uid()) OR imported_by = auth.uid());
-
-  REVOKE ALL ON public.import_batches FROM authenticated, service_role;
-  GRANT INSERT, SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
-    ON public.import_batches TO anon;
-  GRANT INSERT, SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
-    ON public.import_batches TO authenticated;
-  GRANT INSERT, SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
-    ON public.import_batches TO service_role;
-  DO $do$ BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sandbox_exec') THEN
-      EXECUTE 'GRANT SELECT, INSERT ON public.import_batches TO sandbox_exec';
-    END IF;
-  END $do$;
-  DO $do$ BEGIN
-    -- Item 6 (B.2): MAINTAIN é privilégio de tabela a partir do
-    -- PostgreSQL 17 (server_version_num >= 170000). A ACL observada
-    -- da baseline contém o aclitem 'm'; o rollback só restaura este
-    -- grant em ambientes compatíveis, mantendo a paridade da baseline
-    -- sem alterar a ACL efetiva em versões anteriores.
-    IF current_setting('server_version_num')::int >= 170000 THEN
-      EXECUTE 'GRANT MAINTAIN ON public.import_batches TO anon, authenticated, service_role';
-    END IF;
-  END $do$;
-
-  -- (16) Helpers e tipos restantes.
-  DROP FUNCTION public.pcp_error_message_for(text, public.pcp_error_code);
-  DROP FUNCTION public.pcp_norm_extracted_at(timestamptz);
-  DROP FUNCTION public.pcp_bytea_eq_ct(bytea,bytea);
-  DROP FUNCTION public.pcp_hash_token(text,text);
-  DROP TYPE public.pcp_error_code;
-  DROP TYPE public.pcp_integrity_cause;
-  DROP TYPE public.pcp_attempt_state;
-  DROP TYPE public.pcp_ingestion_status;
-COMMIT;
-
--- Verificações pós-rollback (executadas no ambiente F1-EXEC futuro):
-DO $t29_post$
-BEGIN
-  PERFORM pg_temp.assert_true(to_regclass('public.pcp_ingestions') IS NULL, 't29_pcp_ingestions_still_exists');
-  PERFORM pg_temp.assert_true(to_regclass('public.pcp_ingestion_attempts') IS NULL, 't29_pcp_ingestion_attempts_still_exists');
-  PERFORM pg_temp.assert_true(
-    (SELECT count(*) FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace
-      WHERE n.nspname='public'
-        AND t.typname IN ('pcp_ingestion_status','pcp_attempt_state','pcp_integrity_cause','pcp_error_code')) = 0,
-    't29_pcp_enums_remain');
-  PERFORM pg_temp.assert_true(
-    (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-      WHERE n.nspname='public' AND p.proname LIKE 'pcp\_%') = 0,
-    't29_pcp_functions_remain');
-  PERFORM pg_temp.assert_true(
-    (SELECT count(*) FROM pg_trigger
-      WHERE tgname IN ('pcp_batch_attempt_mirror_chk','pcp_attempt_batch_mirror_chk',
-                       'pcp_ingestions_current_attempt_chk','pcp_ingestions_succeeded_attempt_chk')) = 0,
-    't29_pcp_triggers_remain');
-  PERFORM pg_temp.assert_true(
-    NOT EXISTS (SELECT 1 FROM information_schema.columns
-                 WHERE table_schema='public' AND table_name='import_batches'
-                   AND column_name IN ('actor_kind','origin','pcp_attempt_id')),
-    't29_import_batches_still_has_f1_columns');
-  PERFORM pg_temp.assert_true(
-    (SELECT is_nullable='NO' FROM information_schema.columns
-      WHERE table_schema='public' AND table_name='import_batches' AND column_name='imported_by'),
-    't29_imported_by_must_return_NOT_NULL');
-  PERFORM pg_temp.assert_true(
-    (SELECT count(*) FROM public.import_batches
-      WHERE imported_by IS NULL) = 0,
-    't29_no_system_batches_left');
-  PERFORM pg_temp.assert_true(
-    EXISTS (SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename='import_batches'
-             AND policyname='import_batches_select_own_or_mgmt'),
-    't29_policy_restored');
-  PERFORM pg_temp.assert_true(
-    (SELECT count(*) FROM pg_proc WHERE proname IN
-       ('fn_open_import_batch','fn_close_import_batch_success','fn_close_import_batch_error')) = 3,
-    't29_legacy_rpcs_intact');
-END
-$t29_post$;
-
--- =====================================================================
 -- T30: pcp_commit_begin — transição reserved → uploaded
 -- =====================================================================
 -- Fluxo feliz: após prepare, commit_begin retorna mode='commit',
@@ -5055,30 +4888,367 @@ BEGIN
 END
 $t58$;
 ROLLBACK;
--- T59: migration não usa CREATE EXTENSION nem digest(...): estritamente pg_catalog.sha256
 -- =====================================================================
+-- T59: public.pcp_hash_token — verificação comportamental real da primitiva
+-- de hash usada pela F1 (fórmula exata, tamanho de 32 bytes, separação
+-- de domínios, determinismo e comportamento STRICT). Reescrito em C.1.d.
+-- Substitui a versão anterior (no-op) por auditoria dinâmica com asserts
+-- reais sobre o catálogo executivo. A auditoria estática (zero CREATE
+-- EXTENSION, zero digest(...), três pg_catalog.sha256 na migration
+-- congelada) é registrada externamente no F1-sql-review-manifest-r3.1.md.
+-- =====================================================================
+BEGIN;
 DO $t59$
+DECLARE
+  v_dom_r  text  := 'reservation:v1';
+  v_dom_p  text  := 'processing-lease:v1';
+  v_dom_f  text  := 'finalization-lease:v1';
+  v_tok    text  := 't59-token-fixed-2026';
+  v_h_r    bytea := public.pcp_hash_token(v_dom_r, v_tok);
+  v_h_p    bytea := public.pcp_hash_token(v_dom_p, v_tok);
+  v_h_f    bytea := public.pcp_hash_token(v_dom_f, v_tok);
+  v_expect bytea := pg_catalog.sha256(pg_catalog.convert_to(v_dom_r || '|' || v_tok, 'UTF8'));
+  v_again  bytea := public.pcp_hash_token(v_dom_r, v_tok);
+  v_null1  bytea;
+  v_null2  bytea;
 BEGIN
-  -- Este teste é validado ESTATICAMENTE (fora da execução SQL). Verificação
-  -- textual sobre o migration draft aprovado — o resultado esperado é
-  -- registrado no manifesto (§14). Aqui apenas ancoramos como no-op runtime.
-  PERFORM pg_temp.assert_true(true, 't59_static_only');
+  -- A. Fórmula exata: hash(reservation) == sha256(UTF8(dom || '|' || tok)).
+  PERFORM pg_temp.assert_true(v_h_r = v_expect, 't59_formula_mismatch');
+
+  -- B. Tamanho: retorno tem exatamente 32 bytes (sha256).
+  PERFORM pg_temp.assert_true(octet_length(v_h_r) = 32, 't59_length_reservation');
+  PERFORM pg_temp.assert_true(octet_length(v_h_p) = 32, 't59_length_processing');
+  PERFORM pg_temp.assert_true(octet_length(v_h_f) = 32, 't59_length_finalization');
+
+  -- C. Separação de domínios: mesmo token bruto gera hashes distintos
+  --    para os três domínios F1.
+  PERFORM pg_temp.assert_true(v_h_r <> v_h_p, 't59_domain_reservation_vs_processing');
+  PERFORM pg_temp.assert_true(v_h_r <> v_h_f, 't59_domain_reservation_vs_finalization');
+  PERFORM pg_temp.assert_true(v_h_p <> v_h_f, 't59_domain_processing_vs_finalization');
+
+  -- D. Determinismo: chamadas idênticas produzem o mesmo bytea.
+  PERFORM pg_temp.assert_true(v_h_r = v_again, 't59_determinism');
+
+  -- E. STRICT: NULL em qualquer argumento produz NULL.
+  v_null1 := public.pcp_hash_token(NULL::text, v_tok);
+  v_null2 := public.pcp_hash_token(v_dom_r, NULL::text);
+  PERFORM pg_temp.assert_true(v_null1 IS NULL, 't59_strict_null_domain');
+  PERFORM pg_temp.assert_true(v_null2 IS NULL, 't59_strict_null_token');
 END
 $t59$;
+ROLLBACK;
 
 -- =====================================================================
--- T60: verificação estática/documental final da suíte T1..T60
+-- T60: gate final real pré-rollback T29. Reescrito em C.1.d.
+-- Confirma existência das seis assinaturas F1 exatas, presença única de
+-- data_sources.code='connect' com active=true, estrutura mínima antes do
+-- rollback (tabelas, ENUMs, triggers, colunas F1 de import_batches) e
+-- segurança mínima (SECURITY DEFINER, owner=postgres, EXECUTE apenas a
+-- service_role). Falha explícita com mensagem clara caso qualquer
+-- elemento esteja ausente ou divergente.
 -- =====================================================================
+BEGIN;
 DO $t60$
+DECLARE
+  v_sigs text[] := ARRAY[
+    'public.pcp_prepare(text,bigint,integer,date,timestamptz,text,bytea)',
+    'public.pcp_commit_begin(uuid,text,integer,text,text,interval)',
+    'public.pcp_lease_renew(uuid,text,integer,text,interval)',
+    'public.pcp_lease_takeover(uuid,text,text,interval)',
+    'public.pcp_open_import_batch_system(uuid,text,integer,text,text,text,text,integer)',
+    'public.pcp_finalize(uuid,text,integer,text,text,jsonb,text,jsonb,public.pcp_error_code)'
+  ];
+  v_sig       text;
+  v_oid       oid;
+  v_owner     text;
+  v_secdef    boolean;
+  v_has_anon  boolean;
+  v_has_auth  boolean;
+  v_has_srv   boolean;
+  v_conn_cnt  integer;
+  v_enums     text[] := ARRAY['pcp_ingestion_status','pcp_attempt_state',
+                              'pcp_integrity_cause','pcp_error_code'];
+  v_enum      text;
+  v_trigs     text[] := ARRAY['pcp_batch_attempt_mirror_chk',
+                              'pcp_attempt_batch_mirror_chk',
+                              'pcp_ingestions_current_attempt_chk',
+                              'pcp_ingestions_succeeded_attempt_chk'];
+  v_trig      text;
+  v_col       text;
 BEGIN
-  -- Verificação estática/documental: contagem de IDs T1..T60 é conferida
-  -- por análise textual sobre este arquivo pelo processo de release; o
-  -- manifesto r3.1 registra 60 IDs únicos, nenhum ausente, nenhum
-  -- duplicado. Este bloco marca o encerramento da suíte no runtime futuro.
-  PERFORM pg_temp.assert_true(true, 't60_suite_terminator');
+  -- A. Seis RPCs F1: existência, owner=postgres, SECURITY DEFINER,
+  --    EXECUTE somente a service_role.
+  FOREACH v_sig IN ARRAY v_sigs LOOP
+    v_oid := to_regprocedure(v_sig);
+    IF v_oid IS NULL THEN
+      RAISE EXCEPTION 't60_rpc_missing:%', v_sig USING ERRCODE='P0001';
+    END IF;
+    SELECT pg_get_userbyid(p.proowner), p.prosecdef
+      INTO v_owner, v_secdef
+      FROM pg_proc p
+     WHERE p.oid = v_oid;
+    IF v_owner IS DISTINCT FROM 'postgres' THEN
+      RAISE EXCEPTION 't60_rpc_owner_mismatch:% owner=%', v_sig, v_owner
+        USING ERRCODE='P0001';
+    END IF;
+    IF NOT v_secdef THEN
+      RAISE EXCEPTION 't60_rpc_not_security_definer:%', v_sig
+        USING ERRCODE='P0001';
+    END IF;
+    v_has_anon := has_function_privilege('anon',          v_oid, 'EXECUTE');
+    v_has_auth := has_function_privilege('authenticated', v_oid, 'EXECUTE');
+    v_has_srv  := has_function_privilege('service_role',  v_oid, 'EXECUTE');
+    IF v_has_anon THEN
+      RAISE EXCEPTION 't60_rpc_anon_has_execute:%', v_sig USING ERRCODE='P0001';
+    END IF;
+    IF v_has_auth THEN
+      RAISE EXCEPTION 't60_rpc_authenticated_has_execute:%', v_sig
+        USING ERRCODE='P0001';
+    END IF;
+    IF NOT v_has_srv THEN
+      RAISE EXCEPTION 't60_rpc_service_role_missing_execute:%', v_sig
+        USING ERRCODE='P0001';
+    END IF;
+  END LOOP;
+
+  -- B. Fonte Connect: exatamente uma linha data_sources.code='connect' AND active=true.
+  SELECT count(*) INTO v_conn_cnt
+    FROM public.data_sources
+   WHERE code = 'connect' AND active = true;
+  IF v_conn_cnt <> 1 THEN
+    RAISE EXCEPTION 't60_data_sources_connect_expected_1_got_%', v_conn_cnt
+      USING ERRCODE='P0001';
+  END IF;
+
+  -- C. Estrutura mínima antes do rollback.
+  IF to_regclass('public.pcp_ingestions') IS NULL THEN
+    RAISE EXCEPTION 't60_table_missing:pcp_ingestions' USING ERRCODE='P0001';
+  END IF;
+  IF to_regclass('public.pcp_ingestion_attempts') IS NULL THEN
+    RAISE EXCEPTION 't60_table_missing:pcp_ingestion_attempts' USING ERRCODE='P0001';
+  END IF;
+
+  FOREACH v_enum IN ARRAY v_enums LOOP
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+       WHERE n.nspname = 'public' AND t.typname = v_enum AND t.typtype = 'e'
+    ) THEN
+      RAISE EXCEPTION 't60_enum_missing:%', v_enum USING ERRCODE='P0001';
+    END IF;
+  END LOOP;
+
+  FOREACH v_trig IN ARRAY v_trigs LOOP
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_trigger tg
+        JOIN pg_class c ON c.oid = tg.tgrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public'
+         AND tg.tgname = v_trig
+         AND NOT tg.tgisinternal
+    ) THEN
+      RAISE EXCEPTION 't60_trigger_missing:%', v_trig USING ERRCODE='P0001';
+    END IF;
+  END LOOP;
+
+  FOREACH v_col IN ARRAY ARRAY['actor_kind','origin','pcp_attempt_id'] LOOP
+    IF NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name = 'import_batches'
+         AND column_name = v_col
+    ) THEN
+      RAISE EXCEPTION 't60_import_batches_column_missing:%', v_col
+        USING ERRCODE='P0001';
+    END IF;
+  END LOOP;
+
+  -- D. CHECK constraint import_batches_actor_shape_chk deve estar presente
+  --    (essencial F1 antes do rollback).
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+      JOIN pg_class t ON t.oid = c.conrelid
+      JOIN pg_namespace n ON n.oid = t.relnamespace
+     WHERE n.nspname = 'public'
+       AND t.relname = 'import_batches'
+       AND c.conname = 'import_batches_actor_shape_chk'
+       AND c.contype = 'c'
+  ) THEN
+    RAISE EXCEPTION 't60_check_missing:import_batches_actor_shape_chk'
+      USING ERRCODE='P0001';
+  END IF;
 END
 $t60$;
+ROLLBACK;
+
+-- =====================================================================
+-- T29: ROLLBACK EXECUTÁVEL — CORPO EXTRAÍDO MECANICAMENTE
+-- Fonte: docs/implementation-reports/pcp-ingest-v1/F1-migration-draft-r3.1.sql
+--   SHA-256 do arquivo fonte: 6796e0ff9649646b27303d768d5ee39385d6658e4db64143d62772ca58ee7419
+--   Marcadores literais:
+--     BEGIN — linha 1721: -- >>> BEGIN F1 ROLLBACK EXECUTABLE <<<
+--     END   — linha 1832: -- >>> END F1 ROLLBACK EXECUTABLE <<<
+--   Método de extração: leitura textual das linhas (1722..1831)
+--     do migration draft; nenhuma linha adicionada, removida ou alterada;
+--     somente as DUAS linhas dos marcadores são omitidas.
+--   Byte a byte igual ao trecho extraído (verificação estática no §
+--   "Verificação estática final" desta suíte).
+-- =====================================================================
+BEGIN;
+  -- (1) FKs circulares.
+  ALTER TABLE public.pcp_ingestions DROP CONSTRAINT pcp_ingestions_succeeded_attempt_fk;
+  ALTER TABLE public.pcp_ingestions DROP CONSTRAINT pcp_ingestions_current_attempt_fk;
+
+  -- (2) RPCs que dependem dos objetos F1.
+  DROP FUNCTION public.pcp_finalize(uuid,text,integer,text,text,jsonb,text,jsonb,public.pcp_error_code);
+  DROP FUNCTION public.pcp_open_import_batch_system(uuid,text,integer,text,text,text,text,integer);
+  DROP FUNCTION public.pcp_lease_takeover(uuid,text,text,interval);
+  DROP FUNCTION public.pcp_lease_renew(uuid,text,integer,text,interval);
+  DROP FUNCTION public.pcp_commit_begin(uuid,text,integer,text,text,interval);
+  DROP FUNCTION public.pcp_prepare(text,bigint,integer,date,timestamptz,text,bytea);
+  DROP FUNCTION public.pcp_finalization_digest(uuid,text,jsonb,text,jsonb,text);
+  DROP FUNCTION public.pcp_normalize_integrity_facts(jsonb);
+  DROP FUNCTION public.pcp_normalize_counters(jsonb, text);
+  DROP FUNCTION public.pcp_json_to_uint32(jsonb, boolean);
+
+  -- (3) Triggers de espelho attempt ↔ batch.
+  DROP TRIGGER pcp_batch_attempt_mirror_chk ON public.import_batches;
+  DROP TRIGGER pcp_attempt_batch_mirror_chk ON public.pcp_ingestion_attempts;
+
+  -- (4) Funções dos triggers de espelho.
+  DROP FUNCTION public.pcp_check_batch_attempt_mirror();
+  DROP FUNCTION public.pcp_check_attempt_batch_mirror();
+
+  -- (5) Índice único parcial de pcp_attempt_id.
+  DROP INDEX public.import_batches_pcp_attempt_uk;
+
+  -- (6) CHECK de forma de ator (deve sair antes de dropar as colunas).
+  ALTER TABLE public.import_batches DROP CONSTRAINT import_batches_actor_shape_chk;
+
+  -- (7) Remove APENAS a coluna FK circular pcp_attempt_id.
+  ALTER TABLE public.import_batches DROP COLUMN pcp_attempt_id;
+
+  -- (8) Triggers current/succeeded de pcp_ingestions.
+  DROP TRIGGER pcp_ingestions_succeeded_attempt_chk ON public.pcp_ingestions;
+  DROP TRIGGER pcp_ingestions_current_attempt_chk  ON public.pcp_ingestions;
+
+  -- (9) Funções desses triggers.
+  DROP FUNCTION public.pcp_ingestions_check_succeeded_attempt();
+  DROP FUNCTION public.pcp_ingestions_check_current_attempt();
+
+  -- (10) Tabelas F1.
+  DROP TABLE public.pcp_ingestion_attempts;
+  DROP TABLE public.pcp_ingestions;
+
+  -- (11) DELETE restrito EXCLUSIVAMENTE aos batches sistêmicos criados
+  -- pela própria F1. Nenhum outro registro é afetado.
+  DELETE FROM public.import_batches
+   WHERE actor_kind = 'system'
+     AND origin = 'pcp-connect'
+     AND imported_by IS NULL;
+
+  -- (12) Fail-fast: nenhuma linha com imported_by IS NULL pode restar.
+  DO $chk$ DECLARE n integer;
+  BEGIN
+    SELECT count(*) INTO n FROM public.import_batches WHERE imported_by IS NULL;
+    IF n <> 0 THEN
+      RAISE EXCEPTION
+        'rollback_aborted:import_batches_still_has_null_imported_by count=%', n
+        USING ERRCODE='P0001';
+    END IF;
+  END $chk$;
+
+  -- (13) Remove colunas origin e actor_kind.
+  ALTER TABLE public.import_batches DROP COLUMN origin;
+  ALTER TABLE public.import_batches DROP COLUMN actor_kind;
+
+  -- (14) Restaura imported_by NOT NULL.
+  ALTER TABLE public.import_batches ALTER COLUMN imported_by SET NOT NULL;
+
+  -- (15) Restaura policy e ACL pré-F1 de import_batches.
+  DROP POLICY import_batches_select_own_or_mgmt ON public.import_batches;
+  CREATE POLICY import_batches_select_own_or_mgmt ON public.import_batches
+    FOR SELECT TO authenticated
+    USING (public.is_management(auth.uid()) OR imported_by = auth.uid());
+
+  REVOKE ALL ON public.import_batches FROM authenticated, service_role;
+  GRANT INSERT, SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
+    ON public.import_batches TO anon;
+  GRANT INSERT, SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
+    ON public.import_batches TO authenticated;
+  GRANT INSERT, SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
+    ON public.import_batches TO service_role;
+  DO $do$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sandbox_exec') THEN
+      EXECUTE 'GRANT SELECT, INSERT ON public.import_batches TO sandbox_exec';
+    END IF;
+  END $do$;
+  DO $do$ BEGIN
+    -- Item 6 (B.2): MAINTAIN é privilégio de tabela a partir do
+    -- PostgreSQL 17 (server_version_num >= 170000). A ACL observada
+    -- da baseline contém o aclitem 'm'; o rollback só restaura este
+    -- grant em ambientes compatíveis, mantendo a paridade da baseline
+    -- sem alterar a ACL efetiva em versões anteriores.
+    IF current_setting('server_version_num')::int >= 170000 THEN
+      EXECUTE 'GRANT MAINTAIN ON public.import_batches TO anon, authenticated, service_role';
+    END IF;
+  END $do$;
+
+  -- (16) Helpers e tipos restantes.
+  DROP FUNCTION public.pcp_error_message_for(text, public.pcp_error_code);
+  DROP FUNCTION public.pcp_norm_extracted_at(timestamptz);
+  DROP FUNCTION public.pcp_bytea_eq_ct(bytea,bytea);
+  DROP FUNCTION public.pcp_hash_token(text,text);
+  DROP TYPE public.pcp_error_code;
+  DROP TYPE public.pcp_integrity_cause;
+  DROP TYPE public.pcp_attempt_state;
+  DROP TYPE public.pcp_ingestion_status;
+COMMIT;
+
+-- Verificações pós-rollback (executadas no ambiente F1-EXEC futuro):
+DO $t29_post$
+BEGIN
+  PERFORM pg_temp.assert_true(to_regclass('public.pcp_ingestions') IS NULL, 't29_pcp_ingestions_still_exists');
+  PERFORM pg_temp.assert_true(to_regclass('public.pcp_ingestion_attempts') IS NULL, 't29_pcp_ingestion_attempts_still_exists');
+  PERFORM pg_temp.assert_true(
+    (SELECT count(*) FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace
+      WHERE n.nspname='public'
+        AND t.typname IN ('pcp_ingestion_status','pcp_attempt_state','pcp_integrity_cause','pcp_error_code')) = 0,
+    't29_pcp_enums_remain');
+  PERFORM pg_temp.assert_true(
+    (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname='public' AND p.proname LIKE 'pcp\_%') = 0,
+    't29_pcp_functions_remain');
+  PERFORM pg_temp.assert_true(
+    (SELECT count(*) FROM pg_trigger
+      WHERE tgname IN ('pcp_batch_attempt_mirror_chk','pcp_attempt_batch_mirror_chk',
+                       'pcp_ingestions_current_attempt_chk','pcp_ingestions_succeeded_attempt_chk')) = 0,
+    't29_pcp_triggers_remain');
+  PERFORM pg_temp.assert_true(
+    NOT EXISTS (SELECT 1 FROM information_schema.columns
+                 WHERE table_schema='public' AND table_name='import_batches'
+                   AND column_name IN ('actor_kind','origin','pcp_attempt_id')),
+    't29_import_batches_still_has_f1_columns');
+  PERFORM pg_temp.assert_true(
+    (SELECT is_nullable='NO' FROM information_schema.columns
+      WHERE table_schema='public' AND table_name='import_batches' AND column_name='imported_by'),
+    't29_imported_by_must_return_NOT_NULL');
+  PERFORM pg_temp.assert_true(
+    (SELECT count(*) FROM public.import_batches
+      WHERE imported_by IS NULL) = 0,
+    't29_no_system_batches_left');
+  PERFORM pg_temp.assert_true(
+    EXISTS (SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename='import_batches'
+             AND policyname='import_batches_select_own_or_mgmt'),
+    't29_policy_restored');
+  PERFORM pg_temp.assert_true(
+    (SELECT count(*) FROM pg_proc WHERE proname IN
+       ('fn_open_import_batch','fn_close_import_batch_success','fn_close_import_batch_error')) = 3,
+    't29_legacy_rpcs_intact');
+END
+$t29_post$;
 
 -- =====================================================================
 -- FIM DA SUÍTE F1 TEST PLAN r3.1
+-- Ordem física: T1..T28 → T30..T60 → T29 → este rodapé.
+-- T29 é o último teste físico da suíte (rollback executável congelado).
 -- =====================================================================
