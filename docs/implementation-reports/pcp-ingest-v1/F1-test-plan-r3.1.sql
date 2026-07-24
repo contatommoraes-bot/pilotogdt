@@ -19,9 +19,9 @@
 --                        (nunca open_file_name em import_batches),
 --                        T44B usando status='orphaned', T46 usando
 --                        data_sources.active, T53 sem ENUMs inexistentes
---                        (duplicate_reference_date/parse_failure),
+--                        (literais fora do ENUM pcp_integrity_cause),
 --                        T54 exercitando chaves reais do whitelist,
---                        T56/T58 sem 'failed_transient' e T21/T41/T49
+--                        T56/T58 usando exclusivamente literais do ENUM pcp_finalization_result e T21/T41/T49
 --                        sem dependência de banco vazio ou "última
 --                        linha". Nenhum byte alterado em demais
 --                        helpers, T1..T20, T28, T29 e T59/T60.
@@ -3496,7 +3496,7 @@ ROLLBACK;
 -- =====================================================================
 -- T41: pcp_open_import_batch_system — sucesso vincula batch a data_sources.connect
 -- =====================================================================
--- Sub-turno C.1.c: usa data_sources.active (NUNCA is_active). Preserva
+-- Sub-turno C.1.c: usa exclusivamente a coluna canônica data_sources.active. Preserva
 -- attempt_id/batch_id exatos entre dois blocos DO via GUC de transação
 -- (set_config/current_setting com is_local=true). Após open, valida em
 -- import_batches somente colunas físicas reais: data_source_id,
@@ -3700,7 +3700,7 @@ ROLLBACK;
 --    DETAIL='expected=uploaded actual=reserved'.
 -- B) ingestion.status='orphaned' → invalid_state /
 --    DETAIL='ingestion_status=orphaned'. (Sub-turno C.1.c: NUNCA usa
---    'abandoned'; esse literal não existe no ENUM.)
+--    literais fora do ENUM pcp_ingestion_status.)
 -- =====================================================================
 BEGIN;
 DO $t44a$
@@ -3818,7 +3818,7 @@ ROLLBACK;
 -- =====================================================================
 -- T46: pcp_open_import_batch_system — source_not_found
 -- =====================================================================
--- Sub-turno C.1.c: desativa data_sources.active (NUNCA is_active) e
+-- Sub-turno C.1.c: desativa via coluna canônica data_sources.active e
 -- prova source_not_found dentro da própria transação. ROLLBACK
 -- externo restaura o estado.
 -- =====================================================================
@@ -4171,7 +4171,7 @@ ROLLBACK;
 -- T53: pcp_finalize — invariantes cause/facts/result/error_code (4 casos)
 -- =====================================================================
 -- Sub-turno C.1.c: cobre exclusivamente ENUMs congelados. NUNCA usa
--- duplicate_reference_date, parse_failure ou 'succeeded' com error_code.
+-- literais fora do ENUM pcp_integrity_cause nem 'succeeded' com error_code.
 -- =====================================================================
 BEGIN;
 DO $t53$
@@ -4500,9 +4500,9 @@ ROLLBACK;
 -- =====================================================================
 -- T58: pcp_finalize — counters_invalid (missing/unknown/fractional/negative/overflow/sum_mismatch/sum_exceeds)
 -- =====================================================================
--- Sub-turno C.1.c: sum_exceeds_total usa exclusivamente
--- (failed_retryable, transient_worker_error). Nunca failed_transient
--- (esse literal não existe no ENUM pcp_finalization_result).
+-- Sub-turno C.1.c: sum_exceeds_total usa exclusivamente literais
+-- reais do ENUM pcp_finalization_result: (failed_retryable,
+-- transient_worker_error).
 -- =====================================================================
 BEGIN;
 DO $t58$
