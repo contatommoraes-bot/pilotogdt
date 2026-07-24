@@ -3663,6 +3663,10 @@ BEGIN
 END
 $t41a$;
 
+-- Força a checagem imediata das constraints diferidas (mirror bidirecional
+-- attempt<->batch e vínculos de ingestion) antes das asserções físicas.
+SET CONSTRAINTS ALL IMMEDIATE;
+
 DO $t41b$
 DECLARE
   v_att_id   uuid := current_setting('pcp.t41.aid')::uuid;
@@ -3715,6 +3719,18 @@ BEGIN
   IF r_batch.file_hash IS DISTINCT FROM r_att.open_file_hash THEN
     RAISE EXCEPTION 'T41: batch.file_hash divergente do open_file_hash';
   END IF;
+
+  -- Unicidade comportamental: exatamente UMA linha em import_batches
+  -- para o attempt_id da fixture.
+  DECLARE
+    v_cnt bigint;
+  BEGIN
+    SELECT count(*) INTO v_cnt FROM public.import_batches
+     WHERE pcp_attempt_id = v_att_id;
+    IF v_cnt IS DISTINCT FROM 1 THEN
+      RAISE EXCEPTION 'T41: count(import_batches) por attempt_id=% esperado=1', v_cnt;
+    END IF;
+  END;
 END
 $t41b$;
 ROLLBACK;
