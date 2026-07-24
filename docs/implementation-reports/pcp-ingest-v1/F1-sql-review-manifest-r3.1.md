@@ -57,7 +57,7 @@ Métricas complementares (fora da tabela normativa, apenas informativas):
 
 - Preflight: 75.126 bytes, 1.705 linhas.
 - Migration B.2: 75.101 bytes, 1.832 linhas.
-- Test Plan: 221.481 bytes. 5.254 linhas (após C.1.d). Localização física: T28 nas linhas 2537..2792; T30 abre em 2961; T58 encerra ROLLBACK em 5057; T59 em 4892; T60 em 4942; T29 (último teste físico) em 5084.
+- Test Plan: 221.481 bytes. 5.254 linhas (após C.1.d). Localização física: T28 nas linhas 2537..2792; T30 abre em 2795; T58 encerra ROLLBACK em 4890; T59 em 4892; T60 em 4942; T29 (último teste físico) em 5084.
 - Manifesto: bytes e linhas variam a cada revisão; ver §14.
 
 ## 3–8, 15 — HISTÓRICO NÃO NORMATIVO (opção B, C.1.a.2, reiterado em C.1.a.3)
@@ -1016,11 +1016,13 @@ R2 ocorre apenas com `state='uploaded'`.
   sed -n '1722,1831p' F1-migration-draft-r3.1.sql | sha256sum
   ```
 - Este manifesto **não** contém uma segunda cópia do corpo do rollback.
-- **Fonte canônica única do rollback**: as linhas 1722..1831 de
-  `F1-migration-draft-r3.1.sql`. O test plan `F1-test-plan-r3.1.sql`
-  permanece **NÃO APROVADO** e sua cópia anterior de rollback (T29)
-  não é normativa. A qualificação "única cópia executável do
-  repositório" fica **retirada**.
+- **Fonte canônica única do corpo do rollback**: as linhas 1722..1831
+  de `F1-migration-draft-r3.1.sql`. No test plan aprovado do C.1.d, o
+  bloco T29 incorpora mecanicamente esse corpo, permanece byte a byte
+  idêntico à fonte e está aprovado e congelado como parte do artefato
+  `F1-test-plan-r3.1.sql`. Essa incorporação não transforma o test
+  plan em uma segunda fonte canônica da migration. A qualificação
+  "única cópia executável do repositório" fica **retirada**.
 
 ### ap-8. Script canônico `normalized_self_sha256` — localização recomputada
 
@@ -1067,8 +1069,8 @@ acessado.
 - Localização física dos testes-alvo do C.1.d:
   * T28 heading em 2537; T28 ROLLBACK único em 2792.
   * T29 heading em 5084 (**último teste físico da suíte**).
-  * T30 heading em 2961.
-  * T58 ROLLBACK em 5057.
+  * T30 heading em 2795.
+  * T58 ROLLBACK em 4890.
   * T59 heading em 4892 (novo, C.1.d).
   * T60 heading em 4942 (novo, C.1.d).
 - Ordem física: T1..T28 → T30..T60 → T29 → rodapé.
