@@ -3883,11 +3883,15 @@ ROLLBACK;
 -- =====================================================================
 -- T44: pcp_open_import_batch_system — estados inválidos de attempt/ingestion
 -- =====================================================================
--- A) attempt em estado 'reserved' (sem commit) → invalid_state /
---    DETAIL='expected=uploaded actual=reserved'.
+-- A) ingestion_current_attempt_moved: prepare + commit_begin, então
+--    substituir current_attempt_id da ingestion para uma OUTRA attempt
+--    (fisicamente válida) antes de chamar open → invalid_state /
+--    DETAIL='ingestion_current_attempt_moved'.
 -- B) ingestion.status='orphaned' → invalid_state /
---    DETAIL='ingestion_status=orphaned'. (Sub-turno C.1.c: NUNCA usa
---    literais fora do ENUM pcp_ingestion_status.)
+--    DETAIL='ingestion_status=orphaned'.
+-- C) attempt em 'reserved' (sem commit) → invalid_state /
+--    DETAIL='expected=uploaded actual=reserved'.
+-- Todos os subcasos vivem sob o único BEGIN/ROLLBACK externo de T44.
 -- =====================================================================
 BEGIN;
 DO $t44a$
@@ -3950,6 +3954,56 @@ BEGIN
   );
 END
 $t44b$;
+
+DO $t44c$
+DECLARE
+  -- Ingestion X: prepare + commit_begin. Ingestion Y: apenas prepare
+  -- para obter uma attempt fisicamente válida (referenciada por FK).
+  v_sha_x   text  := pg_temp.pcp_fixture_sha('t44c-x');
+  v_tok_rx  text  := pg_temp.pcp_fixture_token('t44c-x-res');
+  v_hash_rx bytea := public.pcp_hash_token('reservation:v1', v_tok_rx);
+  v_tok_px  text  := pg_temp.pcp_fixture_token('t44c-x-proc');
+  v_run_x   text  := pg_temp.pcp_fixture_run_id('t44c-x');
+  v_holder  text  := 'holder-t44c';
+  v_sha_y   text  := pg_temp.pcp_fixture_sha('t44c-y');
+  v_tok_ry  text  := pg_temp.pcp_fixture_token('t44c-y-res');
+  v_hash_ry bytea := public.pcp_hash_token('reservation:v1', v_tok_ry);
+  v_run_y   text  := pg_temp.pcp_fixture_run_id('t44c-y');
+  v_prep_x  jsonb;
+  v_cb_x    jsonb;
+  v_prep_y  jsonb;
+  v_att_x   uuid;
+  v_ing_x   uuid;
+  v_att_y   uuid;
+BEGIN
+  SELECT public.pcp_prepare(v_sha_x, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run_x, v_hash_rx) INTO v_prep_x;
+  v_att_x := (v_prep_x->>'attempt_id')::uuid;
+  v_ing_x := (v_prep_x->>'ingestion_id')::uuid;
+  SELECT public.pcp_commit_begin(v_att_x, v_tok_rx,
+           (v_prep_x->>'reservation_token_version')::int,
+           v_tok_px, v_holder, interval '15 minutes') INTO v_cb_x;
+
+  SELECT public.pcp_prepare(v_sha_y, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run_y, v_hash_ry) INTO v_prep_y;
+  v_att_y := (v_prep_y->>'attempt_id')::uuid;
+
+  -- Move current_attempt_id da ingestion X para a attempt Y (fisicamente
+  -- válida — respeita a FK — mas semanticamente "movida").
+  UPDATE public.pcp_ingestions
+     SET current_attempt_id = v_att_y
+   WHERE id = v_ing_x;
+
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, %s, %L, %L, %L, %L, 1)$q$,
+           v_att_x, v_tok_px, (v_cb_x->>'lease_version'),
+           v_holder, 'connect@v1', 'file-t44c.xlsx', v_sha_x),
+    'P0001', 'invalid_state', 'ingestion_current_attempt_moved',
+    'T44C-ingestion_current_attempt_moved'
+  );
+END
+$t44c$;
 ROLLBACK;
 
 -- =====================================================================
