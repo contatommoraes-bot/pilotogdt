@@ -57,7 +57,7 @@ Métricas complementares (fora da tabela normativa, apenas informativas):
 
 - Preflight: 75.126 bytes, 1.705 linhas.
 - Migration B.2: 75.101 bytes, 1.832 linhas.
-- Test Plan: 221.481 bytes. 5.254 linhas (após C.1.d). Localização física: T28 nas linhas 2537..2792; T30 abre em 2961; T58 encerra ROLLBACK em 5057; T59 em 4892; T60 em 4942; T29 (último teste físico) em 5084.
+- Test Plan: 221.481 bytes. 5.254 linhas (após C.1.d). Localização física: T28 nas linhas 2537..2792; T30 abre em 2795; T58 encerra ROLLBACK em 4890; T59 em 4892; T60 em 4942; T29 (último teste físico) em 5084.
 - Manifesto: bytes e linhas variam a cada revisão; ver §14.
 
 ## 3–8, 15 — HISTÓRICO NÃO NORMATIVO (opção B, C.1.a.2, reiterado em C.1.a.3)
