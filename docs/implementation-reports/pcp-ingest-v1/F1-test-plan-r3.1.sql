@@ -80,7 +80,7 @@
 --   * Nenhum objeto permanente é criado por esta suíte.
 --   * Contagens totais esperadas após C.1.d: 60 headings únicos,
 --     60 BEGIN externos, 59 ROLLBACK externos, 1 COMMIT (exclusivo do
---     T29). Zero assert_true(true). Zero pg_get_functiondef.
+--     T29). Nenhum atalho no-op na suíte; nenhuma prova por texto-fonte.
 -- =====================================================================
 
 \set ON_ERROR_STOP on
