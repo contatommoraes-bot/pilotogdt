@@ -4100,105 +4100,244 @@ $t46$;
 ROLLBACK;
 
 -- =====================================================================
--- T47: pcp_open_import_batch_system — open_batch_arg_invalid
+-- T47: pcp_open_import_batch_system — unicidade comportamental
 -- =====================================================================
--- Cobre attempt_id NULL, token vazio, versão < 1, holder vazio,
--- layout vazio, file_name vazio, total_rows negativo, file_hash NULL
--- e file_hash com shape inválido (DETAIL='file_hash_shape').
+-- Prova, por COMPORTAMENTO REAL (nunca somente por existência de
+-- índices/constraints), que:
+--   * há exatamente UMA linha em import_batches por pcp_attempt_id;
+--   * há exatamente UMA vinculação attempt.import_batch_id;
+--   * o replay com os MESMOS argumentos retorna o MESMO UUID de batch;
+--   * count(*) = 1 tanto pelo lado pcp_attempt_id quanto pelo vínculo
+--     reverso (attempt.import_batch_id).
+-- Os cenários de argumentos inválidos ficam em T48.
 -- =====================================================================
 BEGIN;
 DO $t47$
 DECLARE
-  v_att uuid := gen_random_uuid();
+  v_sha    text  := pg_temp.pcp_fixture_sha('t47');
+  v_tok_r  text  := pg_temp.pcp_fixture_token('t47-res');
+  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
+  v_tok_p  text  := pg_temp.pcp_fixture_token('t47-proc');
+  v_run    text  := pg_temp.pcp_fixture_run_id('t47');
+  v_holder text  := 'holder-t47';
+  v_prep   jsonb;
+  v_cb     jsonb;
+  v_att_id uuid;
+  v_ver    integer;
+  v_batch_id  uuid;
+  v_replay_1  uuid;
+  v_replay_2  uuid;
+  v_cnt_by_attempt bigint;
+  v_cnt_by_batch   bigint;
+  r_att    public.pcp_ingestion_attempts%ROWTYPE;
 BEGIN
-  PERFORM pg_temp.assert_raises_exact(
-    format($q$SELECT public.pcp_open_import_batch_system(
-             NULL::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
-           'tok', 'holder', 'connect@v1', 'file.xlsx',
-           pg_temp.pcp_fixture_sha('t47a')),
-    'P0001', 'open_batch_arg_invalid', NULL,
-    'T47-attempt_null'
-  );
-  PERFORM pg_temp.assert_raises_exact(
-    format($q$SELECT public.pcp_open_import_batch_system(
-             %L::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
-           v_att, '   ', 'holder', 'connect@v1', 'file.xlsx',
-           pg_temp.pcp_fixture_sha('t47b')),
-    'P0001', 'open_batch_arg_invalid', NULL,
-    'T47-token_empty'
-  );
-  PERFORM pg_temp.assert_raises_exact(
-    format($q$SELECT public.pcp_open_import_batch_system(
-             %L::uuid, %L, 0, %L, %L, %L, %L, 1)$q$,
-           v_att, 'tok', 'holder', 'connect@v1', 'file.xlsx',
-           pg_temp.pcp_fixture_sha('t47c')),
-    'P0001', 'open_batch_arg_invalid', NULL,
-    'T47-version_zero'
-  );
-  PERFORM pg_temp.assert_raises_exact(
-    format($q$SELECT public.pcp_open_import_batch_system(
-             %L::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
-           v_att, 'tok', '   ', 'connect@v1', 'file.xlsx',
-           pg_temp.pcp_fixture_sha('t47d')),
-    'P0001', 'open_batch_arg_invalid', NULL,
-    'T47-holder_empty'
-  );
-  PERFORM pg_temp.assert_raises_exact(
-    format($q$SELECT public.pcp_open_import_batch_system(
-             %L::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
-           v_att, 'tok', 'holder', '   ', 'file.xlsx',
-           pg_temp.pcp_fixture_sha('t47e')),
-    'P0001', 'open_batch_arg_invalid', NULL,
-    'T47-layout_empty'
-  );
-  PERFORM pg_temp.assert_raises_exact(
-    format($q$SELECT public.pcp_open_import_batch_system(
-             %L::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
-           v_att, 'tok', 'holder', 'connect@v1', '   ',
-           pg_temp.pcp_fixture_sha('t47f')),
-    'P0001', 'open_batch_arg_invalid', NULL,
-    'T47-file_name_empty'
-  );
-  PERFORM pg_temp.assert_raises_exact(
-    format($q$SELECT public.pcp_open_import_batch_system(
-             %L::uuid, %L, 1, %L, %L, %L, %L, -1)$q$,
-           v_att, 'tok', 'holder', 'connect@v1', 'file.xlsx',
-           pg_temp.pcp_fixture_sha('t47g')),
-    'P0001', 'open_batch_arg_invalid', NULL,
-    'T47-total_rows_negative'
-  );
-  PERFORM pg_temp.assert_raises_exact(
-    format($q$SELECT public.pcp_open_import_batch_system(
-             %L::uuid, %L, 1, %L, %L, %L, NULL::text, 1)$q$,
-           v_att, 'tok', 'holder', 'connect@v1', 'file.xlsx'),
-    'P0001', 'open_batch_arg_invalid', NULL,
-    'T47-file_hash_null'
-  );
-  PERFORM pg_temp.assert_raises_exact(
-    format($q$SELECT public.pcp_open_import_batch_system(
-             %L::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
-           v_att, 'tok', 'holder', 'connect@v1', 'file.xlsx', 'nao-hex'),
-    'P0001', 'open_batch_arg_invalid', 'file_hash_shape',
-    'T47-file_hash_shape'
-  );
+  SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run, v_hash_r) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, v_holder, interval '15 minutes') INTO v_cb;
+  v_ver := (v_cb->>'lease_version')::int;
+
+  v_batch_id := public.pcp_open_import_batch_system(
+    v_att_id, v_tok_p, v_ver, v_holder,
+    'connect@v1', 'file-t47.xlsx', v_sha, 1);
+  v_replay_1 := public.pcp_open_import_batch_system(
+    v_att_id, v_tok_p, v_ver, v_holder,
+    'connect@v1', 'file-t47.xlsx', v_sha, 1);
+  v_replay_2 := public.pcp_open_import_batch_system(
+    v_att_id, v_tok_p, v_ver, v_holder,
+    'connect@v1', 'file-t47.xlsx', v_sha, 1);
+
+  IF v_replay_1 IS DISTINCT FROM v_batch_id
+     OR v_replay_2 IS DISTINCT FROM v_batch_id THEN
+    RAISE EXCEPTION 'T47: replay retornou UUIDs divergentes (b=% r1=% r2=%)',
+      v_batch_id, v_replay_1, v_replay_2;
+  END IF;
+
+  SELECT count(*) INTO v_cnt_by_attempt FROM public.import_batches
+   WHERE pcp_attempt_id = v_att_id;
+  IF v_cnt_by_attempt IS DISTINCT FROM 1 THEN
+    RAISE EXCEPTION 'T47: count(import_batches) por pcp_attempt_id=% esperado=1',
+      v_cnt_by_attempt;
+  END IF;
+
+  SELECT count(*) INTO v_cnt_by_batch
+    FROM public.pcp_ingestion_attempts
+   WHERE import_batch_id = v_batch_id;
+  IF v_cnt_by_batch IS DISTINCT FROM 1 THEN
+    RAISE EXCEPTION 'T47: count(pcp_ingestion_attempts) por import_batch_id=% esperado=1',
+      v_cnt_by_batch;
+  END IF;
+
+  SELECT * INTO r_att FROM public.pcp_ingestion_attempts WHERE id = v_att_id;
+  IF r_att.import_batch_id IS DISTINCT FROM v_batch_id THEN
+    RAISE EXCEPTION 'T47: attempt.import_batch_id divergente após replay';
+  END IF;
 END
 $t47$;
 ROLLBACK;
 
 -- =====================================================================
--- T48: pcp_open_import_batch_system — attempt_not_found
+-- T48: pcp_open_import_batch_system — argumentos, attempt e lease
+-- =====================================================================
+-- Cobre:
+--   * open_batch_arg_invalid sem DETAIL (attempt_id NULL, token vazio,
+--     versão < 1, holder vazio, layout vazio, file_name vazio,
+--     total_rows negativo, file_hash NULL);
+--   * open_batch_arg_invalid / file_hash_shape;
+--   * attempt_not_found (UUID inexistente com args formalmente válidos);
+--   * lease_superseded (version divergente após prepare+commit_begin);
+--   * lease_invalid / token (token bruto divergente);
+--   * lease_invalid / holder (holder divergente).
 -- =====================================================================
 BEGIN;
 DO $t48$
+DECLARE
+  v_att uuid := gen_random_uuid();
+  -- Fixture real para os cenários de lease_*: prepare + commit_begin
+  -- deixam a attempt em 'uploaded' com lease vigente. Todos os args
+  -- não-teste ficam válidos para alcançar exatamente o ramo esperado.
+  v_sha    text  := pg_temp.pcp_fixture_sha('t48-lease');
+  v_tok_r  text  := pg_temp.pcp_fixture_token('t48-lease-res');
+  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
+  v_tok_p  text  := pg_temp.pcp_fixture_token('t48-lease-proc');
+  v_tok_bad text := pg_temp.pcp_fixture_token('t48-lease-bad');
+  v_run    text  := pg_temp.pcp_fixture_run_id('t48-lease');
+  v_holder text  := 'holder-t48';
+  v_prep   jsonb;
+  v_cb     jsonb;
+  v_att_id uuid;
+  v_ver    integer;
 BEGIN
+  -- (1) open_batch_arg_invalid — attempt_id NULL.
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             NULL::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
+           'tok', 'holder', 'connect@v1', 'file.xlsx',
+           pg_temp.pcp_fixture_sha('t48a')),
+    'P0001', 'open_batch_arg_invalid', NULL,
+    'T48-attempt_null'
+  );
+  -- (2) token vazio.
   PERFORM pg_temp.assert_raises_exact(
     format($q$SELECT public.pcp_open_import_batch_system(
              %L::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
-           gen_random_uuid(), pg_temp.pcp_fixture_token('t48'),
+           v_att, '   ', 'holder', 'connect@v1', 'file.xlsx',
+           pg_temp.pcp_fixture_sha('t48b')),
+    'P0001', 'open_batch_arg_invalid', NULL,
+    'T48-token_empty'
+  );
+  -- (3) versão < 1.
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, 0, %L, %L, %L, %L, 1)$q$,
+           v_att, 'tok', 'holder', 'connect@v1', 'file.xlsx',
+           pg_temp.pcp_fixture_sha('t48c')),
+    'P0001', 'open_batch_arg_invalid', NULL,
+    'T48-version_zero'
+  );
+  -- (4) holder vazio.
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
+           v_att, 'tok', '   ', 'connect@v1', 'file.xlsx',
+           pg_temp.pcp_fixture_sha('t48d')),
+    'P0001', 'open_batch_arg_invalid', NULL,
+    'T48-holder_empty'
+  );
+  -- (5) layout vazio.
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
+           v_att, 'tok', 'holder', '   ', 'file.xlsx',
+           pg_temp.pcp_fixture_sha('t48e')),
+    'P0001', 'open_batch_arg_invalid', NULL,
+    'T48-layout_empty'
+  );
+  -- (6) file_name vazio.
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
+           v_att, 'tok', 'holder', 'connect@v1', '   ',
+           pg_temp.pcp_fixture_sha('t48f')),
+    'P0001', 'open_batch_arg_invalid', NULL,
+    'T48-file_name_empty'
+  );
+  -- (7) total_rows negativo.
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, 1, %L, %L, %L, %L, -1)$q$,
+           v_att, 'tok', 'holder', 'connect@v1', 'file.xlsx',
+           pg_temp.pcp_fixture_sha('t48g')),
+    'P0001', 'open_batch_arg_invalid', NULL,
+    'T48-total_rows_negative'
+  );
+  -- (8) file_hash NULL.
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, 1, %L, %L, %L, NULL::text, 1)$q$,
+           v_att, 'tok', 'holder', 'connect@v1', 'file.xlsx'),
+    'P0001', 'open_batch_arg_invalid', NULL,
+    'T48-file_hash_null'
+  );
+  -- (9) file_hash com shape inválido.
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
+           v_att, 'tok', 'holder', 'connect@v1', 'file.xlsx', 'nao-hex'),
+    'P0001', 'open_batch_arg_invalid', 'file_hash_shape',
+    'T48-file_hash_shape'
+  );
+
+  -- (10) attempt_not_found: UUID inexistente com args formalmente válidos.
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
+           gen_random_uuid(), pg_temp.pcp_fixture_token('t48-nf'),
            'holder-t48', 'connect@v1', 'file-t48.xlsx',
-           pg_temp.pcp_fixture_sha('t48')),
+           pg_temp.pcp_fixture_sha('t48-nf')),
     'P0001', 'attempt_not_found', NULL,
     'T48-attempt_missing'
+  );
+
+  -- Fixture real para lease_*: attempt em 'uploaded'.
+  SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run, v_hash_r) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, v_holder, interval '15 minutes') INTO v_cb;
+  v_ver := (v_cb->>'lease_version')::int;
+
+  -- (11) lease_superseded: version divergente, demais args válidos.
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, %s, %L, %L, %L, %L, 1)$q$,
+           v_att_id, v_tok_p, (v_ver + 5)::text, v_holder,
+           'connect@v1', 'file-t48.xlsx', v_sha),
+    'P0001', 'lease_superseded', NULL,
+    'T48-lease_superseded'
+  );
+
+  -- (12) lease_invalid / token: token bruto divergente.
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, %s, %L, %L, %L, %L, 1)$q$,
+           v_att_id, v_tok_bad, v_ver::text, v_holder,
+           'connect@v1', 'file-t48.xlsx', v_sha),
+    'P0001', 'lease_invalid', 'token',
+    'T48-lease_invalid_token'
+  );
+
+  -- (13) lease_invalid / holder: holder divergente.
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, %s, %L, %L, %L, %L, 1)$q$,
+           v_att_id, v_tok_p, v_ver::text, 'holder-outro-t48',
+           'connect@v1', 'file-t48.xlsx', v_sha),
+    'P0001', 'lease_invalid', 'holder',
+    'T48-lease_invalid_holder'
   );
 END
 $t48$;
