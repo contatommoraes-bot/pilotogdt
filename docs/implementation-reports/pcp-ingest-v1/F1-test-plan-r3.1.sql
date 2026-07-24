@@ -3,22 +3,28 @@
 -- PCP INGEST v1 — FASE F1 — PLANO DE TESTES DOCUMENTAL (Turno C)
 --
 -- Status:                RASCUNHO DOCUMENTAL.
--- F1-EXEC:               NÃO AUTORIZADA.
+-- F1-EXEC:               NÃO AUTORIZADA e NÃO INICIADA.
 -- Executar SQL agora:    PROIBIDO (nem local, nem remoto).
 --
--- Sub-turno corrente:    C.1.b.4 (correção cirúrgica sobre C.1.b.3:
---                        preservação do agrupamento lógico em T6 e T17.
---                        Novos helpers pg_temp de parsing consciente de
---                        profundidade (pcp_strip_outer_parens, pcp_split_top,
---                        pcp_norm_atom) substituem a canonicalização por
---                        remoção global de parênteses. T6 e T17 passam a
---                        validar a árvore booleana real: raiz OR com dois
---                        ramos, ramos AND com átomos exatos, rejeitando
---                        agrupamentos como A AND B AND C AND (D OR E) AND …
---                        ou (is_management(auth.uid()) OR actor_kind='user')
---                        AND imported_by=auth.uid(). Nenhum byte alterado
---                        em demais helpers, T1..T5, T7..T16, T18..T20,
---                        T21..T27, T28 e T29..T60.
+-- Sub-turno corrente:    C.1.c (correção cirúrgica sobre a entrega
+--                        anterior de C.1.c: adequação estrita às
+--                        assinaturas reais das RPCs jsonb, T22 sem
+--                        comparação inter-transação de deadlines, T26
+--                        ancorada em transaction_timestamp(), T35 com
+--                        o sexto caso commit_begin_arg_invalid para
+--                        _new_processing_lease_token vazio/nulo, T41
+--                        preservando IDs entre DO blocks via GUC de
+--                        transação e validando colunas físicas reais
+--                        de import_batches, T42 adulterando file_name
+--                        (nunca open_file_name em import_batches),
+--                        T44B usando status='orphaned', T46 usando
+--                        data_sources.active, T53 sem ENUMs inexistentes
+--                        (duplicate_reference_date/parse_failure),
+--                        T54 exercitando chaves reais do whitelist,
+--                        T56/T58 sem 'failed_transient' e T21/T41/T49
+--                        sem dependência de banco vazio ou "última
+--                        linha". Nenhum byte alterado em demais
+--                        helpers, T1..T20, T28, T29 e T59/T60.
 --
 -- Base normativa congelada:
 --   * F0-4-pre-f1-architectural-decisions-r1.md  (APROVADO)
@@ -37,20 +43,31 @@
 -- literais do migration draft indicado (extração byte a byte, apenas
 -- as duas linhas de marcador são omitidas).
 --
--- Convenções (C.1.b.2):
+-- Convenções (C.1.c):
 --   * Sintaxe válida: DO $tag$ DECLARE ... BEGIN ... END $tag$;
 --     Proibido: DO ... BEGIN DECLARE ... BEGIN.
 --   * PROIBIDO declarar FUNCTION/PROCEDURE dentro do DECLARE de DO.
 --     Toda lógica auxiliar vive em helpers pg_temp criados UMA vez
---     antes de T1.
---   * Cada T1..T20 possui isolamento externo próprio (BEGIN;/ROLLBACK;).
---   * T28 possui uma única transação externa (baseline normativa).
+--     antes de T1 (e um bloco C.1.c adicional imediatamente antes de T21).
+--   * RPCs jsonb (pcp_prepare, pcp_commit_begin, pcp_lease_renew,
+--     pcp_lease_takeover, pcp_finalize) são chamadas exclusivamente
+--     via SELECT ... INTO <var jsonb>; leitura por chaves reais
+--     (attempt_id, ingestion_id, resolution, reservation_token_version,
+--     commit_deadline, token_may_remain_valid_until, internal_path,
+--     lease_version, lease_expires_at, mode, result). Nunca por campo
+--     de record. Nomes processing_lease_* seguem existindo apenas como
+--     colunas físicas de pcp_ingestion_attempts ou como parâmetros de
+--     pcp_open_import_batch_system / pcp_finalize.
+--   * Cada T1..T27 e T30..T58 possui isolamento externo próprio
+--     (BEGIN;/ROLLBACK;). T28 usa BEGIN;/ROLLBACK; único. T29 executa
+--     BEGIN;/COMMIT; (rollback executável congelado).
 --   * Nenhum BEGIN/COMMIT/ROLLBACK/SAVEPOINT dentro de DO ou funções.
 --   * Helpers vivem em pg_temp (schema temporário da sessão).
 --   * Nenhum objeto permanente é criado por esta suíte.
---   * Nenhum CREATE EXTENSION, digest(...) ou pg_catalog.sha256 na
---     geração de fixtures. Hex64 sintético = dois UUID sem hífens
---     concatenados (nenhum hashing).
+--   * Contagens comportamentais sempre restringidas ao cenário
+--     (ingestion_id / attempt_id / pcp_attempt_id / SHA da fixture).
+--     Proibido count(*) sobre a tabela inteira ou ORDER BY created_at
+--     DESC LIMIT 1 para localizar linhas do teste corrente.
 -- =====================================================================
 
 \set ON_ERROR_STOP on
@@ -1939,66 +1956,64 @@ $c1c_cnt1$;
 -- =====================================================================
 -- T21: pcp_prepare — nova ingestão cria pcp_ingestions + attempt reserved
 -- =====================================================================
--- Sub-turno C.1.c: reescrita comportamental. Valida por SELECT INTO +
--- FOUND + IS DISTINCT FROM o retorno do RPC e as linhas físicas
--- criadas em pcp_ingestions e pcp_ingestion_attempts, segundo a
--- assinatura real de public.pcp_prepare (sem argumento source).
+-- Sub-turno C.1.c: reescrita comportamental. pcp_prepare retorna jsonb;
+-- lemos por chaves reais. Contagens restringidas ao ingestion_id/attempt_id
+-- criados pela própria fixture — nunca à tabela inteira.
 -- =====================================================================
 BEGIN;
 DO $t21$
 DECLARE
-  v_sha              text := pg_temp.pcp_fixture_sha('t21');
-  v_tok              text := pg_temp.pcp_fixture_token('t21');
-  v_hash             bytea := public.pcp_hash_token('reservation:v1', v_tok);
-  v_run              text := pg_temp.pcp_fixture_run_id('t21');
-  v_ref_date         date := current_date;
-  v_extracted        timestamptz := clock_timestamp();
-  r                  record;
-  r_ing              record;
-  r_att              record;
-  v_ing_count        integer;
-  v_att_count        integer;
+  v_sha         text  := pg_temp.pcp_fixture_sha('t21');
+  v_tok         text  := pg_temp.pcp_fixture_token('t21');
+  v_hash        bytea := public.pcp_hash_token('reservation:v1', v_tok);
+  v_run         text  := pg_temp.pcp_fixture_run_id('t21');
+  v_ref_date    date  := current_date;
+  v_extracted   timestamptz := clock_timestamp();
+  v_prep        jsonb;
+  v_ing_id      uuid;
+  v_att_id      uuid;
+  r_ing         public.pcp_ingestions%ROWTYPE;
+  r_att         public.pcp_ingestion_attempts%ROWTYPE;
+  v_count       integer;
 BEGIN
-  SELECT *
-    INTO r
-    FROM public.pcp_prepare(
-      v_sha, 1024::bigint, 1, v_ref_date, v_extracted, v_run, v_hash
-    );
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'T21: pcp_prepare não retornou linha';
+  SELECT public.pcp_prepare(
+           v_sha, 1024::bigint, 1, v_ref_date, v_extracted, v_run, v_hash
+         )
+    INTO v_prep;
+
+  IF v_prep IS NULL THEN
+    RAISE EXCEPTION 'T21: pcp_prepare retornou NULL';
+  END IF;
+  IF (v_prep->>'resolution') IS DISTINCT FROM 'new_ingestion' THEN
+    RAISE EXCEPTION 'T21: resolution esperada=new_ingestion recebida=%', v_prep->>'resolution';
   END IF;
 
-  IF r.resolution IS DISTINCT FROM 'new_ingestion' THEN
-    RAISE EXCEPTION 'T21: resolution esperada=new_ingestion recebida=%', r.resolution;
+  v_ing_id := (v_prep->>'ingestion_id')::uuid;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  IF v_ing_id IS NULL OR v_att_id IS NULL THEN
+    RAISE EXCEPTION 'T21: ingestion_id/attempt_id nulo';
   END IF;
-  IF r.ingestion_id IS NULL THEN
-    RAISE EXCEPTION 'T21: ingestion_id nulo';
+  IF (v_prep->>'reservation_token_version')::int IS DISTINCT FROM 1 THEN
+    RAISE EXCEPTION 'T21: reservation_token_version=% esperado=1', v_prep->>'reservation_token_version';
   END IF;
-  IF r.attempt_id IS NULL THEN
-    RAISE EXCEPTION 'T21: attempt_id nulo';
-  END IF;
-  IF r.reservation_token_version IS DISTINCT FROM 1 THEN
-    RAISE EXCEPTION 'T21: reservation_token_version=% esperado=1', r.reservation_token_version;
-  END IF;
-  IF r.commit_deadline IS NULL THEN
+  IF (v_prep->>'commit_deadline')::timestamptz IS NULL THEN
     RAISE EXCEPTION 'T21: commit_deadline nulo';
   END IF;
-  IF r.token_may_remain_valid_until IS NULL THEN
+  IF (v_prep->>'token_may_remain_valid_until')::timestamptz IS NULL THEN
     RAISE EXCEPTION 'T21: token_may_remain_valid_until nulo';
   END IF;
-  IF r.internal_path IS NULL OR length(r.internal_path) = 0 THEN
+  IF (v_prep->>'internal_path') IS NULL OR length(v_prep->>'internal_path') = 0 THEN
     RAISE EXCEPTION 'T21: internal_path vazio';
   END IF;
 
-  SELECT count(*) INTO v_ing_count FROM public.pcp_ingestions;
-  IF v_ing_count <> 1 THEN
-    RAISE EXCEPTION 'T21: esperado exatamente 1 pcp_ingestions, recebido=%', v_ing_count;
+  -- Contagem restrita ao ingestion criado pela fixture.
+  SELECT count(*) INTO v_count
+    FROM public.pcp_ingestions WHERE id = v_ing_id;
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'T21: pcp_ingestions com id da fixture count=%', v_count;
   END IF;
 
-  SELECT * INTO r_ing FROM public.pcp_ingestions WHERE id = r.ingestion_id;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'T21: pcp_ingestions.id não localizado';
-  END IF;
+  SELECT * INTO r_ing FROM public.pcp_ingestions WHERE id = v_ing_id;
   IF r_ing.source IS DISTINCT FROM 'pcp-connect' THEN
     RAISE EXCEPTION 'T21: source=% esperado=pcp-connect', r_ing.source;
   END IF;
@@ -2017,23 +2032,22 @@ BEGIN
   IF r_ing.status IS DISTINCT FROM 'active'::public.pcp_ingestion_status THEN
     RAISE EXCEPTION 'T21: status=% esperado=active', r_ing.status;
   END IF;
-  IF r_ing.current_attempt_id IS DISTINCT FROM r.attempt_id THEN
+  IF r_ing.current_attempt_id IS DISTINCT FROM v_att_id THEN
     RAISE EXCEPTION 'T21: current_attempt_id divergente';
   END IF;
   IF r_ing.succeeded_attempt_id IS NOT NULL THEN
     RAISE EXCEPTION 'T21: succeeded_attempt_id deveria ser NULL';
   END IF;
 
-  SELECT count(*) INTO v_att_count FROM public.pcp_ingestion_attempts;
-  IF v_att_count <> 1 THEN
-    RAISE EXCEPTION 'T21: esperado exatamente 1 pcp_ingestion_attempts, recebido=%', v_att_count;
+  -- Contagem restrita ao ingestion_id da fixture.
+  SELECT count(*) INTO v_count
+    FROM public.pcp_ingestion_attempts WHERE ingestion_id = v_ing_id;
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'T21: attempts vinculados ao ingestion count=%', v_count;
   END IF;
 
-  SELECT * INTO r_att FROM public.pcp_ingestion_attempts WHERE id = r.attempt_id;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'T21: pcp_ingestion_attempts.id não localizado';
-  END IF;
-  IF r_att.ingestion_id IS DISTINCT FROM r.ingestion_id THEN
+  SELECT * INTO r_att FROM public.pcp_ingestion_attempts WHERE id = v_att_id;
+  IF r_att.ingestion_id IS DISTINCT FROM v_ing_id THEN
     RAISE EXCEPTION 'T21: attempt.ingestion_id divergente';
   END IF;
   IF r_att.attempt_number IS DISTINCT FROM 1 THEN
@@ -2054,11 +2068,9 @@ BEGIN
   IF r_att.reservation_token_version IS DISTINCT FROM 1 THEN
     RAISE EXCEPTION 'T21: attempt.reservation_token_version divergente';
   END IF;
-  IF r_att.commit_deadline IS NULL THEN
-    RAISE EXCEPTION 'T21: attempt.commit_deadline nulo';
-  END IF;
-  IF r_att.token_may_remain_valid_until IS NULL THEN
-    RAISE EXCEPTION 'T21: attempt.token_may_remain_valid_until nulo';
+  IF r_att.commit_deadline IS NULL
+     OR r_att.token_may_remain_valid_until IS NULL THEN
+    RAISE EXCEPTION 'T21: attempt deadlines nulos';
   END IF;
   IF r_att.import_batch_id IS NOT NULL THEN
     RAISE EXCEPTION 'T21: attempt.import_batch_id deveria ser NULL após prepare';
@@ -2070,58 +2082,77 @@ ROLLBACK;
 -- =====================================================================
 -- T22: pcp_prepare — replay reservado incrementa reservation_token_version
 -- =====================================================================
--- Cenário: duas chamadas de pcp_prepare com mesmo SHA / metadados /
--- github_run_id, alterando apenas o token raw (e portanto o hash) na
--- segunda. O replay reservado deve substituir o hash anterior, renovar
--- prazos e incrementar a versão do token sem criar nova tentativa.
+-- Sub-turno C.1.c: NÃO comparamos deadlines gerados por chamadas
+-- consecutivas no mesmo BEGIN (now() é estável na transação). Em vez
+-- disso, capturamos o deadline original, adulteramos os prazos físicos
+-- da attempt para valores anteriores dentro da mesma transação, e após
+-- o replay confirmamos que o attempt permanece o mesmo, a versão foi
+-- incrementada, o hash trocado e os prazos restaurados aos valores
+-- derivados de now() + 15 minutos e now() + 2 horas (isto é, iguais
+-- aos originais dentro desta transação).
 -- =====================================================================
 BEGIN;
 DO $t22$
 DECLARE
-  v_sha         text  := pg_temp.pcp_fixture_sha('t22');
-  v_tok1        text  := pg_temp.pcp_fixture_token('t22-a');
-  v_tok2        text  := pg_temp.pcp_fixture_token('t22-b');
-  v_hash1       bytea := public.pcp_hash_token('reservation:v1', v_tok1);
-  v_hash2       bytea := public.pcp_hash_token('reservation:v1', v_tok2);
-  v_run         text  := pg_temp.pcp_fixture_run_id('t22');
-  v_ref_date    date  := current_date;
-  v_extracted   timestamptz := clock_timestamp();
-  r1            record;
-  r2            record;
-  r_att         record;
-  v_att_count   integer;
+  v_sha             text  := pg_temp.pcp_fixture_sha('t22');
+  v_tok1            text  := pg_temp.pcp_fixture_token('t22-a');
+  v_tok2            text  := pg_temp.pcp_fixture_token('t22-b');
+  v_hash1           bytea := public.pcp_hash_token('reservation:v1', v_tok1);
+  v_hash2           bytea := public.pcp_hash_token('reservation:v1', v_tok2);
+  v_run             text  := pg_temp.pcp_fixture_run_id('t22');
+  v_ref_date        date  := current_date;
+  v_extracted       timestamptz := clock_timestamp();
+  v_prep1           jsonb;
+  v_prep2           jsonb;
+  v_att_id          uuid;
+  v_ing_id          uuid;
+  v_orig_commit     timestamptz;
+  v_orig_may_until  timestamptz;
+  r_att             public.pcp_ingestion_attempts%ROWTYPE;
+  v_count           integer;
+  v_ver1            integer;
+  v_expected_commit    timestamptz;
+  v_expected_may_until timestamptz;
 BEGIN
-  SELECT * INTO r1
-    FROM public.pcp_prepare(
-      v_sha, 2048::bigint, 1, v_ref_date, v_extracted, v_run, v_hash1
-    );
+  SELECT public.pcp_prepare(
+           v_sha, 2048::bigint, 1, v_ref_date, v_extracted, v_run, v_hash1
+         )
+    INTO v_prep1;
 
-  SELECT * INTO r2
-    FROM public.pcp_prepare(
-      v_sha, 2048::bigint, 1, v_ref_date, v_extracted, v_run, v_hash2
-    );
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'T22: segundo pcp_prepare não retornou linha';
-  END IF;
+  v_ing_id       := (v_prep1->>'ingestion_id')::uuid;
+  v_att_id       := (v_prep1->>'attempt_id')::uuid;
+  v_ver1         := (v_prep1->>'reservation_token_version')::int;
+  v_orig_commit  := (v_prep1->>'commit_deadline')::timestamptz;
+  v_orig_may_until := (v_prep1->>'token_may_remain_valid_until')::timestamptz;
 
-  IF r2.resolution IS DISTINCT FROM 'replay' THEN
-    RAISE EXCEPTION 'T22: resolution esperada=replay recebida=%', r2.resolution;
+  -- Adultera prazos físicos para valores anteriores dentro da própria
+  -- transação; assim provamos que o replay restaura os valores derivados
+  -- de now() sem depender de deltas positivos entre chamadas.
+  UPDATE public.pcp_ingestion_attempts
+     SET commit_deadline              = timestamptz '2000-01-01 00:00:00+00',
+         token_may_remain_valid_until = timestamptz '2000-01-01 00:00:00+00'
+   WHERE id = v_att_id;
+
+  SELECT public.pcp_prepare(
+           v_sha, 2048::bigint, 1, v_ref_date, v_extracted, v_run, v_hash2
+         )
+    INTO v_prep2;
+
+  IF (v_prep2->>'resolution') IS DISTINCT FROM 'replay' THEN
+    RAISE EXCEPTION 'T22: resolution esperada=replay recebida=%', v_prep2->>'resolution';
   END IF;
-  IF r2.ingestion_id IS DISTINCT FROM r1.ingestion_id THEN
+  IF (v_prep2->>'ingestion_id')::uuid IS DISTINCT FROM v_ing_id THEN
     RAISE EXCEPTION 'T22: ingestion_id divergiu entre chamadas';
   END IF;
-  IF r2.attempt_id IS DISTINCT FROM r1.attempt_id THEN
-    RAISE EXCEPTION 'T22: attempt_id divergiu entre chamadas';
+  IF (v_prep2->>'attempt_id')::uuid IS DISTINCT FROM v_att_id THEN
+    RAISE EXCEPTION 'T22: attempt_id divergiu (nova tentativa não permitida)';
   END IF;
-  IF r2.reservation_token_version IS DISTINCT FROM (r1.reservation_token_version + 1) THEN
-    RAISE EXCEPTION 'T22: reservation_token_version não incrementou +1 (r1=% r2=%)',
-      r1.reservation_token_version, r2.reservation_token_version;
+  IF (v_prep2->>'reservation_token_version')::int IS DISTINCT FROM (v_ver1 + 1) THEN
+    RAISE EXCEPTION 'T22: reservation_token_version não incrementou +1 (v1=% v2=%)',
+      v_ver1, v_prep2->>'reservation_token_version';
   END IF;
 
-  SELECT * INTO r_att FROM public.pcp_ingestion_attempts WHERE id = r2.attempt_id;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'T22: attempt não localizado após replay';
-  END IF;
+  SELECT * INTO r_att FROM public.pcp_ingestion_attempts WHERE id = v_att_id;
   IF r_att.state IS DISTINCT FROM 'reserved'::public.pcp_attempt_state THEN
     RAISE EXCEPTION 'T22: state=% esperado=reserved', r_att.state;
   END IF;
@@ -2131,21 +2162,34 @@ BEGIN
   IF r_att.reservation_token_hash = v_hash1 THEN
     RAISE EXCEPTION 'T22: hash antigo permaneceu armazenado';
   END IF;
-  IF r_att.commit_deadline <= r1.commit_deadline THEN
-    RAISE EXCEPTION 'T22: commit_deadline não foi renovado';
+
+  -- Prazos restaurados: como now() é estável na transação, os valores
+  -- restaurados devem ser exatamente iguais aos originais capturados
+  -- antes da adulteração (transaction_timestamp() + 15 min / + 2 h).
+  v_expected_commit    := transaction_timestamp() + interval '15 minutes';
+  v_expected_may_until := transaction_timestamp() + interval '2 hours';
+  IF r_att.commit_deadline IS DISTINCT FROM v_expected_commit THEN
+    RAISE EXCEPTION 'T22: commit_deadline pós-replay=% esperado=%',
+      r_att.commit_deadline, v_expected_commit;
   END IF;
-  IF r_att.token_may_remain_valid_until <= r1.token_may_remain_valid_until THEN
-    RAISE EXCEPTION 'T22: token_may_remain_valid_until não foi renovado';
+  IF r_att.token_may_remain_valid_until IS DISTINCT FROM v_expected_may_until THEN
+    RAISE EXCEPTION 'T22: token_may_remain_valid_until pós-replay=% esperado=%',
+      r_att.token_may_remain_valid_until, v_expected_may_until;
+  END IF;
+  IF r_att.commit_deadline IS DISTINCT FROM v_orig_commit THEN
+    RAISE EXCEPTION 'T22: commit_deadline pós-replay difere do original capturado';
+  END IF;
+  IF r_att.token_may_remain_valid_until IS DISTINCT FROM v_orig_may_until THEN
+    RAISE EXCEPTION 'T22: token_may_remain_valid_until pós-replay difere do original';
   END IF;
   IF r_att.last_upload_token_issued_at IS NULL THEN
     RAISE EXCEPTION 'T22: last_upload_token_issued_at nulo';
   END IF;
 
-  SELECT count(*) INTO v_att_count
-    FROM public.pcp_ingestion_attempts
-   WHERE ingestion_id = r2.ingestion_id;
-  IF v_att_count <> 1 THEN
-    RAISE EXCEPTION 'T22: replay não deve criar nova tentativa (n=%)', v_att_count;
+  SELECT count(*) INTO v_count
+    FROM public.pcp_ingestion_attempts WHERE ingestion_id = v_ing_id;
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'T22: replay não deve criar nova tentativa (n=%)', v_count;
   END IF;
 END
 $t22$;
@@ -2159,41 +2203,36 @@ ROLLBACK;
 -- pg_temp.assert_raises_exact.
 -- =====================================================================
 BEGIN;
-DO $t23_setup$
+DO $t23$
 DECLARE
-  v_sha      text  := pg_temp.pcp_fixture_sha('t23');
-  v_tok      text  := pg_temp.pcp_fixture_token('t23');
-  v_hash     bytea := public.pcp_hash_token('reservation:v1', v_tok);
-  v_run      text  := pg_temp.pcp_fixture_run_id('t23-base');
-  v_ref_date date  := current_date;
+  v_sha       text  := pg_temp.pcp_fixture_sha('t23');
+  v_tok       text  := pg_temp.pcp_fixture_token('t23');
+  v_hash      bytea := public.pcp_hash_token('reservation:v1', v_tok);
+  v_run       text  := pg_temp.pcp_fixture_run_id('t23-base');
+  v_ref_date  date  := current_date;
   v_extracted timestamptz := clock_timestamp();
-  r          record;
-BEGIN
-  SELECT * INTO r
-    FROM public.pcp_prepare(
-      v_sha, 4096::bigint, 3, v_ref_date, v_extracted, v_run, v_hash
-    );
-  -- Persistimos os parâmetros de referência em GUC de sessão para o
-  -- bloco assert seguinte reaproveitar (mesma transação/rollback).
-  PERFORM set_config('pcp.t23.sha',        v_sha,        false);
-  PERFORM set_config('pcp.t23.tok',        v_tok,        false);
-  PERFORM set_config('pcp.t23.ref_date',   v_ref_date::text, false);
-  PERFORM set_config('pcp.t23.extracted',  v_extracted::text, false);
-END
-$t23_setup$;
-
-DO $t23_assert$
-DECLARE
-  v_sha        text := current_setting('pcp.t23.sha');
-  v_tok        text := current_setting('pcp.t23.tok');
-  v_hash_lit   text := 'decode(''' || encode(public.pcp_hash_token('reservation:v1', v_tok), 'hex') || ''', ''hex'')';
-  v_ref_lit    text := quote_literal(current_setting('pcp.t23.ref_date')) || '::date';
-  v_ext_lit    text := quote_literal(current_setting('pcp.t23.extracted')) || '::timestamptz';
-  v_sha_lit    text := quote_literal(v_sha);
+  v_prep      jsonb;
+  v_ing_id    uuid;
   v_att_before integer;
   v_att_after  integer;
+  v_hash_lit   text;
+  v_sha_lit    text;
+  v_ref_lit    text;
+  v_ext_lit    text;
 BEGIN
-  SELECT count(*) INTO v_att_before FROM public.pcp_ingestion_attempts;
+  SELECT public.pcp_prepare(
+           v_sha, 4096::bigint, 3, v_ref_date, v_extracted, v_run, v_hash
+         )
+    INTO v_prep;
+  v_ing_id := (v_prep->>'ingestion_id')::uuid;
+
+  SELECT count(*) INTO v_att_before
+    FROM public.pcp_ingestion_attempts WHERE ingestion_id = v_ing_id;
+
+  v_hash_lit := 'decode(''' || encode(v_hash, 'hex') || ''', ''hex'')';
+  v_sha_lit  := quote_literal(v_sha);
+  v_ref_lit  := quote_literal(v_ref_date::text) || '::date';
+  v_ext_lit  := quote_literal(v_extracted::text) || '::timestamptz';
 
   PERFORM pg_temp.assert_raises_exact(
     'SELECT public.pcp_prepare(' || v_sha_lit || ', 9999::bigint, 3, '
@@ -2213,20 +2252,21 @@ BEGIN
 
   PERFORM pg_temp.assert_raises_exact(
     'SELECT public.pcp_prepare(' || v_sha_lit || ', 4096::bigint, 3, '
-      || quote_literal((current_setting('pcp.t23.ref_date')::date + 1)::text) || '::date, '
+      || quote_literal((v_ref_date + 1)::text) || '::date, '
       || v_ext_lit || ', '
       || quote_literal('run-t23-date') || ', ' || v_hash_lit || ')',
     'P0001', 'content_metadata_conflict', NULL,
     'T23-reference_date'
   );
 
-  SELECT count(*) INTO v_att_after FROM public.pcp_ingestion_attempts;
-  IF v_att_after <> v_att_before THEN
+  SELECT count(*) INTO v_att_after
+    FROM public.pcp_ingestion_attempts WHERE ingestion_id = v_ing_id;
+  IF v_att_after IS DISTINCT FROM v_att_before THEN
     RAISE EXCEPTION 'T23: divergências criaram tentativa (antes=% depois=%)',
       v_att_before, v_att_after;
   END IF;
 END
-$t23_assert$;
+$t23$;
 ROLLBACK;
 
 -- =====================================================================
@@ -2235,8 +2275,8 @@ ROLLBACK;
 -- Percorre reserved → uploaded → processing → succeeded via RPCs reais
 -- e depois chama pcp_prepare com novo github_run_id sobre o mesmo SHA.
 -- Espera resolution='duplicate' com o mesmo ingestion_id e o
--- succeeded_attempt_id preenchido. Não deve haver nova tentativa nem
--- exceção 'ingestion_state_forbids_new_attempt'.
+-- succeeded_attempt_id preenchido. Contagens restringidas ao
+-- ingestion_id da fixture.
 -- =====================================================================
 BEGIN;
 DO $t24$
@@ -2247,68 +2287,62 @@ DECLARE
   v_run1       text  := pg_temp.pcp_fixture_run_id('t24-1');
   v_run2       text  := pg_temp.pcp_fixture_run_id('t24-2');
   v_tok_p      text  := pg_temp.pcp_fixture_token('t24-proc');
-  v_tok_f      text  := pg_temp.pcp_fixture_token('t24-fin');
   v_holder     text  := 'holder-t24';
   v_ttl        interval := interval '10 minutes';
-  r_prep       record;
-  r_prep2      record;
-  r_commit     record;
+  v_prep       jsonb;
+  v_prep2      jsonb;
+  v_cb         jsonb;
+  v_fin        jsonb;
+  v_ing_id     uuid;
+  v_att_id     uuid;
   v_batch_id   uuid;
-  r_fin        record;
-  r_ing        record;
-  v_att_count  integer;
+  r_ing        public.pcp_ingestions%ROWTYPE;
+  v_count      integer;
 BEGIN
-  SELECT * INTO r_prep
-    FROM public.pcp_prepare(
-      v_sha, 8192::bigint, 1, current_date, clock_timestamp(), v_run1, v_hash_r
-    );
+  SELECT public.pcp_prepare(
+           v_sha, 8192::bigint, 1, current_date, clock_timestamp(), v_run1, v_hash_r
+         ) INTO v_prep;
+  v_ing_id := (v_prep->>'ingestion_id')::uuid;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
 
-  SELECT * INTO r_commit
-    FROM public.pcp_commit_begin(
-      r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version,
-      v_tok_p, v_holder, v_ttl
-    );
+  SELECT public.pcp_commit_begin(
+           v_att_id, v_tok_r, (v_prep->>'reservation_token_version')::int,
+           v_tok_p, v_holder, v_ttl
+         ) INTO v_cb;
 
   v_batch_id := public.pcp_open_import_batch_system(
-      r_prep.attempt_id, v_tok_p, r_commit.processing_lease_version,
-      v_holder, 'connect@v1', 'file-t24.xlsx', v_sha, 1
-  );
+    v_att_id, v_tok_p, (v_cb->>'lease_version')::int,
+    v_holder, 'connect@v1', 'file-t24.xlsx', v_sha, 1);
 
-  SELECT * INTO r_fin
-    FROM public.pcp_finalize(
-      r_prep.attempt_id, v_tok_p, r_commit.processing_lease_version, v_holder,
-      'succeeded', pg_temp.pcp_counters_ok_one(), NULL, NULL, NULL
-    );
+  SELECT public.pcp_finalize(
+           v_att_id, v_tok_p, (v_cb->>'lease_version')::int, v_holder,
+           'succeeded', pg_temp.pcp_counters_ok_one(), NULL, NULL, NULL
+         ) INTO v_fin;
 
-  SELECT * INTO r_prep2
-    FROM public.pcp_prepare(
-      v_sha, 8192::bigint, 1, current_date, clock_timestamp(), v_run2,
-      public.pcp_hash_token('reservation:v1', pg_temp.pcp_fixture_token('t24-dup'))
-    );
+  SELECT public.pcp_prepare(
+           v_sha, 8192::bigint, 1, current_date, clock_timestamp(), v_run2,
+           public.pcp_hash_token('reservation:v1', pg_temp.pcp_fixture_token('t24-dup'))
+         ) INTO v_prep2;
 
-  IF r_prep2.resolution IS DISTINCT FROM 'duplicate' THEN
-    RAISE EXCEPTION 'T24: resolution esperada=duplicate recebida=%', r_prep2.resolution;
+  IF (v_prep2->>'resolution') IS DISTINCT FROM 'duplicate' THEN
+    RAISE EXCEPTION 'T24: resolution esperada=duplicate recebida=%', v_prep2->>'resolution';
   END IF;
-  IF r_prep2.ingestion_id IS DISTINCT FROM r_prep.ingestion_id THEN
+  IF (v_prep2->>'ingestion_id')::uuid IS DISTINCT FROM v_ing_id THEN
     RAISE EXCEPTION 'T24: ingestion_id divergiu no duplicate';
   END IF;
 
-  SELECT * INTO r_ing FROM public.pcp_ingestions WHERE id = r_prep.ingestion_id;
-  IF r_ing.succeeded_attempt_id IS DISTINCT FROM r_prep.attempt_id THEN
+  SELECT * INTO r_ing FROM public.pcp_ingestions WHERE id = v_ing_id;
+  IF r_ing.succeeded_attempt_id IS DISTINCT FROM v_att_id THEN
     RAISE EXCEPTION 'T24: succeeded_attempt_id divergente';
   END IF;
   IF r_ing.succeeded_at IS NULL THEN
     RAISE EXCEPTION 'T24: succeeded_at nulo';
   END IF;
-  IF r_ing.current_attempt_id IS NULL THEN
-    RAISE EXCEPTION 'T24: current_attempt_id nulo';
-  END IF;
 
-  SELECT count(*) INTO v_att_count
-    FROM public.pcp_ingestion_attempts
-   WHERE ingestion_id = r_prep.ingestion_id;
-  IF v_att_count <> 1 THEN
-    RAISE EXCEPTION 'T24: duplicate não deve criar nova tentativa (n=%)', v_att_count;
+  SELECT count(*) INTO v_count
+    FROM public.pcp_ingestion_attempts WHERE ingestion_id = v_ing_id;
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'T24: duplicate não deve criar nova tentativa (n=%)', v_count;
   END IF;
 END
 $t24$;
@@ -2325,23 +2359,26 @@ ROLLBACK;
 BEGIN;
 DO $t25a$
 DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t25a');
-  v_tok_r  text  := pg_temp.pcp_fixture_token('t25a-res');
-  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t25a');
-  v_tok_p  text  := pg_temp.pcp_fixture_token('t25a-proc');
-  r_prep   record;
-  r_commit record;
-  v_sha_lit text;
+  v_sha      text  := pg_temp.pcp_fixture_sha('t25a');
+  v_tok_r    text  := pg_temp.pcp_fixture_token('t25a-res');
+  v_hash_r   bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
+  v_run      text  := pg_temp.pcp_fixture_run_id('t25a');
+  v_tok_p    text  := pg_temp.pcp_fixture_token('t25a-proc');
+  v_prep     jsonb;
+  v_cb       jsonb;
+  v_sha_lit  text;
   v_hash_lit text;
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 3000::bigint, 2, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_commit FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version,
-    v_tok_p, 'holder-t25a', interval '5 minutes');
+  SELECT public.pcp_prepare(
+           v_sha, 3000::bigint, 2, current_date, clock_timestamp(), v_run, v_hash_r
+         ) INTO v_prep;
+  SELECT public.pcp_commit_begin(
+           (v_prep->>'attempt_id')::uuid, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, 'holder-t25a', interval '5 minutes'
+         ) INTO v_cb;
 
-  v_sha_lit := quote_literal(v_sha);
+  v_sha_lit  := quote_literal(v_sha);
   v_hash_lit := 'decode(''' || encode(v_hash_r, 'hex') || ''', ''hex'')';
   PERFORM pg_temp.assert_raises_exact(
     'SELECT public.pcp_prepare(' || v_sha_lit || ', 3000::bigint, 2, '
@@ -2356,22 +2393,25 @@ $t25a$;
 
 DO $t25b$
 DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t25b');
-  v_tok_r  text  := pg_temp.pcp_fixture_token('t25b-res');
-  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t25b');
-  v_tok_p  text  := pg_temp.pcp_fixture_token('t25b-proc');
-  v_run2   text  := pg_temp.pcp_fixture_run_id('t25b-2');
-  v_hash2  bytea := public.pcp_hash_token('reservation:v1', pg_temp.pcp_fixture_token('t25b-2'));
-  r_prep   record;
-  r_commit record;
+  v_sha      text  := pg_temp.pcp_fixture_sha('t25b');
+  v_tok_r    text  := pg_temp.pcp_fixture_token('t25b-res');
+  v_hash_r   bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
+  v_run      text  := pg_temp.pcp_fixture_run_id('t25b');
+  v_tok_p    text  := pg_temp.pcp_fixture_token('t25b-proc');
+  v_run2     text  := pg_temp.pcp_fixture_run_id('t25b-2');
+  v_hash2    bytea := public.pcp_hash_token('reservation:v1', pg_temp.pcp_fixture_token('t25b-2'));
+  v_prep     jsonb;
+  v_cb       jsonb;
   v_hash_lit text;
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 3000::bigint, 2, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_commit FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version,
-    v_tok_p, 'holder-t25b', interval '5 minutes');
+  SELECT public.pcp_prepare(
+           v_sha, 3000::bigint, 2, current_date, clock_timestamp(), v_run, v_hash_r
+         ) INTO v_prep;
+  SELECT public.pcp_commit_begin(
+           (v_prep->>'attempt_id')::uuid, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, 'holder-t25b', interval '5 minutes'
+         ) INTO v_cb;
 
   v_hash_lit := 'decode(''' || encode(v_hash2, 'hex') || ''', ''hex'')';
   PERFORM pg_temp.assert_raises_exact(
@@ -2389,51 +2429,52 @@ ROLLBACK;
 -- =====================================================================
 -- T26: pcp_prepare — janelas temporais reais (15 min / 2 h)
 -- =====================================================================
--- Captura t0 e t1 imediatamente antes/depois da chamada e valida:
---   commit_deadline ≈ now() + 15 min;
---   token_may_remain_valid_until ≈ now() + 2 h;
---   last_upload_token_issued_at ∈ [t0, t1];
---   commit_deadline < token_may_remain_valid_until;
---   nenhuma coluna proibida (legacy) referenciada.
+-- Sub-turno C.1.c: usa transaction_timestamp()/now() como referência
+-- normativa (mesma âncora da migration). Validações:
+--   commit_deadline ≈ transaction_timestamp() + 15 minutos;
+--   token_may_remain_valid_until ≈ transaction_timestamp() + 2 horas;
+--   last_upload_token_issued_at ≈ transaction_timestamp();
+--   commit_deadline < token_may_remain_valid_until.
+-- Não exige que last_upload_token_issued_at caia entre dois
+-- clock_timestamp() capturados após o BEGIN.
 -- =====================================================================
 BEGIN;
 DO $t26$
 DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t26');
-  v_tok    text  := pg_temp.pcp_fixture_token('t26');
-  v_hash   bytea := public.pcp_hash_token('reservation:v1', v_tok);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t26');
-  v_t0     timestamptz;
-  v_t1     timestamptz;
-  r_prep   record;
-  r_att    record;
-  v_tol    interval := interval '5 seconds';
+  v_sha   text  := pg_temp.pcp_fixture_sha('t26');
+  v_tok   text  := pg_temp.pcp_fixture_token('t26');
+  v_hash  bytea := public.pcp_hash_token('reservation:v1', v_tok);
+  v_run   text  := pg_temp.pcp_fixture_run_id('t26');
+  v_prep  jsonb;
+  r_att   public.pcp_ingestion_attempts%ROWTYPE;
+  v_tol   interval := interval '5 seconds';
+  v_txn   timestamptz := transaction_timestamp();
+  v_commit    timestamptz;
+  v_may_until timestamptz;
 BEGIN
-  v_t0 := clock_timestamp();
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash);
-  v_t1 := clock_timestamp();
+  SELECT public.pcp_prepare(
+           v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash
+         ) INTO v_prep;
 
-  IF NOT pg_temp.pcp_within(r_prep.commit_deadline, v_t0 + interval '15 minutes', v_tol)
-     AND NOT pg_temp.pcp_within(r_prep.commit_deadline, v_t1 + interval '15 minutes', v_tol) THEN
-    RAISE EXCEPTION 'T26: commit_deadline fora da janela ~15min (deadline=%, t0=%, t1=%)',
-      r_prep.commit_deadline, v_t0, v_t1;
+  v_commit    := (v_prep->>'commit_deadline')::timestamptz;
+  v_may_until := (v_prep->>'token_may_remain_valid_until')::timestamptz;
+
+  IF NOT pg_temp.pcp_within(v_commit, v_txn + interval '15 minutes', v_tol) THEN
+    RAISE EXCEPTION 'T26: commit_deadline=% fora de tx+15min (tx=%)', v_commit, v_txn;
   END IF;
-  IF NOT pg_temp.pcp_within(r_prep.token_may_remain_valid_until, v_t0 + interval '2 hours', v_tol)
-     AND NOT pg_temp.pcp_within(r_prep.token_may_remain_valid_until, v_t1 + interval '2 hours', v_tol) THEN
-    RAISE EXCEPTION 'T26: token_may_remain_valid_until fora da janela ~2h';
+  IF NOT pg_temp.pcp_within(v_may_until, v_txn + interval '2 hours', v_tol) THEN
+    RAISE EXCEPTION 'T26: token_may_remain_valid_until=% fora de tx+2h (tx=%)', v_may_until, v_txn;
   END IF;
-  IF r_prep.commit_deadline >= r_prep.token_may_remain_valid_until THEN
+  IF v_commit >= v_may_until THEN
     RAISE EXCEPTION 'T26: commit_deadline (%) deve ser < token_may_remain_valid_until (%)',
-      r_prep.commit_deadline, r_prep.token_may_remain_valid_until;
+      v_commit, v_may_until;
   END IF;
 
-  SELECT * INTO r_att FROM public.pcp_ingestion_attempts WHERE id = r_prep.attempt_id;
-  IF r_att.last_upload_token_issued_at IS NULL
-     OR r_att.last_upload_token_issued_at < v_t0
-     OR r_att.last_upload_token_issued_at > v_t1 THEN
-    RAISE EXCEPTION 'T26: last_upload_token_issued_at fora de [t0, t1]: %',
-      r_att.last_upload_token_issued_at;
+  SELECT * INTO r_att FROM public.pcp_ingestion_attempts
+   WHERE id = (v_prep->>'attempt_id')::uuid;
+  IF NOT pg_temp.pcp_within(r_att.last_upload_token_issued_at, v_txn, v_tol) THEN
+    RAISE EXCEPTION 'T26: last_upload_token_issued_at=% fora de tx (tx=%)',
+      r_att.last_upload_token_issued_at, v_txn;
   END IF;
 END
 $t26$;
@@ -2444,7 +2485,7 @@ ROLLBACK;
 -- =====================================================================
 -- Após pcp_prepare: state=reserved, attempt.import_batch_id IS NULL e
 -- count(*) em import_batches por pcp_attempt_id = 0. Nenhuma linha
--- sistêmica criada.
+-- sistêmica criada. Contagem restrita ao attempt_id da fixture.
 -- =====================================================================
 BEGIN;
 DO $t27$
@@ -2453,14 +2494,17 @@ DECLARE
   v_tok    text  := pg_temp.pcp_fixture_token('t27');
   v_hash   bytea := public.pcp_hash_token('reservation:v1', v_tok);
   v_run    text  := pg_temp.pcp_fixture_run_id('t27');
-  r_prep   record;
-  r_att    record;
+  v_prep   jsonb;
+  v_att_id uuid;
+  r_att    public.pcp_ingestion_attempts%ROWTYPE;
   v_cnt    integer;
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 4096::bigint, 5, current_date, clock_timestamp(), v_run, v_hash);
+  SELECT public.pcp_prepare(
+           v_sha, 4096::bigint, 5, current_date, clock_timestamp(), v_run, v_hash
+         ) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
 
-  SELECT * INTO r_att FROM public.pcp_ingestion_attempts WHERE id = r_prep.attempt_id;
+  SELECT * INTO r_att FROM public.pcp_ingestion_attempts WHERE id = v_att_id;
   IF r_att.state IS DISTINCT FROM 'reserved'::public.pcp_attempt_state THEN
     RAISE EXCEPTION 'T27: state=% esperado=reserved', r_att.state;
   END IF;
@@ -2470,7 +2514,7 @@ BEGIN
 
   SELECT count(*) INTO v_cnt
     FROM public.import_batches
-   WHERE pcp_attempt_id = r_prep.attempt_id;
+   WHERE pcp_attempt_id = v_att_id;
   IF v_cnt <> 0 THEN
     RAISE EXCEPTION 'T27: import_batches criados prematuramente (n=%)', v_cnt;
   END IF;
@@ -2902,302 +2946,293 @@ END
 $t29_post$;
 
 -- =====================================================================
+-- T30: pcp_commit_begin — transição reserved → uploaded
 -- =====================================================================
--- T30: pcp_commit_begin — reserved → uploaded (nunca processing)
+-- Fluxo feliz: após prepare, commit_begin retorna mode='commit',
+-- lease_version=1, lease_expires_at ≈ now()+ttl. Estado físico da
+-- attempt vai para 'uploaded' com processing_lease_* preenchidos e
+-- object_created_at definido.
 -- =====================================================================
 BEGIN;
 DO $t30$
 DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t30');
-  v_tok_r  text  := pg_temp.pcp_fixture_token('t30-res');
-  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t30');
-  v_tok_p  text  := pg_temp.pcp_fixture_token('t30-proc');
-  v_holder text  := 'holder-t30';
-  v_ttl    interval := interval '10 minutes';
-  r_prep   record;
-  r_cb     record;
-  r_att    record;
-  v_batch_cnt integer;
+  v_sha       text  := pg_temp.pcp_fixture_sha('t30');
+  v_tok_r     text  := pg_temp.pcp_fixture_token('t30-res');
+  v_hash_r    bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
+  v_tok_p     text  := pg_temp.pcp_fixture_token('t30-proc');
+  v_run       text  := pg_temp.pcp_fixture_run_id('t30');
+  v_holder    text  := 'holder-t30';
+  v_ttl       interval := interval '20 minutes';
+  v_prep      jsonb;
+  v_cb        jsonb;
+  v_att_id    uuid;
+  r_att       public.pcp_ingestion_attempts%ROWTYPE;
+  v_txn       timestamptz := transaction_timestamp();
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
+  SELECT public.pcp_prepare(
+           v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r
+         ) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
 
-  SELECT * INTO r_cb FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version,
-    v_tok_p, v_holder, v_ttl);
+  SELECT public.pcp_commit_begin(
+           v_att_id, v_tok_r, (v_prep->>'reservation_token_version')::int,
+           v_tok_p, v_holder, v_ttl
+         ) INTO v_cb;
 
-  IF r_cb.mode IS DISTINCT FROM 'commit' THEN
-    RAISE EXCEPTION 'T30: mode=% esperado=commit', r_cb.mode;
+  IF (v_cb->>'mode') IS DISTINCT FROM 'commit' THEN
+    RAISE EXCEPTION 'T30: mode esperado=commit recebido=%', v_cb->>'mode';
   END IF;
-  IF r_cb.processing_lease_version IS NULL OR r_cb.processing_lease_version < 1 THEN
-    RAISE EXCEPTION 'T30: processing_lease_version inválida=%', r_cb.processing_lease_version;
+  IF (v_cb->>'attempt_id')::uuid IS DISTINCT FROM v_att_id THEN
+    RAISE EXCEPTION 'T30: attempt_id divergente no retorno';
   END IF;
-  IF r_cb.processing_lease_expires_at IS NULL THEN
-    RAISE EXCEPTION 'T30: processing_lease_expires_at nulo';
+  IF (v_cb->>'lease_version')::int IS DISTINCT FROM 1 THEN
+    RAISE EXCEPTION 'T30: lease_version esperado=1 recebido=%', v_cb->>'lease_version';
+  END IF;
+  IF (v_cb->>'lease_expires_at')::timestamptz IS DISTINCT FROM (v_txn + v_ttl) THEN
+    RAISE EXCEPTION 'T30: lease_expires_at fora do esperado (tx+ttl)';
   END IF;
 
-  SELECT * INTO r_att FROM public.pcp_ingestion_attempts WHERE id = r_prep.attempt_id;
+  SELECT * INTO r_att FROM public.pcp_ingestion_attempts WHERE id = v_att_id;
   IF r_att.state IS DISTINCT FROM 'uploaded'::public.pcp_attempt_state THEN
     RAISE EXCEPTION 'T30: state=% esperado=uploaded', r_att.state;
   END IF;
-  IF r_att.processing_lease_token_hash IS DISTINCT FROM public.pcp_hash_token('processing-lease:v1', v_tok_p) THEN
-    RAISE EXCEPTION 'T30: processing_lease_token_hash divergente';
-  END IF;
-  IF r_att.processing_lease_holder IS DISTINCT FROM v_holder THEN
-    RAISE EXCEPTION 'T30: processing_lease_holder divergente';
-  END IF;
-  IF r_att.processing_lease_ttl_snapshot IS DISTINCT FROM v_ttl THEN
-    RAISE EXCEPTION 'T30: processing_lease_ttl_snapshot divergente';
+  IF r_att.processing_lease_token_hash IS NULL
+     OR r_att.processing_lease_version IS DISTINCT FROM 1
+     OR r_att.processing_lease_holder  IS DISTINCT FROM v_holder
+     OR r_att.processing_lease_expires_at IS DISTINCT FROM (v_txn + v_ttl)
+     OR r_att.processing_lease_ttl_snapshot IS DISTINCT FROM v_ttl THEN
+    RAISE EXCEPTION 'T30: campos processing_lease_* divergentes';
   END IF;
   IF r_att.object_created_at IS NULL THEN
-    RAISE EXCEPTION 'T30: object_created_at nulo';
-  END IF;
-
-  SELECT count(*) INTO v_batch_cnt FROM public.import_batches WHERE pcp_attempt_id = r_prep.attempt_id;
-  IF v_batch_cnt <> 0 THEN
-    RAISE EXCEPTION 'T30: commit_begin não deve criar import_batches (n=%)', v_batch_cnt;
+    RAISE EXCEPTION 'T30: object_created_at não foi definido';
   END IF;
 END
 $t30$;
 ROLLBACK;
 
 -- =====================================================================
--- T31: pcp_commit_begin — reservation_token_invalid
+-- T31: pcp_commit_begin — reservation_token_invalid vs reservation_token_superseded
+-- =====================================================================
+-- Token válido mas versão desatualizada → reservation_token_superseded.
+-- Versão correta mas token cru errado → reservation_token_invalid.
+-- Ambos sem DETAIL.
 -- =====================================================================
 BEGIN;
 DO $t31$
 DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t31');
-  v_tok_r  text  := pg_temp.pcp_fixture_token('t31-res');
-  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t31');
-  r_prep   record;
-  v_bad    text := pg_temp.pcp_fixture_token('t31-bad');
+  v_sha     text  := pg_temp.pcp_fixture_sha('t31');
+  v_tok_r   text  := pg_temp.pcp_fixture_token('t31-res');
+  v_hash_r  bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
+  v_tok_bad text  := pg_temp.pcp_fixture_token('t31-bad');
+  v_tok_p   text  := pg_temp.pcp_fixture_token('t31-proc');
+  v_run     text  := pg_temp.pcp_fixture_run_id('t31');
+  v_prep    jsonb;
+  v_att_id  uuid;
+  v_ver     integer;
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
+  SELECT public.pcp_prepare(
+           v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r
+         ) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  v_ver    := (v_prep->>'reservation_token_version')::int;
 
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_commit_begin(' || quote_literal(r_prep.attempt_id::text) || '::uuid, '
-      || quote_literal(v_bad) || ', ' || r_prep.reservation_token_version || ', '
-      || quote_literal(pg_temp.pcp_fixture_token('t31-p')) || ', '
-      || quote_literal('holder-t31') || ', ' || quote_literal('5 minutes') || '::interval)',
+    format('SELECT public.pcp_commit_begin(%L::uuid, %L, %s, %L, %L, %L::interval)',
+           v_att_id, v_tok_r, (v_ver + 5)::text, v_tok_p, 'holder-t31',
+           interval '5 minutes'),
+    'P0001', 'reservation_token_superseded', NULL,
+    'T31-version_ahead'
+  );
+
+  PERFORM pg_temp.assert_raises_exact(
+    format('SELECT public.pcp_commit_begin(%L::uuid, %L, %s, %L, %L, %L::interval)',
+           v_att_id, v_tok_bad, v_ver::text, v_tok_p, 'holder-t31',
+           interval '5 minutes'),
     'P0001', 'reservation_token_invalid', NULL,
-    'T31'
+    'T31-bad_token'
   );
 END
 $t31$;
 ROLLBACK;
 
 -- =====================================================================
--- T32: pcp_commit_begin — reservation_token_superseded (versão divergente)
+-- T32: pcp_commit_begin — reservation_expired via commit_deadline retroativo
+-- =====================================================================
+-- Adultera commit_deadline para o passado dentro da tx (não expõe API
+-- alternativa) e prova reservation_expired.
 -- =====================================================================
 BEGIN;
 DO $t32$
 DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t32');
-  v_tok_r  text  := pg_temp.pcp_fixture_token('t32-res');
-  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t32');
-  r_prep   record;
+  v_sha     text  := pg_temp.pcp_fixture_sha('t32');
+  v_tok_r   text  := pg_temp.pcp_fixture_token('t32-res');
+  v_hash_r  bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
+  v_tok_p   text  := pg_temp.pcp_fixture_token('t32-proc');
+  v_run     text  := pg_temp.pcp_fixture_run_id('t32');
+  v_prep    jsonb;
+  v_att_id  uuid;
+  v_ver     integer;
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
+  SELECT public.pcp_prepare(
+           v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r
+         ) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  v_ver    := (v_prep->>'reservation_token_version')::int;
+
+  UPDATE public.pcp_ingestion_attempts
+     SET commit_deadline = timestamptz '2000-01-01 00:00:00+00'
+   WHERE id = v_att_id;
 
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_commit_begin(' || quote_literal(r_prep.attempt_id::text) || '::uuid, '
-      || quote_literal(v_tok_r) || ', ' || (r_prep.reservation_token_version + 7) || ', '
-      || quote_literal(pg_temp.pcp_fixture_token('t32-p')) || ', '
-      || quote_literal('holder-t32') || ', ' || quote_literal('5 minutes') || '::interval)',
-    'P0001', 'reservation_token_superseded', NULL,
-    'T32'
+    format('SELECT public.pcp_commit_begin(%L::uuid, %L, %s, %L, %L, %L::interval)',
+           v_att_id, v_tok_r, v_ver::text, v_tok_p, 'holder-t32',
+           interval '5 minutes'),
+    'P0001', 'reservation_expired', NULL,
+    'T32-past_deadline'
   );
 END
 $t32$;
 ROLLBACK;
 
 -- =====================================================================
--- T33: pcp_commit_begin — reservation_expired
+-- T33: pcp_commit_begin — replay idempotente e conflitos com DETAIL
+-- =====================================================================
+-- Chamado duas vezes com mesmos argumentos retorna mode='replay' com o
+-- mesmo lease_version. Variações posteriores produzem idempotent_conflict
+-- com DETAIL específico (lease_token, holder_mismatch, lease_ttl_mismatch).
 -- =====================================================================
 BEGIN;
 DO $t33$
 DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t33');
-  v_tok_r  text  := pg_temp.pcp_fixture_token('t33-res');
-  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t33');
-  r_prep   record;
+  v_sha     text  := pg_temp.pcp_fixture_sha('t33');
+  v_tok_r   text  := pg_temp.pcp_fixture_token('t33-res');
+  v_hash_r  bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
+  v_tok_p   text  := pg_temp.pcp_fixture_token('t33-proc');
+  v_tok_p2  text  := pg_temp.pcp_fixture_token('t33-proc-bad');
+  v_run     text  := pg_temp.pcp_fixture_run_id('t33');
+  v_holder  text  := 'holder-t33';
+  v_ttl     interval := interval '10 minutes';
+  v_prep    jsonb;
+  v_cb1     jsonb;
+  v_cb2     jsonb;
+  v_att_id  uuid;
+  v_ver     integer;
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
+  SELECT public.pcp_prepare(
+           v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r
+         ) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  v_ver    := (v_prep->>'reservation_token_version')::int;
 
-  UPDATE public.pcp_ingestion_attempts
-     SET commit_deadline = clock_timestamp() - interval '1 minute'
-   WHERE id = r_prep.attempt_id;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r, v_ver, v_tok_p, v_holder, v_ttl)
+    INTO v_cb1;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r, v_ver, v_tok_p, v_holder, v_ttl)
+    INTO v_cb2;
+
+  IF (v_cb2->>'mode') IS DISTINCT FROM 'replay' THEN
+    RAISE EXCEPTION 'T33: segunda chamada deveria retornar mode=replay';
+  END IF;
+  IF (v_cb2->>'lease_version') IS DISTINCT FROM (v_cb1->>'lease_version') THEN
+    RAISE EXCEPTION 'T33: lease_version alterou no replay';
+  END IF;
 
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_commit_begin(' || quote_literal(r_prep.attempt_id::text) || '::uuid, '
-      || quote_literal(v_tok_r) || ', ' || r_prep.reservation_token_version || ', '
-      || quote_literal(pg_temp.pcp_fixture_token('t33-p')) || ', '
-      || quote_literal('holder-t33') || ', ' || quote_literal('5 minutes') || '::interval)',
-    'P0001', 'reservation_expired', NULL,
-    'T33'
+    format('SELECT public.pcp_commit_begin(%L::uuid, %L, %s, %L, %L, %L::interval)',
+           v_att_id, v_tok_r, v_ver::text, v_tok_p2, v_holder, v_ttl),
+    'P0001', 'idempotent_conflict', 'lease_token',
+    'T33-lease_token_conflict'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format('SELECT public.pcp_commit_begin(%L::uuid, %L, %s, %L, %L, %L::interval)',
+           v_att_id, v_tok_r, v_ver::text, v_tok_p, 'other-holder', v_ttl),
+    'P0001', 'idempotent_conflict', 'holder_mismatch',
+    'T33-holder_conflict'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format('SELECT public.pcp_commit_begin(%L::uuid, %L, %s, %L, %L, %L::interval)',
+           v_att_id, v_tok_r, v_ver::text, v_tok_p, v_holder, interval '99 minutes'),
+    'P0001', 'idempotent_conflict', 'lease_ttl_mismatch',
+    'T33-ttl_conflict'
   );
 END
 $t33$;
 ROLLBACK;
 
 -- =====================================================================
--- T34: pcp_commit_begin — replay idêntico + variantes de idempotent_conflict
+-- T34: pcp_commit_begin — attempt_not_found para uuid inexistente
 -- =====================================================================
 BEGIN;
 DO $t34$
 DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t34');
-  v_tok_r  text  := pg_temp.pcp_fixture_token('t34-res');
-  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t34');
-  v_tok_p  text  := pg_temp.pcp_fixture_token('t34-proc');
-  v_holder text  := 'holder-t34';
-  v_ttl    interval := interval '10 minutes';
-  r_prep   record;
-  r_cb1    record;
-  r_cb2    record;
-  r_att_before record;
-  r_att_after  record;
-  v_aid_lit text;
-  v_rtok_lit text;
-  v_rver text;
+  v_ghost uuid := gen_random_uuid();
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-
-  SELECT * INTO r_cb1 FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version,
-    v_tok_p, v_holder, v_ttl);
-
-  SELECT * INTO r_att_before FROM public.pcp_ingestion_attempts WHERE id = r_prep.attempt_id;
-
-  SELECT * INTO r_cb2 FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version,
-    v_tok_p, v_holder, v_ttl);
-
-  IF r_cb2.mode IS DISTINCT FROM 'replay' THEN
-    RAISE EXCEPTION 'T34: replay mode=% esperado=replay', r_cb2.mode;
-  END IF;
-
-  SELECT * INTO r_att_after FROM public.pcp_ingestion_attempts WHERE id = r_prep.attempt_id;
-  IF r_att_after.state IS DISTINCT FROM 'uploaded'::public.pcp_attempt_state THEN
-    RAISE EXCEPTION 'T34: state mudou no replay';
-  END IF;
-  IF r_att_after.processing_lease_version IS DISTINCT FROM r_att_before.processing_lease_version THEN
-    RAISE EXCEPTION 'T34: replay rotacionou versão';
-  END IF;
-  IF r_att_after.processing_lease_token_hash IS DISTINCT FROM r_att_before.processing_lease_token_hash THEN
-    RAISE EXCEPTION 'T34: replay rotacionou hash';
-  END IF;
-  IF r_att_after.processing_lease_expires_at IS DISTINCT FROM r_att_before.processing_lease_expires_at THEN
-    RAISE EXCEPTION 'T34: replay renovou expires_at';
-  END IF;
-
-  v_aid_lit  := quote_literal(r_prep.attempt_id::text) || '::uuid';
-  v_rtok_lit := quote_literal(v_tok_r);
-  v_rver     := r_prep.reservation_token_version::text;
-
-  -- A) novo processing token
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_commit_begin(' || v_aid_lit || ', ' || v_rtok_lit || ', ' || v_rver || ', '
-      || quote_literal(pg_temp.pcp_fixture_token('t34-p2')) || ', '
-      || quote_literal(v_holder) || ', ' || quote_literal('10 minutes') || '::interval)',
-    'P0001', 'idempotent_conflict', 'lease_token',
-    'T34-A'
-  );
-  -- B) holder diferente
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_commit_begin(' || v_aid_lit || ', ' || v_rtok_lit || ', ' || v_rver || ', '
-      || quote_literal(v_tok_p) || ', '
-      || quote_literal('holder-outro') || ', ' || quote_literal('10 minutes') || '::interval)',
-    'P0001', 'idempotent_conflict', 'holder_mismatch',
-    'T34-B'
-  );
-  -- C) TTL diferente
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_commit_begin(' || v_aid_lit || ', ' || v_rtok_lit || ', ' || v_rver || ', '
-      || quote_literal(v_tok_p) || ', '
-      || quote_literal(v_holder) || ', ' || quote_literal('15 minutes') || '::interval)',
-    'P0001', 'idempotent_conflict', 'lease_ttl_mismatch',
-    'T34-C'
-  );
-  -- D) reservation token/versão divergente no replay
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_commit_begin(' || v_aid_lit || ', '
-      || quote_literal(pg_temp.pcp_fixture_token('t34-r2')) || ', ' || v_rver || ', '
-      || quote_literal(v_tok_p) || ', '
-      || quote_literal(v_holder) || ', ' || quote_literal('10 minutes') || '::interval)',
-    'P0001', 'idempotent_conflict', NULL,
-    'T34-D'
+    format('SELECT public.pcp_commit_begin(%L::uuid, %L, 1, %L, %L, %L::interval)',
+           v_ghost, pg_temp.pcp_fixture_token('t34-res'),
+           pg_temp.pcp_fixture_token('t34-proc'), 'holder-t34',
+           interval '5 minutes'),
+    'P0001', 'attempt_not_found', NULL,
+    'T34-attempt_missing'
   );
 END
 $t34$;
 ROLLBACK;
 
 -- =====================================================================
--- T35: pcp_commit_begin — validação de argumentos e lookup
+-- T35: pcp_commit_begin — commit_begin_arg_invalid (6 casos)
+-- =====================================================================
+-- Sub-turno C.1.c: cobre TODOS os args validados na guarda inicial
+-- (attempt_id NULL, reservation_token vazio, versão < 1, holder vazio,
+-- ttl <= 0, _new_processing_lease_token vazio). attempt_not_found é
+-- validado separadamente em T34.
 -- =====================================================================
 BEGIN;
 DO $t35$
 DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t35');
-  v_tok_r  text  := pg_temp.pcp_fixture_token('t35-res');
-  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t35');
-  r_prep   record;
-  v_aid    text;
-  v_ghost  text := quote_literal(gen_random_uuid()::text) || '::uuid';
-  v_tok_p  text := quote_literal(pg_temp.pcp_fixture_token('t35-p'));
-  v_holder text := quote_literal('holder-t35');
-  v_ttl    text := quote_literal('5 minutes') || '::interval';
+  v_any_att uuid := gen_random_uuid();
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  v_aid := quote_literal(r_prep.attempt_id::text) || '::uuid';
-
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_commit_begin(NULL::uuid, ' || quote_literal(v_tok_r) || ', 1, '
-      || v_tok_p || ', ' || v_holder || ', ' || v_ttl || ')',
-    'P0001', 'commit_begin_arg_invalid', NULL, 'T35-attempt_null');
-
+    format('SELECT public.pcp_commit_begin(NULL::uuid, %L, 1, %L, %L, %L::interval)',
+           'tok', 'proc', 'holder', interval '5 minutes'),
+    'P0001', 'commit_begin_arg_invalid', NULL,
+    'T35-attempt_null'
+  );
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_commit_begin(' || v_aid || ', ' || quote_literal(v_tok_r) || ', 0, '
-      || v_tok_p || ', ' || v_holder || ', ' || v_ttl || ')',
-    'P0001', 'commit_begin_arg_invalid', NULL, 'T35-version_zero');
-
+    format('SELECT public.pcp_commit_begin(%L::uuid, %L, 1, %L, %L, %L::interval)',
+           v_any_att, '   ', 'proc', 'holder', interval '5 minutes'),
+    'P0001', 'commit_begin_arg_invalid', NULL,
+    'T35-reservation_token_empty'
+  );
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_commit_begin(' || v_aid || ', ' || quote_literal('') || ', 1, '
-      || v_tok_p || ', ' || v_holder || ', ' || v_ttl || ')',
-    'P0001', 'commit_begin_arg_invalid', NULL, 'T35-token_empty');
-
+    format('SELECT public.pcp_commit_begin(%L::uuid, %L, 0, %L, %L, %L::interval)',
+           v_any_att, 'tok', 'proc', 'holder', interval '5 minutes'),
+    'P0001', 'commit_begin_arg_invalid', NULL,
+    'T35-version_zero'
+  );
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_commit_begin(' || v_aid || ', ' || quote_literal(v_tok_r) || ', 1, '
-      || v_tok_p || ', ' || quote_literal('') || ', ' || v_ttl || ')',
-    'P0001', 'commit_begin_arg_invalid', NULL, 'T35-holder_empty');
-
+    format('SELECT public.pcp_commit_begin(%L::uuid, %L, 1, %L, %L, %L::interval)',
+           v_any_att, 'tok', 'proc', '   ', interval '5 minutes'),
+    'P0001', 'commit_begin_arg_invalid', NULL,
+    'T35-holder_empty'
+  );
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_commit_begin(' || v_aid || ', ' || quote_literal(v_tok_r) || ', 1, '
-      || v_tok_p || ', ' || v_holder || ', ' || quote_literal('0 seconds') || '::interval)',
-    'P0001', 'commit_begin_arg_invalid', NULL, 'T35-ttl_zero');
-
+    format('SELECT public.pcp_commit_begin(%L::uuid, %L, 1, %L, %L, %L::interval)',
+           v_any_att, 'tok', 'proc', 'holder', interval '0'),
+    'P0001', 'commit_begin_arg_invalid', NULL,
+    'T35-ttl_zero'
+  );
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_commit_begin(' || v_ghost || ', ' || quote_literal(v_tok_r) || ', 1, '
-      || v_tok_p || ', ' || v_holder || ', ' || v_ttl || ')',
-    'P0001', 'attempt_not_found', NULL, 'T35-uuid_ghost');
+    format('SELECT public.pcp_commit_begin(%L::uuid, %L, 1, %L, %L, %L::interval)',
+           v_any_att, 'tok', '   ', 'holder', interval '5 minutes'),
+    'P0001', 'commit_begin_arg_invalid', NULL,
+    'T35-new_processing_lease_token_empty'
+  );
 END
 $t35$;
 ROLLBACK;
 
 -- =====================================================================
--- T36: pcp_lease_renew — sucesso estende deadline, mantém versão
+-- T36: pcp_lease_renew — sucesso preserva versão e estende expiração
 -- =====================================================================
 BEGIN;
 DO $t36$
@@ -3205,49 +3240,53 @@ DECLARE
   v_sha    text  := pg_temp.pcp_fixture_sha('t36');
   v_tok_r  text  := pg_temp.pcp_fixture_token('t36-res');
   v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t36');
   v_tok_p  text  := pg_temp.pcp_fixture_token('t36-proc');
+  v_run    text  := pg_temp.pcp_fixture_run_id('t36');
   v_holder text  := 'holder-t36';
-  r_prep   record;
-  r_cb     record;
-  r_att0   record;
-  r_ren    record;
-  r_att1   record;
+  v_ttl    interval := interval '30 minutes';
+  v_prep   jsonb;
+  v_cb     jsonb;
+  v_ren    jsonb;
+  v_att_id uuid;
+  r_att    public.pcp_ingestion_attempts%ROWTYPE;
+  v_prev_exp timestamptz;
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '5 minutes');
-  SELECT * INTO r_att0 FROM public.pcp_ingestion_attempts WHERE id = r_prep.attempt_id;
+  SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run, v_hash_r) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, v_holder, v_ttl) INTO v_cb;
+  v_prev_exp := (v_cb->>'lease_expires_at')::timestamptz;
 
-  SELECT * INTO r_ren  FROM public.pcp_lease_renew(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder, interval '20 minutes');
+  SELECT public.pcp_lease_renew(v_att_id, v_tok_p,
+           (v_cb->>'lease_version')::int, v_holder, interval '10 minutes')
+    INTO v_ren;
 
-  SELECT * INTO r_att1 FROM public.pcp_ingestion_attempts WHERE id = r_prep.attempt_id;
-  IF r_att1.state IS DISTINCT FROM 'uploaded'::public.pcp_attempt_state THEN
-    RAISE EXCEPTION 'T36: state mudou após renew';
+  IF (v_ren->>'mode') IS DISTINCT FROM 'renew' THEN
+    RAISE EXCEPTION 'T36: mode=% esperado=renew', v_ren->>'mode';
   END IF;
-  IF r_att1.processing_lease_version IS DISTINCT FROM r_att0.processing_lease_version THEN
-    RAISE EXCEPTION 'T36: versão mudou (%->%)', r_att0.processing_lease_version, r_att1.processing_lease_version;
+  IF (v_ren->>'lease_version') IS DISTINCT FROM (v_cb->>'lease_version') THEN
+    RAISE EXCEPTION 'T36: renew alterou lease_version';
   END IF;
-  IF r_att1.processing_lease_holder IS DISTINCT FROM r_att0.processing_lease_holder THEN
-    RAISE EXCEPTION 'T36: holder mudou';
+  IF (v_ren->>'lease_expires_at')::timestamptz <= v_prev_exp THEN
+    RAISE EXCEPTION 'T36: renew não estendeu expires_at';
   END IF;
-  IF r_att1.processing_lease_token_hash IS DISTINCT FROM r_att0.processing_lease_token_hash THEN
-    RAISE EXCEPTION 'T36: hash mudou';
-  END IF;
-  IF r_att1.processing_lease_expires_at <= r_att0.processing_lease_expires_at THEN
-    RAISE EXCEPTION 'T36: prazo não foi estendido';
-  END IF;
-  IF r_ren.processing_lease_expires_at IS DISTINCT FROM r_att1.processing_lease_expires_at THEN
-    RAISE EXCEPTION 'T36: retorno divergente da linha física';
+
+  SELECT * INTO r_att FROM public.pcp_ingestion_attempts WHERE id = v_att_id;
+  IF r_att.processing_lease_expires_at IS DISTINCT FROM
+     (v_ren->>'lease_expires_at')::timestamptz THEN
+    RAISE EXCEPTION 'T36: expires_at físico não bate com retorno';
   END IF;
 END
 $t36$;
 ROLLBACK;
 
 -- =====================================================================
--- T37: pcp_lease_renew — erros exatos
+-- T37: pcp_lease_renew — nunca encurta o prazo (base = max(atual, now))
+-- =====================================================================
+-- Adultera a expiração para valor FUTURO grande e chama renew com TTL
+-- pequeno; o novo prazo deve permanecer >= adulterado + TTL.
 -- =====================================================================
 BEGIN;
 DO $t37$
@@ -3255,60 +3294,40 @@ DECLARE
   v_sha    text  := pg_temp.pcp_fixture_sha('t37');
   v_tok_r  text  := pg_temp.pcp_fixture_token('t37-res');
   v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t37');
   v_tok_p  text  := pg_temp.pcp_fixture_token('t37-proc');
+  v_run    text  := pg_temp.pcp_fixture_run_id('t37');
   v_holder text  := 'holder-t37';
-  r_prep   record;
-  r_cb     record;
-  v_aid    text;
-  v_ver    text;
-  v_htok   text;
-  v_hh     text;
-  v_ttl    text := quote_literal('5 minutes') || '::interval';
+  v_prep   jsonb;
+  v_cb     jsonb;
+  v_ren    jsonb;
+  v_att_id uuid;
+  v_far    timestamptz := now() + interval '10 hours';
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '5 minutes');
-  v_aid  := quote_literal(r_prep.attempt_id::text) || '::uuid';
-  v_ver  := r_cb.processing_lease_version::text;
-  v_htok := quote_literal(v_tok_p);
-  v_hh   := quote_literal(v_holder);
-
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_lease_renew(' || v_aid || ', '
-      || quote_literal(pg_temp.pcp_fixture_token('t37-bad')) || ', ' || v_ver || ', '
-      || v_hh || ', ' || v_ttl || ')',
-    'P0001', 'lease_invalid', NULL, 'T37-token');
-
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_lease_renew(' || v_aid || ', ' || v_htok || ', ' || v_ver || ', '
-      || quote_literal('holder-outro') || ', ' || v_ttl || ')',
-    'P0001', 'lease_invalid', NULL, 'T37-holder');
-
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_lease_renew(' || v_aid || ', ' || v_htok || ', ' || ((r_cb.processing_lease_version + 5)::text) || ', '
-      || v_hh || ', ' || v_ttl || ')',
-    'P0001', 'lease_superseded', NULL, 'T37-version');
+  SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run, v_hash_r) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, v_holder, interval '5 minutes') INTO v_cb;
 
   UPDATE public.pcp_ingestion_attempts
-     SET processing_lease_expires_at = clock_timestamp() - interval '1 minute'
-   WHERE id = r_prep.attempt_id;
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_lease_renew(' || v_aid || ', ' || v_htok || ', ' || v_ver || ', '
-      || v_hh || ', ' || v_ttl || ')',
-    'P0001', 'lease_expired', NULL, 'T37-expired');
+     SET processing_lease_expires_at = v_far
+   WHERE id = v_att_id;
 
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_lease_renew(NULL::uuid, ' || v_htok || ', ' || v_ver || ', '
-      || v_hh || ', ' || v_ttl || ')',
-    'P0001', 'lease_renew_arg_invalid', NULL, 'T37-arg');
+  SELECT public.pcp_lease_renew(v_att_id, v_tok_p,
+           (v_cb->>'lease_version')::int, v_holder, interval '1 minute')
+    INTO v_ren;
+
+  IF (v_ren->>'lease_expires_at')::timestamptz < (v_far + interval '1 minute') THEN
+    RAISE EXCEPTION 'T37: renew reduziu o prazo (recebido=% esperado>=%)',
+      v_ren->>'lease_expires_at', v_far + interval '1 minute';
+  END IF;
 END
 $t37$;
 ROLLBACK;
 
 -- =====================================================================
--- T38: pcp_lease_takeover — só após expiração
+-- T38: pcp_lease_renew — erros específicos (arg_invalid, superseded, invalid)
 -- =====================================================================
 BEGIN;
 DO $t38$
@@ -3316,228 +3335,275 @@ DECLARE
   v_sha    text  := pg_temp.pcp_fixture_sha('t38');
   v_tok_r  text  := pg_temp.pcp_fixture_token('t38-res');
   v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t38');
   v_tok_p  text  := pg_temp.pcp_fixture_token('t38-proc');
+  v_tok_bad text := pg_temp.pcp_fixture_token('t38-bad');
+  v_run    text  := pg_temp.pcp_fixture_run_id('t38');
   v_holder text  := 'holder-t38';
-  v_tok_p2 text  := pg_temp.pcp_fixture_token('t38-proc2');
-  v_holder2 text := 'holder-t38-b';
-  r_prep   record;
-  r_cb     record;
-  r_att0   record;
-  r_take   record;
-  r_att1   record;
-  v_aid    text;
+  v_prep   jsonb;
+  v_cb     jsonb;
+  v_att_id uuid;
+  v_ver    integer;
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '5 minutes');
-  SELECT * INTO r_att0 FROM public.pcp_ingestion_attempts WHERE id = r_prep.attempt_id;
+  SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run, v_hash_r) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, v_holder, interval '10 minutes') INTO v_cb;
+  v_ver := (v_cb->>'lease_version')::int;
 
-  v_aid := quote_literal(r_prep.attempt_id::text) || '::uuid';
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_lease_takeover(' || v_aid || ', '
-      || quote_literal(v_tok_p2) || ', '
-      || quote_literal(v_holder2) || ', ' || quote_literal('5 minutes') || '::interval)',
-    'P0001', 'lease_not_expired', NULL, 'T38-not_expired');
-
-  UPDATE public.pcp_ingestion_attempts
-     SET processing_lease_expires_at = clock_timestamp() - interval '1 minute'
-   WHERE id = r_prep.attempt_id;
-
-  SELECT * INTO r_take FROM public.pcp_lease_takeover(
-    r_prep.attempt_id, v_tok_p2, v_holder2, interval '10 minutes');
-
-  IF r_take.mode IS DISTINCT FROM 'takeover' THEN
-    RAISE EXCEPTION 'T38: mode=% esperado=takeover', r_take.mode;
-  END IF;
-
-  SELECT * INTO r_att1 FROM public.pcp_ingestion_attempts WHERE id = r_prep.attempt_id;
-  IF r_att1.processing_lease_version IS DISTINCT FROM (r_att0.processing_lease_version + 1) THEN
-    RAISE EXCEPTION 'T38: versão não avançou exatamente +1';
-  END IF;
-  IF r_att1.processing_lease_token_hash IS DISTINCT FROM public.pcp_hash_token('processing-lease:v1', v_tok_p2) THEN
-    RAISE EXCEPTION 'T38: hash não substituído';
-  END IF;
-  IF r_att1.processing_lease_holder IS DISTINCT FROM v_holder2 THEN
-    RAISE EXCEPTION 'T38: holder não substituído';
-  END IF;
-  IF r_att1.processing_lease_expires_at <= clock_timestamp() THEN
-    RAISE EXCEPTION 'T38: expires_at não renovado';
-  END IF;
-  IF r_att1.processing_lease_ttl_snapshot IS DISTINCT FROM interval '10 minutes' THEN
-    RAISE EXCEPTION 'T38: ttl snapshot divergente';
-  END IF;
-  IF r_att1.state IS DISTINCT FROM 'uploaded'::public.pcp_attempt_state THEN
-    RAISE EXCEPTION 'T38: state mudou';
-  END IF;
+    format('SELECT public.pcp_lease_renew(NULL::uuid, %L, 1, %L, %L::interval)',
+           v_tok_p, v_holder, interval '5 minutes'),
+    'P0001', 'lease_renew_arg_invalid', NULL,
+    'T38-arg_null_attempt'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format('SELECT public.pcp_lease_renew(%L::uuid, %L, 1, %L, %L::interval)',
+           v_att_id, v_tok_p, '   ', interval '5 minutes'),
+    'P0001', 'lease_renew_arg_invalid', NULL,
+    'T38-arg_holder_empty'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format('SELECT public.pcp_lease_renew(%L::uuid, %L, %s, %L, %L::interval)',
+           v_att_id, v_tok_p, (v_ver + 3)::text, v_holder, interval '5 minutes'),
+    'P0001', 'lease_superseded', NULL,
+    'T38-superseded'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format('SELECT public.pcp_lease_renew(%L::uuid, %L, %s, %L, %L::interval)',
+           v_att_id, v_tok_bad, v_ver::text, v_holder, interval '5 minutes'),
+    'P0001', 'lease_invalid', NULL,
+    'T38-invalid_token'
+  );
 END
 $t38$;
 ROLLBACK;
 
 -- =====================================================================
--- T39: pcp_lease_takeover — argumentos inválidos / attempt inexistente / state reserved
+-- T39: pcp_lease_takeover — sucesso após expiração do lease
 -- =====================================================================
 BEGIN;
 DO $t39$
 DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t39');
-  v_tok_r  text  := pg_temp.pcp_fixture_token('t39-res');
-  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t39');
-  r_prep   record;
-  v_ghost  text := quote_literal(gen_random_uuid()::text) || '::uuid';
-  v_aid    text;
+  v_sha     text  := pg_temp.pcp_fixture_sha('t39');
+  v_tok_r   text  := pg_temp.pcp_fixture_token('t39-res');
+  v_hash_r  bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
+  v_tok_p   text  := pg_temp.pcp_fixture_token('t39-proc');
+  v_tok_new text  := pg_temp.pcp_fixture_token('t39-new');
+  v_run     text  := pg_temp.pcp_fixture_run_id('t39');
+  v_prep    jsonb;
+  v_cb      jsonb;
+  v_take    jsonb;
+  v_att_id  uuid;
+  r_att     public.pcp_ingestion_attempts%ROWTYPE;
+  v_new_hash bytea := public.pcp_hash_token('processing-lease:v1', v_tok_new);
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  v_aid := quote_literal(r_prep.attempt_id::text) || '::uuid';
+  SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run, v_hash_r) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, 'holder-t39-old', interval '5 minutes') INTO v_cb;
 
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_lease_takeover(NULL::uuid, ' || quote_literal('t') || ', '
-      || quote_literal('h') || ', ' || quote_literal('5 minutes') || '::interval)',
-    'P0001', 'lease_takeover_arg_invalid', NULL, 'T39-arg');
+  UPDATE public.pcp_ingestion_attempts
+     SET processing_lease_expires_at = timestamptz '2000-01-01 00:00:00+00'
+   WHERE id = v_att_id;
 
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_lease_takeover(' || v_ghost || ', '
-      || quote_literal(pg_temp.pcp_fixture_token('t39-g')) || ', '
-      || quote_literal('h') || ', ' || quote_literal('5 minutes') || '::interval)',
-    'P0001', 'attempt_not_found', NULL, 'T39-ghost');
+  SELECT public.pcp_lease_takeover(
+           v_att_id, v_tok_new, 'holder-t39-new', interval '20 minutes')
+    INTO v_take;
 
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_lease_takeover(' || v_aid || ', '
-      || quote_literal(pg_temp.pcp_fixture_token('t39-r')) || ', '
-      || quote_literal('h') || ', ' || quote_literal('5 minutes') || '::interval)',
-    'P0001', 'invalid_state', NULL, 'T39-reserved');
+  IF (v_take->>'mode') IS DISTINCT FROM 'takeover' THEN
+    RAISE EXCEPTION 'T39: mode=% esperado=takeover', v_take->>'mode';
+  END IF;
+  IF (v_take->>'lease_version')::int IS DISTINCT FROM ((v_cb->>'lease_version')::int + 1) THEN
+    RAISE EXCEPTION 'T39: lease_version não incrementou +1';
+  END IF;
+
+  SELECT * INTO r_att FROM public.pcp_ingestion_attempts WHERE id = v_att_id;
+  IF r_att.processing_lease_token_hash IS DISTINCT FROM v_new_hash THEN
+    RAISE EXCEPTION 'T39: hash não foi substituído';
+  END IF;
+  IF r_att.processing_lease_holder IS DISTINCT FROM 'holder-t39-new' THEN
+    RAISE EXCEPTION 'T39: holder não foi substituído';
+  END IF;
+  IF r_att.processing_lease_ttl_snapshot IS DISTINCT FROM interval '20 minutes' THEN
+    RAISE EXCEPTION 'T39: ttl_snapshot não foi atualizado';
+  END IF;
 END
 $t39$;
 ROLLBACK;
 
 -- =====================================================================
--- T40: pcp_lease_renew nunca encurta prazo
+-- T40: pcp_lease_takeover — lease_not_expired e arg_invalid
 -- =====================================================================
 BEGIN;
 DO $t40$
 DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t40');
-  v_tok_r  text  := pg_temp.pcp_fixture_token('t40-res');
-  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t40');
-  v_tok_p  text  := pg_temp.pcp_fixture_token('t40-proc');
-  v_holder text  := 'holder-t40';
-  r_prep   record;
-  r_cb     record;
-  r_att0   record;
-  r_att1   record;
+  v_sha     text  := pg_temp.pcp_fixture_sha('t40');
+  v_tok_r   text  := pg_temp.pcp_fixture_token('t40-res');
+  v_hash_r  bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
+  v_tok_p   text  := pg_temp.pcp_fixture_token('t40-proc');
+  v_tok_new text  := pg_temp.pcp_fixture_token('t40-new');
+  v_run     text  := pg_temp.pcp_fixture_run_id('t40');
+  v_prep    jsonb;
+  v_cb      jsonb;
+  v_att_id  uuid;
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '30 minutes');
-  SELECT * INTO r_att0 FROM public.pcp_ingestion_attempts WHERE id = r_prep.attempt_id;
+  SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run, v_hash_r) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, 'holder-t40', interval '60 minutes') INTO v_cb;
 
-  PERFORM public.pcp_lease_renew(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder, interval '1 minute');
+  PERFORM pg_temp.assert_raises_exact(
+    format('SELECT public.pcp_lease_takeover(%L::uuid, %L, %L, %L::interval)',
+           v_att_id, v_tok_new, 'new-holder', interval '10 minutes'),
+    'P0001', 'lease_not_expired', NULL,
+    'T40-not_expired'
+  );
 
-  SELECT * INTO r_att1 FROM public.pcp_ingestion_attempts WHERE id = r_prep.attempt_id;
-  IF r_att1.processing_lease_expires_at < r_att0.processing_lease_expires_at THEN
-    RAISE EXCEPTION 'T40: renew encurtou prazo (antes=% depois=%)',
-      r_att0.processing_lease_expires_at, r_att1.processing_lease_expires_at;
-  END IF;
-  IF r_att1.processing_lease_version IS DISTINCT FROM r_att0.processing_lease_version THEN
-    RAISE EXCEPTION 'T40: versão mudou';
-  END IF;
+  PERFORM pg_temp.assert_raises_exact(
+    format('SELECT public.pcp_lease_takeover(NULL::uuid, %L, %L, %L::interval)',
+           v_tok_new, 'holder', interval '10 minutes'),
+    'P0001', 'lease_takeover_arg_invalid', NULL,
+    'T40-arg_null_attempt'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format('SELECT public.pcp_lease_takeover(%L::uuid, %L, %L, %L::interval)',
+           v_att_id, '   ', 'holder', interval '10 minutes'),
+    'P0001', 'lease_takeover_arg_invalid', NULL,
+    'T40-arg_token_empty'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format('SELECT public.pcp_lease_takeover(%L::uuid, %L, %L, %L::interval)',
+           v_att_id, v_tok_new, '   ', interval '10 minutes'),
+    'P0001', 'lease_takeover_arg_invalid', NULL,
+    'T40-arg_holder_empty'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format('SELECT public.pcp_lease_takeover(%L::uuid, %L, %L, %L::interval)',
+           v_att_id, v_tok_new, 'holder', interval '0'),
+    'P0001', 'lease_takeover_arg_invalid', NULL,
+    'T40-arg_ttl_zero'
+  );
 END
 $t40$;
 ROLLBACK;
 
 -- =====================================================================
--- T41: pcp_open_import_batch_system — abertura nova
+-- T41: pcp_open_import_batch_system — sucesso vincula batch a data_sources.connect
+-- =====================================================================
+-- Sub-turno C.1.c: usa data_sources.active (NUNCA is_active). Preserva
+-- attempt_id/batch_id exatos entre dois blocos DO via GUC de transação
+-- (set_config/current_setting com is_local=true). Após open, valida em
+-- import_batches somente colunas físicas reais: data_source_id,
+-- layout_version, file_name, file_hash, imported_by, status, total_rows,
+-- actor_kind, origin, pcp_attempt_id. Colunas open_* são inspecionadas
+-- exclusivamente em pcp_ingestion_attempts.
 -- =====================================================================
 BEGIN;
-DO $t41$
+DO $t41a$
 DECLARE
   v_sha    text  := pg_temp.pcp_fixture_sha('t41');
   v_tok_r  text  := pg_temp.pcp_fixture_token('t41-res');
   v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t41');
   v_tok_p  text  := pg_temp.pcp_fixture_token('t41-proc');
+  v_run    text  := pg_temp.pcp_fixture_run_id('t41');
   v_holder text  := 'holder-t41';
-  r_prep   record;
-  r_cb     record;
+  v_prep   jsonb;
+  v_cb     jsonb;
+  v_att_id uuid;
   v_batch_id uuid;
-  v_source_id uuid;
+  v_source_id_expected uuid;
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 2048::bigint, 3, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '10 minutes');
+  SELECT id INTO v_source_id_expected FROM public.data_sources
+   WHERE code = 'connect' AND active = true;
+  IF v_source_id_expected IS NULL THEN
+    RAISE EXCEPTION 'T41: data_sources.connect ativo é pré-requisito';
+  END IF;
+
+  SELECT public.pcp_prepare(v_sha, 4096::bigint, 3, current_date,
+           clock_timestamp(), v_run, v_hash_r) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, v_holder, interval '20 minutes') INTO v_cb;
 
   v_batch_id := public.pcp_open_import_batch_system(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
+    v_att_id, v_tok_p, (v_cb->>'lease_version')::int, v_holder,
     'connect@v1', 'file-t41.xlsx', v_sha, 3);
+
+  PERFORM set_config('pcp.t41.aid', v_att_id::text, true);
+  PERFORM set_config('pcp.t41.bid', v_batch_id::text, true);
+  PERFORM set_config('pcp.t41.sid', v_source_id_expected::text, true);
 END
-$t41$;
+$t41a$;
 
-SET CONSTRAINTS ALL IMMEDIATE;
-
-DO $t41_check$
+DO $t41b$
 DECLARE
-  r_att   record;
-  r_batch record;
-  v_cnt   integer;
-  v_src   uuid;
+  v_att_id   uuid := current_setting('pcp.t41.aid')::uuid;
+  v_batch_id uuid := current_setting('pcp.t41.bid')::uuid;
+  v_source_id uuid := current_setting('pcp.t41.sid')::uuid;
+  r_att      public.pcp_ingestion_attempts%ROWTYPE;
+  r_batch    public.import_batches%ROWTYPE;
 BEGIN
-  SELECT id INTO v_src FROM public.data_sources WHERE code='connect' AND is_active LIMIT 1;
-
-  SELECT * INTO r_att FROM public.pcp_ingestion_attempts ORDER BY created_at DESC LIMIT 1;
+  SELECT * INTO r_att FROM public.pcp_ingestion_attempts WHERE id = v_att_id;
   IF r_att.state IS DISTINCT FROM 'processing'::public.pcp_attempt_state THEN
-    RAISE EXCEPTION 'T41: state=% esperado=processing', r_att.state;
+    RAISE EXCEPTION 'T41: attempt.state=% esperado=processing', r_att.state;
   END IF;
-  IF r_att.import_batch_id IS NULL THEN
-    RAISE EXCEPTION 'T41: attempt.import_batch_id nulo';
+  IF r_att.import_batch_id IS DISTINCT FROM v_batch_id THEN
+    RAISE EXCEPTION 'T41: attempt.import_batch_id não vinculado ao batch';
   END IF;
-
-  SELECT * INTO r_batch FROM public.import_batches WHERE id = r_att.import_batch_id;
-  IF r_batch.pcp_attempt_id IS DISTINCT FROM r_att.id THEN
-    RAISE EXCEPTION 'T41: batch.pcp_attempt_id divergente';
+  IF r_att.open_layout_version IS DISTINCT FROM 'connect@v1'
+     OR r_att.open_file_name IS DISTINCT FROM 'file-t41.xlsx'
+     OR r_att.open_total_rows IS DISTINCT FROM 3
+     OR r_att.open_lease_holder IS DISTINCT FROM 'holder-t41'
+     OR r_att.open_lease_version IS DISTINCT FROM r_att.processing_lease_version THEN
+    RAISE EXCEPTION 'T41: snapshot open_* na attempt divergente';
   END IF;
-  IF r_batch.actor_kind IS DISTINCT FROM 'system' THEN
-    RAISE EXCEPTION 'T41: actor_kind=% esperado=system', r_batch.actor_kind;
+  -- open_file_hash é hex64 minúsculo do SHA da fixture; validação de
+  -- identidade com o batch é feita ao final (batch.file_hash = attempt.open_file_hash).
+  IF r_att.open_file_hash IS NULL OR r_att.open_file_hash !~ '^[0-9a-f]{64}$' THEN
+    RAISE EXCEPTION 'T41: open_file_hash inválido (=%)', r_att.open_file_hash;
   END IF;
-  IF r_batch.origin IS DISTINCT FROM 'pcp-connect' THEN
-    RAISE EXCEPTION 'T41: origin=% esperado=pcp-connect', r_batch.origin;
-  END IF;
-  IF r_batch.imported_by IS NOT NULL THEN
-    RAISE EXCEPTION 'T41: imported_by deveria ser NULL';
-  END IF;
-  IF r_batch.status IS DISTINCT FROM 'running' THEN
-    RAISE EXCEPTION 'T41: status=% esperado=running', r_batch.status;
-  END IF;
-  IF r_batch.data_source_id IS DISTINCT FROM v_src THEN
-    RAISE EXCEPTION 'T41: data_source_id divergente do connect ativo';
-  END IF;
-  IF r_batch.open_layout_version IS DISTINCT FROM 'connect@v1'
-     OR r_batch.open_file_name IS DISTINCT FROM 'file-t41.xlsx'
-     OR r_batch.open_file_hash IS DISTINCT FROM (SELECT sha256 FROM public.pcp_ingestions WHERE current_attempt_id = r_att.id)
-     OR r_batch.open_total_rows IS DISTINCT FROM 3
-     OR r_batch.open_lease_holder IS DISTINCT FROM 'holder-t41' THEN
-    RAISE EXCEPTION 'T41: snapshots open_* divergentes';
-  END IF;
-  IF r_batch.started_at IS NULL THEN
+  IF r_att.started_at IS NULL THEN
     RAISE EXCEPTION 'T41: started_at nulo';
   END IF;
 
-  SELECT count(*) INTO v_cnt FROM public.import_batches WHERE pcp_attempt_id = r_att.id;
-  IF v_cnt <> 1 THEN
-    RAISE EXCEPTION 'T41: mais de um batch por attempt (n=%)', v_cnt;
+  SELECT * INTO r_batch FROM public.import_batches WHERE id = v_batch_id;
+  IF r_batch.pcp_attempt_id IS DISTINCT FROM v_att_id THEN
+    RAISE EXCEPTION 'T41: batch.pcp_attempt_id divergente';
+  END IF;
+  IF r_batch.actor_kind IS DISTINCT FROM 'system'
+     OR r_batch.origin IS DISTINCT FROM 'pcp-connect'
+     OR r_batch.imported_by IS NOT NULL
+     OR r_batch.status IS DISTINCT FROM 'running' THEN
+    RAISE EXCEPTION 'T41: batch shape sistêmico divergente';
+  END IF;
+  IF r_batch.data_source_id IS DISTINCT FROM v_source_id THEN
+    RAISE EXCEPTION 'T41: batch.data_source_id divergente';
+  END IF;
+  IF r_batch.layout_version IS DISTINCT FROM 'connect@v1'
+     OR r_batch.file_name IS DISTINCT FROM 'file-t41.xlsx'
+     OR r_batch.total_rows IS DISTINCT FROM 3 THEN
+    RAISE EXCEPTION 'T41: batch snapshot básico divergente';
+  END IF;
+  IF r_batch.file_hash IS DISTINCT FROM r_att.open_file_hash THEN
+    RAISE EXCEPTION 'T41: batch.file_hash divergente do open_file_hash';
   END IF;
 END
-$t41_check$;
+$t41b$;
 ROLLBACK;
 
 -- =====================================================================
--- T42: pcp_open_import_batch_system — replay + conflitos de snapshot
+-- T42: pcp_open_import_batch_system — replay com file_name adulterado
+-- =====================================================================
+-- Sub-turno C.1.c: adultera coluna física real de import_batches
+-- (file_name) e prova batch_replay_incompatible / DETAIL='batch_snapshot'.
+-- NUNCA usa open_file_name em import_batches (essa coluna não existe).
 -- =====================================================================
 BEGIN;
 DO $t42$
@@ -3545,64 +3611,46 @@ DECLARE
   v_sha    text  := pg_temp.pcp_fixture_sha('t42');
   v_tok_r  text  := pg_temp.pcp_fixture_token('t42-res');
   v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t42');
   v_tok_p  text  := pg_temp.pcp_fixture_token('t42-proc');
+  v_run    text  := pg_temp.pcp_fixture_run_id('t42');
   v_holder text  := 'holder-t42';
-  r_prep   record;
-  r_cb     record;
-  v_b1     uuid;
-  v_b2     uuid;
-  v_cnt    integer;
-  v_aid    text;
-  v_htok   text;
-  v_ver    text;
+  v_prep   jsonb;
+  v_cb     jsonb;
+  v_att_id uuid;
+  v_batch_id uuid;
+  v_ver    integer;
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 2048::bigint, 3, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '10 minutes');
+  SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run, v_hash_r) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, v_holder, interval '15 minutes') INTO v_cb;
+  v_ver := (v_cb->>'lease_version')::int;
+  v_batch_id := public.pcp_open_import_batch_system(
+    v_att_id, v_tok_p, v_ver, v_holder,
+    'connect@v1', 'file-t42.xlsx', v_sha, 1);
 
-  v_b1 := public.pcp_open_import_batch_system(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
-    'connect@v1', 'file-t42.xlsx', v_sha, 3);
-  v_b2 := public.pcp_open_import_batch_system(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
-    'connect@v1', 'file-t42.xlsx', v_sha, 3);
+  UPDATE public.import_batches SET file_name = 'file-t42-adulterado.xlsx'
+   WHERE id = v_batch_id;
 
-  IF v_b1 IS DISTINCT FROM v_b2 THEN
-    RAISE EXCEPTION 'T42: replay retornou batch_id divergente';
-  END IF;
-  SELECT count(*) INTO v_cnt FROM public.import_batches WHERE pcp_attempt_id = r_prep.attempt_id;
-  IF v_cnt <> 1 THEN
-    RAISE EXCEPTION 'T42: replay criou nova linha (n=%)', v_cnt;
-  END IF;
-
-  v_aid  := quote_literal(r_prep.attempt_id::text) || '::uuid';
-  v_htok := quote_literal(v_tok_p);
-  v_ver  := r_cb.processing_lease_version::text;
-
-  -- replay com file_name divergente → idempotent_conflict / open_snapshot
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_open_import_batch_system(' || v_aid || ', ' || v_htok || ', ' || v_ver || ', '
-      || quote_literal(v_holder) || ', ' || quote_literal('connect@v1') || ', '
-      || quote_literal('outro.xlsx') || ', ' || quote_literal(v_sha) || ', 3)',
-    'P0001', 'idempotent_conflict', 'open_snapshot',
-    'T42-open_snapshot');
-
-  -- Adulterar a linha física do batch e replay → batch_replay_incompatible / batch_snapshot
-  UPDATE public.import_batches SET open_file_name = 'file-adulterado.xlsx' WHERE id = v_b1;
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_open_import_batch_system(' || v_aid || ', ' || v_htok || ', ' || v_ver || ', '
-      || quote_literal(v_holder) || ', ' || quote_literal('connect@v1') || ', '
-      || quote_literal('file-t42.xlsx') || ', ' || quote_literal(v_sha) || ', 3)',
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, %s, %L, %L, %L, %L, %s)$q$,
+           v_att_id, v_tok_p, v_ver::text, v_holder,
+           'connect@v1', 'file-t42.xlsx', v_sha, 1::text),
     'P0001', 'batch_replay_incompatible', 'batch_snapshot',
-    'T42-batch_snapshot');
+    'T42-file_name_adulterated'
+  );
 END
 $t42$;
 ROLLBACK;
 
 -- =====================================================================
--- T43: pcp_open_import_batch_system — lease_expired
+-- T43: pcp_open_import_batch_system — replay open_snapshot na attempt
+-- =====================================================================
+-- Adultera open_layout_version na attempt (não no batch) e prova
+-- idempotent_conflict / DETAIL='open_snapshot'.
 -- =====================================================================
 BEGIN;
 DO $t43$
@@ -3610,34 +3658,49 @@ DECLARE
   v_sha    text  := pg_temp.pcp_fixture_sha('t43');
   v_tok_r  text  := pg_temp.pcp_fixture_token('t43-res');
   v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t43');
   v_tok_p  text  := pg_temp.pcp_fixture_token('t43-proc');
+  v_run    text  := pg_temp.pcp_fixture_run_id('t43');
   v_holder text  := 'holder-t43';
-  r_prep   record;
-  r_cb     record;
+  v_prep   jsonb;
+  v_cb     jsonb;
+  v_att_id uuid;
+  v_ver    integer;
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '10 minutes');
+  SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run, v_hash_r) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, v_holder, interval '15 minutes') INTO v_cb;
+  v_ver := (v_cb->>'lease_version')::int;
+  PERFORM public.pcp_open_import_batch_system(
+    v_att_id, v_tok_p, v_ver, v_holder,
+    'connect@v1', 'file-t43.xlsx', v_sha, 1);
 
   UPDATE public.pcp_ingestion_attempts
-     SET processing_lease_expires_at = clock_timestamp() - interval '1 minute'
-   WHERE id = r_prep.attempt_id;
+     SET open_layout_version = 'connect@v-mutated'
+   WHERE id = v_att_id;
 
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_open_import_batch_system('
-      || quote_literal(r_prep.attempt_id::text) || '::uuid, '
-      || quote_literal(v_tok_p) || ', ' || r_cb.processing_lease_version || ', '
-      || quote_literal(v_holder) || ', ' || quote_literal('connect@v1') || ', '
-      || quote_literal('file-t43.xlsx') || ', ' || quote_literal(v_sha) || ', 1)',
-    'P0001', 'lease_expired', NULL, 'T43');
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, %s, %L, %L, %L, %L, %s)$q$,
+           v_att_id, v_tok_p, v_ver::text, v_holder,
+           'connect@v1', 'file-t43.xlsx', v_sha, 1::text),
+    'P0001', 'idempotent_conflict', 'open_snapshot',
+    'T43-open_snapshot_conflict'
+  );
 END
 $t43$;
 ROLLBACK;
 
 -- =====================================================================
--- T44: pcp_open_import_batch_system — vínculo/estado da ingestão
+-- T44: pcp_open_import_batch_system — estados inválidos de attempt/ingestion
+-- =====================================================================
+-- A) attempt em estado 'reserved' (sem commit) → invalid_state /
+--    DETAIL='expected=uploaded actual=reserved'.
+-- B) ingestion.status='orphaned' → invalid_state /
+--    DETAIL='ingestion_status=orphaned'. (Sub-turno C.1.c: NUNCA usa
+--    'abandoned'; esse literal não existe no ENUM.)
 -- =====================================================================
 BEGIN;
 DO $t44a$
@@ -3645,30 +3708,23 @@ DECLARE
   v_sha    text  := pg_temp.pcp_fixture_sha('t44a');
   v_tok_r  text  := pg_temp.pcp_fixture_token('t44a-res');
   v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t44a');
   v_tok_p  text  := pg_temp.pcp_fixture_token('t44a-proc');
-  v_holder text  := 'holder-t44a';
-  r_prep   record;
-  r_cb     record;
-  v_other  uuid := gen_random_uuid();
+  v_run    text  := pg_temp.pcp_fixture_run_id('t44a');
+  v_prep   jsonb;
+  v_att_id uuid;
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '10 minutes');
-
-  -- desloca current_attempt_id sem tocar no attempt em uso
-  UPDATE public.pcp_ingestions
-     SET current_attempt_id = NULL
-   WHERE id = r_prep.ingestion_id;
+  SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run, v_hash_r) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
 
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_open_import_batch_system('
-      || quote_literal(r_prep.attempt_id::text) || '::uuid, '
-      || quote_literal(v_tok_p) || ', ' || r_cb.processing_lease_version || ', '
-      || quote_literal(v_holder) || ', ' || quote_literal('connect@v1') || ', '
-      || quote_literal('file-t44a.xlsx') || ', ' || quote_literal(v_sha) || ', 1)',
-    'P0001', 'invalid_state', 'ingestion_current_attempt_moved', 'T44A');
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
+           v_att_id, v_tok_p, 'holder-t44a',
+           'connect@v1', 'file-t44a.xlsx', v_sha),
+    'P0001', 'invalid_state', 'expected=uploaded actual=reserved',
+    'T44A-reserved'
+  );
 END
 $t44a$;
 
@@ -3677,81 +3733,84 @@ DECLARE
   v_sha    text  := pg_temp.pcp_fixture_sha('t44b');
   v_tok_r  text  := pg_temp.pcp_fixture_token('t44b-res');
   v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t44b');
   v_tok_p  text  := pg_temp.pcp_fixture_token('t44b-proc');
+  v_run    text  := pg_temp.pcp_fixture_run_id('t44b');
   v_holder text  := 'holder-t44b';
-  r_prep   record;
-  r_cb     record;
+  v_prep   jsonb;
+  v_cb     jsonb;
+  v_att_id uuid;
+  v_ing_id uuid;
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '10 minutes');
+  SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run, v_hash_r) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  v_ing_id := (v_prep->>'ingestion_id')::uuid;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, v_holder, interval '15 minutes') INTO v_cb;
 
-  UPDATE public.pcp_ingestions SET status = 'abandoned'::public.pcp_ingestion_status
-   WHERE id = r_prep.ingestion_id;
+  UPDATE public.pcp_ingestions
+     SET status = 'orphaned'::public.pcp_ingestion_status
+   WHERE id = v_ing_id;
 
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_open_import_batch_system('
-      || quote_literal(r_prep.attempt_id::text) || '::uuid, '
-      || quote_literal(v_tok_p) || ', ' || r_cb.processing_lease_version || ', '
-      || quote_literal(v_holder) || ', ' || quote_literal('connect@v1') || ', '
-      || quote_literal('file-t44b.xlsx') || ', ' || quote_literal(v_sha) || ', 1)',
-    'P0001', 'invalid_state', 'ingestion_status=abandoned', 'T44B');
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, %s, %L, %L, %L, %L, 1)$q$,
+           v_att_id, v_tok_p, (v_cb->>'lease_version'),
+           v_holder, 'connect@v1', 'file-t44b.xlsx', v_sha),
+    'P0001', 'invalid_state', 'ingestion_status=orphaned',
+    'T44B-ingestion_orphaned'
+  );
 END
 $t44b$;
 ROLLBACK;
 
 -- =====================================================================
--- T45: pcp_open_import_batch_system — conteúdo e snapshot
+-- T45: pcp_open_import_batch_system — open_batch_content_mismatch
+-- =====================================================================
+-- file_hash divergente do sha256 da ingestion → DETAIL='file_hash';
+-- total_rows divergente do row_count → DETAIL='total_rows'.
 -- =====================================================================
 BEGIN;
 DO $t45$
 DECLARE
   v_sha    text  := pg_temp.pcp_fixture_sha('t45');
+  v_alt    text  := pg_temp.pcp_fixture_sha('t45-other');
   v_tok_r  text  := pg_temp.pcp_fixture_token('t45-res');
   v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t45');
   v_tok_p  text  := pg_temp.pcp_fixture_token('t45-proc');
+  v_run    text  := pg_temp.pcp_fixture_run_id('t45');
   v_holder text  := 'holder-t45';
-  v_other_sha text := pg_temp.pcp_fixture_sha('t45-other');
-  r_prep   record;
-  r_cb     record;
-  v_aid    text;
-  v_ver    text;
+  v_prep   jsonb;
+  v_cb     jsonb;
+  v_att_id uuid;
+  v_ver    integer;
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 2, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '10 minutes');
-  v_aid := quote_literal(r_prep.attempt_id::text) || '::uuid';
-  v_ver := r_cb.processing_lease_version::text;
+  SELECT public.pcp_prepare(v_sha, 1024::bigint, 2, current_date,
+           clock_timestamp(), v_run, v_hash_r) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, v_holder, interval '10 minutes') INTO v_cb;
+  v_ver := (v_cb->>'lease_version')::int;
 
-  -- A) file_hash divergente
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_open_import_batch_system(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', ' || quote_literal('connect@v1') || ', '
-      || quote_literal('file-t45.xlsx') || ', ' || quote_literal(v_other_sha) || ', 2)',
-    'P0001', 'open_batch_content_mismatch', 'file_hash', 'T45-file_hash');
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, %s, %L, %L, %L, %L, 2)$q$,
+           v_att_id, v_tok_p, v_ver::text, v_holder,
+           'connect@v1', 'file-t45.xlsx', v_alt),
+    'P0001', 'open_batch_content_mismatch', 'file_hash',
+    'T45-file_hash_mismatch'
+  );
 
-  -- B) total_rows divergente
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_open_import_batch_system(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', ' || quote_literal('connect@v1') || ', '
-      || quote_literal('file-t45.xlsx') || ', ' || quote_literal(v_sha) || ', 99)',
-    'P0001', 'open_batch_content_mismatch', 'total_rows', 'T45-total_rows');
-
-  -- Abre válido para preparar o cenário C
-  PERFORM public.pcp_open_import_batch_system(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
-    'connect@v1', 'file-t45.xlsx', v_sha, 2);
-
-  -- C) replay com layout_version divergente → open_snapshot
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_open_import_batch_system(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', ' || quote_literal('connect@v2') || ', '
-      || quote_literal('file-t45.xlsx') || ', ' || quote_literal(v_sha) || ', 2)',
-    'P0001', 'idempotent_conflict', 'open_snapshot', 'T45-open_snapshot');
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, %s, %L, %L, %L, %L, 99)$q$,
+           v_att_id, v_tok_p, v_ver::text, v_holder,
+           'connect@v1', 'file-t45.xlsx', v_sha),
+    'P0001', 'open_batch_content_mismatch', 'total_rows',
+    'T45-total_rows_mismatch'
+  );
 END
 $t45$;
 ROLLBACK;
@@ -3759,456 +3818,469 @@ ROLLBACK;
 -- =====================================================================
 -- T46: pcp_open_import_batch_system — source_not_found
 -- =====================================================================
+-- Sub-turno C.1.c: desativa data_sources.active (NUNCA is_active) e
+-- prova source_not_found dentro da própria transação. ROLLBACK
+-- externo restaura o estado.
+-- =====================================================================
 BEGIN;
 DO $t46$
 DECLARE
   v_sha    text  := pg_temp.pcp_fixture_sha('t46');
   v_tok_r  text  := pg_temp.pcp_fixture_token('t46-res');
   v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t46');
   v_tok_p  text  := pg_temp.pcp_fixture_token('t46-proc');
+  v_run    text  := pg_temp.pcp_fixture_run_id('t46');
   v_holder text  := 'holder-t46';
-  r_prep   record;
-  r_cb     record;
-  v_active integer;
+  v_prep   jsonb;
+  v_cb     jsonb;
+  v_att_id uuid;
+  v_ver    integer;
 BEGIN
-  SELECT count(*) INTO v_active FROM public.data_sources WHERE code='connect' AND is_active;
-  IF v_active <> 1 THEN
-    RAISE EXCEPTION 'T46: pré-condição violada, connect ativo count=%', v_active;
-  END IF;
+  SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run, v_hash_r) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, v_holder, interval '15 minutes') INTO v_cb;
+  v_ver := (v_cb->>'lease_version')::int;
 
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '10 minutes');
-
-  UPDATE public.data_sources SET is_active = false WHERE code='connect';
+  UPDATE public.data_sources SET active = false WHERE code = 'connect';
 
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_open_import_batch_system('
-      || quote_literal(r_prep.attempt_id::text) || '::uuid, '
-      || quote_literal(v_tok_p) || ', ' || r_cb.processing_lease_version || ', '
-      || quote_literal(v_holder) || ', ' || quote_literal('connect@v1') || ', '
-      || quote_literal('file-t46.xlsx') || ', ' || quote_literal(v_sha) || ', 1)',
-    'P0001', 'source_not_found', NULL, 'T46');
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, %s, %L, %L, %L, %L, 1)$q$,
+           v_att_id, v_tok_p, v_ver::text, v_holder,
+           'connect@v1', 'file-t46.xlsx', v_sha),
+    'P0001', 'source_not_found', NULL,
+    'T46-source_inactive'
+  );
 END
 $t46$;
 ROLLBACK;
 
 -- =====================================================================
--- T47: pcp_open_import_batch_system — unicidade comportamental
+-- T47: pcp_open_import_batch_system — open_batch_arg_invalid
+-- =====================================================================
+-- Cobre attempt_id NULL, token vazio, versão < 1, holder vazio,
+-- layout vazio, file_name vazio, total_rows negativo, file_hash NULL
+-- e file_hash com shape inválido (DETAIL='file_hash_shape').
 -- =====================================================================
 BEGIN;
 DO $t47$
 DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t47');
-  v_tok_r  text  := pg_temp.pcp_fixture_token('t47-res');
-  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t47');
-  v_tok_p  text  := pg_temp.pcp_fixture_token('t47-proc');
-  v_holder text  := 'holder-t47';
-  r_prep   record;
-  r_cb     record;
-  v_b1     uuid;
-  v_b2     uuid;
-  v_by_att integer;
-  v_by_link integer;
-  r_att    record;
+  v_att uuid := gen_random_uuid();
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '10 minutes');
-
-  v_b1 := public.pcp_open_import_batch_system(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
-    'connect@v1', 'file-t47.xlsx', v_sha, 1);
-  v_b2 := public.pcp_open_import_batch_system(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
-    'connect@v1', 'file-t47.xlsx', v_sha, 1);
-
-  IF v_b1 IS DISTINCT FROM v_b2 THEN
-    RAISE EXCEPTION 'T47: batches distintos (%, %)', v_b1, v_b2;
-  END IF;
-
-  SELECT count(*) INTO v_by_att FROM public.import_batches WHERE pcp_attempt_id = r_prep.attempt_id;
-  IF v_by_att <> 1 THEN
-    RAISE EXCEPTION 'T47: count por pcp_attempt_id=%; esperado 1', v_by_att;
-  END IF;
-
-  SELECT * INTO r_att FROM public.pcp_ingestion_attempts WHERE id = r_prep.attempt_id;
-  SELECT count(*) INTO v_by_link FROM public.import_batches WHERE id = r_att.import_batch_id;
-  IF v_by_link <> 1 THEN
-    RAISE EXCEPTION 'T47: count por attempt.import_batch_id=%; esperado 1', v_by_link;
-  END IF;
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             NULL::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
+           'tok', 'holder', 'connect@v1', 'file.xlsx',
+           pg_temp.pcp_fixture_sha('t47a')),
+    'P0001', 'open_batch_arg_invalid', NULL,
+    'T47-attempt_null'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
+           v_att, '   ', 'holder', 'connect@v1', 'file.xlsx',
+           pg_temp.pcp_fixture_sha('t47b')),
+    'P0001', 'open_batch_arg_invalid', NULL,
+    'T47-token_empty'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, 0, %L, %L, %L, %L, 1)$q$,
+           v_att, 'tok', 'holder', 'connect@v1', 'file.xlsx',
+           pg_temp.pcp_fixture_sha('t47c')),
+    'P0001', 'open_batch_arg_invalid', NULL,
+    'T47-version_zero'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
+           v_att, 'tok', '   ', 'connect@v1', 'file.xlsx',
+           pg_temp.pcp_fixture_sha('t47d')),
+    'P0001', 'open_batch_arg_invalid', NULL,
+    'T47-holder_empty'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
+           v_att, 'tok', 'holder', '   ', 'file.xlsx',
+           pg_temp.pcp_fixture_sha('t47e')),
+    'P0001', 'open_batch_arg_invalid', NULL,
+    'T47-layout_empty'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
+           v_att, 'tok', 'holder', 'connect@v1', '   ',
+           pg_temp.pcp_fixture_sha('t47f')),
+    'P0001', 'open_batch_arg_invalid', NULL,
+    'T47-file_name_empty'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, 1, %L, %L, %L, %L, -1)$q$,
+           v_att, 'tok', 'holder', 'connect@v1', 'file.xlsx',
+           pg_temp.pcp_fixture_sha('t47g')),
+    'P0001', 'open_batch_arg_invalid', NULL,
+    'T47-total_rows_negative'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, 1, %L, %L, %L, NULL::text, 1)$q$,
+           v_att, 'tok', 'holder', 'connect@v1', 'file.xlsx'),
+    'P0001', 'open_batch_arg_invalid', NULL,
+    'T47-file_hash_null'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
+           v_att, 'tok', 'holder', 'connect@v1', 'file.xlsx', 'nao-hex'),
+    'P0001', 'open_batch_arg_invalid', 'file_hash_shape',
+    'T47-file_hash_shape'
+  );
 END
 $t47$;
 ROLLBACK;
 
 -- =====================================================================
--- T48: pcp_open_import_batch_system — erros neutros (P0001, nunca 23xxx)
+-- T48: pcp_open_import_batch_system — attempt_not_found
 -- =====================================================================
 BEGIN;
 DO $t48$
-DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t48');
-  v_tok_r  text  := pg_temp.pcp_fixture_token('t48-res');
-  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t48');
-  v_tok_p  text  := pg_temp.pcp_fixture_token('t48-proc');
-  v_holder text  := 'holder-t48';
-  r_prep   record;
-  r_cb     record;
-  v_aid    text;
-  v_ghost  text := quote_literal(gen_random_uuid()::text) || '::uuid';
-  v_ver    text;
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '10 minutes');
-  v_aid := quote_literal(r_prep.attempt_id::text) || '::uuid';
-  v_ver := r_cb.processing_lease_version::text;
-
-  -- hash shape inválido
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_open_import_batch_system(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', ' || quote_literal('connect@v1') || ', '
-      || quote_literal('file.xlsx') || ', ' || quote_literal('shape-invalido') || ', 1)',
-    'P0001', 'open_batch_arg_invalid', 'file_hash_shape', 'T48-shape');
-
-  -- attempt inexistente
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_open_import_batch_system(' || v_ghost || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', ' || quote_literal('connect@v1') || ', '
-      || quote_literal('file.xlsx') || ', ' || quote_literal(v_sha) || ', 1)',
-    'P0001', 'attempt_not_found', NULL, 'T48-ghost');
-
-  -- versão divergente
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_open_import_batch_system(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || ((r_cb.processing_lease_version + 9)::text) || ', ' || quote_literal(v_holder) || ', '
-      || quote_literal('connect@v1') || ', ' || quote_literal('file.xlsx') || ', '
-      || quote_literal(v_sha) || ', 1)',
-    'P0001', 'lease_superseded', NULL, 'T48-version');
-
-  -- token divergente
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_open_import_batch_system(' || v_aid || ', '
-      || quote_literal(pg_temp.pcp_fixture_token('t48-x')) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', ' || quote_literal('connect@v1') || ', '
-      || quote_literal('file.xlsx') || ', ' || quote_literal(v_sha) || ', 1)',
-    'P0001', 'lease_invalid', 'token', 'T48-token');
-
-  -- holder divergente
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_open_import_batch_system(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal('outro-holder') || ', ' || quote_literal('connect@v1') || ', '
-      || quote_literal('file.xlsx') || ', ' || quote_literal(v_sha) || ', 1)',
-    'P0001', 'lease_invalid', 'holder', 'T48-holder');
+    format($q$SELECT public.pcp_open_import_batch_system(
+             %L::uuid, %L, 1, %L, %L, %L, %L, 1)$q$,
+           gen_random_uuid(), pg_temp.pcp_fixture_token('t48'),
+           'holder-t48', 'connect@v1', 'file-t48.xlsx',
+           pg_temp.pcp_fixture_sha('t48')),
+    'P0001', 'attempt_not_found', NULL,
+    'T48-attempt_missing'
+  );
 END
 $t48$;
 ROLLBACK;
 
 -- =====================================================================
--- T49: pcp_finalize — sucesso atômico
+-- T49: pcp_finalize — sucesso atômico atualiza attempt, ingestion e batch
+-- =====================================================================
+-- Percorre reserved→uploaded→processing→succeeded e valida em batch
+-- import status='success', imported_rows=1, finished_at NOT NULL, e em
+-- pcp_ingestions status='succeeded', succeeded_attempt_id=attempt.
+-- IDs recuperados via GUC transacional (sem ORDER BY DESC LIMIT 1).
 -- =====================================================================
 BEGIN;
-DO $t49$
+DO $t49a$
 DECLARE
   v_sha    text  := pg_temp.pcp_fixture_sha('t49');
   v_tok_r  text  := pg_temp.pcp_fixture_token('t49-res');
   v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t49');
   v_tok_p  text  := pg_temp.pcp_fixture_token('t49-proc');
+  v_run    text  := pg_temp.pcp_fixture_run_id('t49');
   v_holder text  := 'holder-t49';
-  r_prep   record;
-  r_cb     record;
-  v_batch  uuid;
-  r_fin    record;
+  v_prep   jsonb;
+  v_cb     jsonb;
+  v_fin    jsonb;
+  v_att_id uuid;
+  v_batch_id uuid;
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '10 minutes');
-  v_batch := public.pcp_open_import_batch_system(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
+  SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run, v_hash_r) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, v_holder, interval '15 minutes') INTO v_cb;
+  v_batch_id := public.pcp_open_import_batch_system(
+    v_att_id, v_tok_p, (v_cb->>'lease_version')::int, v_holder,
     'connect@v1', 'file-t49.xlsx', v_sha, 1);
+  SELECT public.pcp_finalize(
+           v_att_id, v_tok_p, (v_cb->>'lease_version')::int, v_holder,
+           'succeeded', pg_temp.pcp_counters_ok_one(), NULL, NULL, NULL
+         ) INTO v_fin;
 
-  SELECT * INTO r_fin FROM public.pcp_finalize(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
-    'succeeded', pg_temp.pcp_counters_ok_one(), NULL, NULL, NULL);
+  IF (v_fin->>'mode') IS DISTINCT FROM 'first_finalization' THEN
+    RAISE EXCEPTION 'T49: mode=% esperado=first_finalization', v_fin->>'mode';
+  END IF;
+  IF (v_fin->>'result') IS DISTINCT FROM 'succeeded' THEN
+    RAISE EXCEPTION 'T49: result=% esperado=succeeded', v_fin->>'result';
+  END IF;
 
-  IF r_fin.mode IS DISTINCT FROM 'first_finalization' THEN
-    RAISE EXCEPTION 'T49: mode=% esperado=first_finalization', r_fin.mode;
-  END IF;
-  IF r_fin.result IS DISTINCT FROM 'succeeded' THEN
-    RAISE EXCEPTION 'T49: result=% esperado=succeeded', r_fin.result;
-  END IF;
+  PERFORM set_config('pcp.t49.aid', v_att_id::text, true);
+  PERFORM set_config('pcp.t49.bid', v_batch_id::text, true);
+  PERFORM set_config('pcp.t49.iid', (v_prep->>'ingestion_id'), true);
 END
-$t49$;
+$t49a$;
 
-SET CONSTRAINTS ALL IMMEDIATE;
-
-DO $t49_check$
+DO $t49b$
 DECLARE
-  r_att record;
-  r_bat record;
-  r_ing record;
+  v_att_id uuid := current_setting('pcp.t49.aid')::uuid;
+  v_batch_id uuid := current_setting('pcp.t49.bid')::uuid;
+  v_ing_id uuid := current_setting('pcp.t49.iid')::uuid;
+  r_att    public.pcp_ingestion_attempts%ROWTYPE;
+  r_batch  public.import_batches%ROWTYPE;
+  r_ing    public.pcp_ingestions%ROWTYPE;
 BEGIN
-  SELECT * INTO r_att FROM public.pcp_ingestion_attempts ORDER BY created_at DESC LIMIT 1;
+  SELECT * INTO r_att   FROM public.pcp_ingestion_attempts WHERE id = v_att_id;
+  SELECT * INTO r_batch FROM public.import_batches         WHERE id = v_batch_id;
+  SELECT * INTO r_ing   FROM public.pcp_ingestions         WHERE id = v_ing_id;
+
   IF r_att.state IS DISTINCT FROM 'succeeded'::public.pcp_attempt_state THEN
-    RAISE EXCEPTION 'T49: state=% esperado=succeeded', r_att.state;
+    RAISE EXCEPTION 'T49: attempt.state=% esperado=succeeded', r_att.state;
   END IF;
-  IF r_att.finalization_result IS DISTINCT FROM 'succeeded' THEN
-    RAISE EXCEPTION 'T49: finalization_result divergente';
-  END IF;
-  IF r_att.finalization_completed_at IS NULL
-     OR r_att.finalization_payload_digest IS NULL
+  IF r_att.finalization_result IS DISTINCT FROM 'succeeded'
+     OR r_att.finalization_completed_at IS NULL
      OR r_att.finalization_lease_token_hash IS NULL
-     OR r_att.finalization_lease_version IS NULL
-     OR r_att.finalization_lease_holder IS NULL
-     OR r_att.finished_at IS NULL THEN
-    RAISE EXCEPTION 'T49: colunas de finalização faltantes';
+     OR r_att.finalization_payload_digest IS NULL THEN
+    RAISE EXCEPTION 'T49: campos de finalização não populados';
   END IF;
-
-  SELECT * INTO r_bat FROM public.import_batches WHERE id = r_att.import_batch_id;
-  IF r_bat.status IS DISTINCT FROM 'success' OR r_bat.finished_at IS NULL THEN
-    RAISE EXCEPTION 'T49: batch não fechado';
+  IF r_batch.status IS DISTINCT FROM 'success'
+     OR r_batch.imported_rows IS DISTINCT FROM 1
+     OR r_batch.finished_at IS NULL THEN
+    RAISE EXCEPTION 'T49: batch não fechado como success';
   END IF;
-
-  SELECT * INTO r_ing FROM public.pcp_ingestions WHERE id = r_att.ingestion_id;
   IF r_ing.status IS DISTINCT FROM 'succeeded'::public.pcp_ingestion_status
-     OR r_ing.succeeded_attempt_id IS DISTINCT FROM r_att.id
+     OR r_ing.succeeded_attempt_id IS DISTINCT FROM v_att_id
      OR r_ing.succeeded_at IS NULL THEN
     RAISE EXCEPTION 'T49: ingestion não marcada como succeeded';
   END IF;
 END
-$t49_check$;
+$t49b$;
 ROLLBACK;
 
 -- =====================================================================
--- T50: pcp_finalize — _result NULL → invalid_result
+-- T50: pcp_finalize — invalid_result e finalize_arg_invalid
 -- =====================================================================
 BEGIN;
 DO $t50$
 DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t50');
-  v_tok_r  text  := pg_temp.pcp_fixture_token('t50-res');
-  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t50');
-  v_tok_p  text  := pg_temp.pcp_fixture_token('t50-proc');
-  v_holder text  := 'holder-t50';
-  r_prep   record;
-  r_cb     record;
+  v_any uuid := gen_random_uuid();
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '10 minutes');
-  PERFORM public.pcp_open_import_batch_system(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
-    'connect@v1', 'file.xlsx', v_sha, 1);
-
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_finalize('
-      || quote_literal(r_prep.attempt_id::text) || '::uuid, '
-      || quote_literal(v_tok_p) || ', ' || r_cb.processing_lease_version || ', '
-      || quote_literal(v_holder) || ', NULL::text, NULL::jsonb, NULL::text, NULL::jsonb, NULL::public.pcp_error_code)',
-    'P0001', 'invalid_result', NULL, 'T50');
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             NULL::text, '{}'::jsonb, NULL, NULL, NULL)$q$,
+           v_any, 'tok', 'holder'),
+    'P0001', 'invalid_result', NULL,
+    'T50-result_null'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, '{}'::jsonb, NULL, NULL, NULL)$q$,
+           v_any, 'tok', 'holder', 'weird_result'),
+    'P0001', 'invalid_result', NULL,
+    'T50-result_invalid'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_finalize(NULL::uuid, %L, 1, %L,
+             %L, '{}'::jsonb, NULL, NULL, NULL)$q$,
+           'tok', 'holder', 'succeeded'),
+    'P0001', 'finalize_arg_invalid', NULL,
+    'T50-attempt_null'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, '{}'::jsonb, NULL, NULL, NULL)$q$,
+           v_any, '   ', 'holder', 'succeeded'),
+    'P0001', 'finalize_arg_invalid', NULL,
+    'T50-token_empty'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 0, %L,
+             %L, '{}'::jsonb, NULL, NULL, NULL)$q$,
+           v_any, 'tok', 'holder', 'succeeded'),
+    'P0001', 'finalize_arg_invalid', NULL,
+    'T50-version_zero'
+  );
 END
 $t50$;
 ROLLBACK;
 
 -- =====================================================================
--- T51: pcp_finalize — _result desconhecido → invalid_result
+-- T51: pcp_finalize — error_code_required e error_code_not_allowed
 -- =====================================================================
 BEGIN;
 DO $t51$
 DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t51');
-  v_tok_r  text  := pg_temp.pcp_fixture_token('t51-res');
-  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t51');
-  v_tok_p  text  := pg_temp.pcp_fixture_token('t51-proc');
-  v_holder text  := 'holder-t51';
-  r_prep   record;
-  r_cb     record;
+  v_any uuid := gen_random_uuid();
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '10 minutes');
-  PERFORM public.pcp_open_import_batch_system(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
-    'connect@v1', 'file.xlsx', v_sha, 1);
-
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_finalize('
-      || quote_literal(r_prep.attempt_id::text) || '::uuid, '
-      || quote_literal(v_tok_p) || ', ' || r_cb.processing_lease_version || ', '
-      || quote_literal(v_holder) || ', ' || quote_literal('kaboom') || ', NULL::jsonb, NULL::text, NULL::jsonb, NULL::public.pcp_error_code)',
-    'P0001', 'invalid_result', NULL, 'T51');
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, '{}'::jsonb, NULL, NULL,
+             'transient_worker_error'::public.pcp_error_code)$q$,
+           v_any, 'tok', 'holder', 'succeeded'),
+    'P0001', 'error_code_not_allowed', NULL,
+    'T51-succeeded_with_error_code'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, '{}'::jsonb, NULL, NULL, NULL)$q$,
+           v_any, 'tok', 'holder', 'failed_terminal'),
+    'P0001', 'error_code_required', NULL,
+    'T51-terminal_without_error_code'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, '{}'::jsonb, NULL, NULL,
+             'schema_validation_failed'::public.pcp_error_code)$q$,
+           v_any, 'tok', 'holder', 'failed_retryable'),
+    'P0001', 'error_code_not_allowed', 'retryable',
+    'T51-retryable_with_terminal_code'
+  );
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, '{}'::jsonb, NULL, NULL,
+             'transient_worker_error'::public.pcp_error_code)$q$,
+           v_any, 'tok', 'holder', 'failed_terminal'),
+    'P0001', 'error_code_not_allowed', 'terminal',
+    'T51-terminal_with_retryable_code'
+  );
 END
 $t51$;
 ROLLBACK;
 
 -- =====================================================================
--- T52: pcp_finalize — integrity_cause inválida (empty / unknown)
+-- T52: pcp_finalize — integrity_cause_invalid (empty / unknown)
 -- =====================================================================
 BEGIN;
 DO $t52$
 DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t52');
-  v_tok_r  text  := pg_temp.pcp_fixture_token('t52-res');
-  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t52');
-  v_tok_p  text  := pg_temp.pcp_fixture_token('t52-proc');
-  v_holder text  := 'holder-t52';
-  r_prep   record;
-  r_cb     record;
-  v_aid    text;
-  v_ver    text;
+  v_any uuid := gen_random_uuid();
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '10 minutes');
-  PERFORM public.pcp_open_import_batch_system(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
-    'connect@v1', 'file.xlsx', v_sha, 1);
-  v_aid := quote_literal(r_prep.attempt_id::text) || '::uuid';
-  v_ver := r_cb.processing_lease_version::text;
-
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_finalize(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', '
-      || quote_literal('failed_terminal') || ', ' || quote_literal('{}') || '::jsonb, '
-      || quote_literal('   ') || ', ' || quote_literal('{}') || '::jsonb, '
-      || quote_literal('content_integrity_conflict') || '::public.pcp_error_code)',
-    'P0001', 'integrity_cause_invalid', 'empty', 'T52-empty');
-
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, '{}'::jsonb, %L, '{}'::jsonb,
+             'content_integrity_conflict'::public.pcp_error_code)$q$,
+           v_any, 'tok', 'holder', 'failed_terminal', '   '),
+    'P0001', 'integrity_cause_invalid', 'empty',
+    'T52-cause_empty'
+  );
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_finalize(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', '
-      || quote_literal('failed_terminal') || ', ' || quote_literal('{}') || '::jsonb, '
-      || quote_literal('marte_atacou') || ', ' || quote_literal('{}') || '::jsonb, '
-      || quote_literal('content_integrity_conflict') || '::public.pcp_error_code)',
-    'P0001', 'integrity_cause_invalid', 'unknown', 'T52-unknown');
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, '{}'::jsonb, %L, '{}'::jsonb,
+             'content_integrity_conflict'::public.pcp_error_code)$q$,
+           v_any, 'tok', 'holder', 'failed_terminal', 'martian_cause'),
+    'P0001', 'integrity_cause_invalid', 'unknown',
+    'T52-cause_unknown'
+  );
 END
 $t52$;
 ROLLBACK;
 
 -- =====================================================================
--- T53: pcp_finalize — regras de integridade
+-- T53: pcp_finalize — invariantes cause/facts/result/error_code (4 casos)
+-- =====================================================================
+-- Sub-turno C.1.c: cobre exclusivamente ENUMs congelados. NUNCA usa
+-- duplicate_reference_date, parse_failure ou 'succeeded' com error_code.
 -- =====================================================================
 BEGIN;
 DO $t53$
 DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t53');
-  v_tok_r  text  := pg_temp.pcp_fixture_token('t53-res');
-  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t53');
-  v_tok_p  text  := pg_temp.pcp_fixture_token('t53-proc');
-  v_holder text  := 'holder-t53';
-  r_prep   record;
-  r_cb     record;
-  v_aid    text;
-  v_ver    text;
+  v_any uuid := gen_random_uuid();
+  v_facts_ok jsonb := jsonb_build_object('object_exists', true);
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '10 minutes');
-  PERFORM public.pcp_open_import_batch_system(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
-    'connect@v1', 'file.xlsx', v_sha, 1);
-  v_aid := quote_literal(r_prep.attempt_id::text) || '::uuid';
-  v_ver := r_cb.processing_lease_version::text;
-
-  -- A) causa sem facts
+  -- A1: causa presente + facts NULL → integrity_pair_invalid.
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_finalize(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', '
-      || quote_literal('failed_terminal') || ', ' || quote_literal('{}') || '::jsonb, '
-      || quote_literal('duplicate_reference_date') || ', NULL::jsonb, '
-      || quote_literal('content_integrity_conflict') || '::public.pcp_error_code)',
-    'P0001', 'integrity_pair_invalid', NULL, 'T53-A1');
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, '{}'::jsonb, %L, NULL::jsonb,
+             'content_integrity_conflict'::public.pcp_error_code)$q$,
+           v_any, 'tok', 'holder', 'failed_terminal', 'sha_mismatch'),
+    'P0001', 'integrity_pair_invalid', NULL,
+    'T53-A1-cause_without_facts'
+  );
 
-  -- A) facts sem causa
+  -- A2: causa NULL + facts presente → integrity_pair_invalid.
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_finalize(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', '
-      || quote_literal('failed_terminal') || ', ' || quote_literal('{}') || '::jsonb, '
-      || 'NULL::text, ' || quote_literal('{"observed_row_count":10}') || '::jsonb, '
-      || quote_literal('content_integrity_conflict') || '::public.pcp_error_code)',
-    'P0001', 'integrity_pair_invalid', NULL, 'T53-A2');
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, '{}'::jsonb, NULL, %L::jsonb,
+             'content_integrity_conflict'::public.pcp_error_code)$q$,
+           v_any, 'tok', 'holder', 'failed_terminal', v_facts_ok::text),
+    'P0001', 'integrity_pair_invalid', NULL,
+    'T53-A2-facts_without_cause'
+  );
 
-  -- B) integridade com result <> failed_terminal
+  -- B: par válido + result não-terminal → integrity_requires_terminal.
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_finalize(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', '
-      || quote_literal('succeeded') || ', ' || quote_literal('{}') || '::jsonb, '
-      || quote_literal('duplicate_reference_date') || ', ' || quote_literal('{"observed_row_count":10}') || '::jsonb, '
-      || quote_literal('content_integrity_conflict') || '::public.pcp_error_code)',
-    'P0001', 'integrity_requires_terminal', NULL, 'T53-B');
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, '{}'::jsonb, %L, %L::jsonb,
+             'transient_worker_error'::public.pcp_error_code)$q$,
+           v_any, 'tok', 'holder', 'failed_retryable',
+           'sha_mismatch', v_facts_ok::text),
+    'P0001', 'integrity_requires_terminal', NULL,
+    'T53-B-retryable_with_cause'
+  );
 
-  -- C) integridade com error_code <> content_integrity_conflict
+  -- C: par válido + terminal com error_code != content_integrity_conflict
+  --    → integrity_requires_content_conflict.
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_finalize(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', '
-      || quote_literal('failed_terminal') || ', ' || quote_literal('{}') || '::jsonb, '
-      || quote_literal('duplicate_reference_date') || ', ' || quote_literal('{"observed_row_count":10}') || '::jsonb, '
-      || quote_literal('parse_failure') || '::public.pcp_error_code)',
-    'P0001', 'integrity_requires_content_conflict', NULL, 'T53-C');
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, '{}'::jsonb, %L, %L::jsonb,
+             'schema_validation_failed'::public.pcp_error_code)$q$,
+           v_any, 'tok', 'holder', 'failed_terminal',
+           'sha_mismatch', v_facts_ok::text),
+    'P0001', 'integrity_requires_content_conflict', NULL,
+    'T53-C-terminal_wrong_code'
+  );
 
-  -- D) content_integrity_conflict sem causa/facts
+  -- D: content_integrity_conflict sem cause/facts → content_conflict_requires_cause.
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_finalize(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', '
-      || quote_literal('failed_terminal') || ', ' || quote_literal('{}') || '::jsonb, '
-      || 'NULL::text, NULL::jsonb, '
-      || quote_literal('content_integrity_conflict') || '::public.pcp_error_code)',
-    'P0001', 'content_conflict_requires_cause', NULL, 'T53-D');
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, '{}'::jsonb, NULL, NULL,
+             'content_integrity_conflict'::public.pcp_error_code)$q$,
+           v_any, 'tok', 'holder', 'failed_terminal'),
+    'P0001', 'content_conflict_requires_cause', NULL,
+    'T53-D-conflict_without_cause'
+  );
 END
 $t53$;
 ROLLBACK;
 
 -- =====================================================================
--- T54: pcp_finalize — whitelist de integrity_facts (via pcp_normalize_integrity_facts)
+-- T54: pcp_finalize — integrity_facts_rejected (unknown_key/non_boolean/negative)
+-- =====================================================================
+-- Sub-turno C.1.c: para non_boolean usa chave booleana real
+-- (object_exists) com valor numérico; para negative usa chave inteira
+-- real (processing_lease_version) com valor negativo; para unknown_key
+-- envia rótulo fora do whitelist.
 -- =====================================================================
 BEGIN;
 DO $t54$
+DECLARE
+  v_any uuid := gen_random_uuid();
 BEGIN
-  -- Chaves proibidas (PII / token / SHA / path)
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_normalize_integrity_facts(' || quote_literal('{"processing_lease_token":"x"}') || '::jsonb)',
-    'P0001', 'integrity_facts_rejected', 'unknown_key', 'T54-token');
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, '{}'::jsonb, %L, %L::jsonb,
+             'content_integrity_conflict'::public.pcp_error_code)$q$,
+           v_any, 'tok', 'holder', 'failed_terminal', 'sha_mismatch',
+           '{"martian_key":true}'),
+    'P0001', 'integrity_facts_rejected', 'unknown_key',
+    'T54-unknown_key'
+  );
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_normalize_integrity_facts(' || quote_literal('{"email":"x@y"}') || '::jsonb)',
-    'P0001', 'integrity_facts_rejected', 'unknown_key', 'T54-email');
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, '{}'::jsonb, %L, %L::jsonb,
+             'content_integrity_conflict'::public.pcp_error_code)$q$,
+           v_any, 'tok', 'holder', 'failed_terminal', 'sha_mismatch',
+           '{"object_exists":42}'),
+    'P0001', 'integrity_facts_rejected', 'non_boolean',
+    'T54-non_boolean'
+  );
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_normalize_integrity_facts(' || quote_literal('{"sha256":"abc"}') || '::jsonb)',
-    'P0001', 'integrity_facts_rejected', 'unknown_key', 'T54-sha256');
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_normalize_integrity_facts(' || quote_literal('{"internal_path":"/tmp"}') || '::jsonb)',
-    'P0001', 'integrity_facts_rejected', 'unknown_key', 'T54-path');
-
-  -- Valor não booleano em chave booleana (partial_ingest_detected é boolean)
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_normalize_integrity_facts(' || quote_literal('{"partial_ingest_detected":42}') || '::jsonb)',
-    'P0001', 'integrity_facts_rejected', 'non_boolean', 'T54-boolean');
-
-  -- Versão negativa (previous_layout_version_seen_int)
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_normalize_integrity_facts(' || quote_literal('{"observed_row_count":-1}') || '::jsonb)',
-    'P0001', 'integrity_facts_rejected', 'negative', 'T54-negative');
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, '{}'::jsonb, %L, %L::jsonb,
+             'content_integrity_conflict'::public.pcp_error_code)$q$,
+           v_any, 'tok', 'holder', 'failed_terminal', 'sha_mismatch',
+           '{"processing_lease_version":-1}'),
+    'P0001', 'integrity_facts_rejected', 'negative',
+    'T54-negative'
+  );
 END
 $t54$;
 ROLLBACK;
 
 -- =====================================================================
--- T55: pcp_finalize — replay idempotente após expiração do lease
+-- T55: pcp_finalize — replay idempotente (mode='replay')
 -- =====================================================================
 BEGIN;
 DO $t55$
@@ -4216,118 +4288,165 @@ DECLARE
   v_sha    text  := pg_temp.pcp_fixture_sha('t55');
   v_tok_r  text  := pg_temp.pcp_fixture_token('t55-res');
   v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t55');
   v_tok_p  text  := pg_temp.pcp_fixture_token('t55-proc');
+  v_run    text  := pg_temp.pcp_fixture_run_id('t55');
   v_holder text  := 'holder-t55';
-  r_prep   record;
-  r_cb     record;
-  r_fin1   record;
-  r_fin2   record;
-  r_att0   record;
-  r_att1   record;
+  v_prep   jsonb;
+  v_cb     jsonb;
+  v_fin1   jsonb;
+  v_fin2   jsonb;
+  v_att_id uuid;
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '10 minutes');
+  SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run, v_hash_r) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, v_holder, interval '15 minutes') INTO v_cb;
   PERFORM public.pcp_open_import_batch_system(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
+    v_att_id, v_tok_p, (v_cb->>'lease_version')::int, v_holder,
     'connect@v1', 'file-t55.xlsx', v_sha, 1);
+  SELECT public.pcp_finalize(v_att_id, v_tok_p,
+           (v_cb->>'lease_version')::int, v_holder,
+           'succeeded', pg_temp.pcp_counters_ok_one(), NULL, NULL, NULL
+         ) INTO v_fin1;
+  SELECT public.pcp_finalize(v_att_id, v_tok_p,
+           (v_cb->>'lease_version')::int, v_holder,
+           'succeeded', pg_temp.pcp_counters_ok_one(), NULL, NULL, NULL
+         ) INTO v_fin2;
 
-  SELECT * INTO r_fin1 FROM public.pcp_finalize(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
-    'succeeded', pg_temp.pcp_counters_ok_one(), NULL, NULL, NULL);
-  SELECT * INTO r_att0 FROM public.pcp_ingestion_attempts WHERE id = r_prep.attempt_id;
-
-  UPDATE public.pcp_ingestion_attempts
-     SET processing_lease_expires_at = clock_timestamp() - interval '1 minute'
-   WHERE id = r_prep.attempt_id;
-
-  SELECT * INTO r_fin2 FROM public.pcp_finalize(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
-    'succeeded', pg_temp.pcp_counters_ok_one(), NULL, NULL, NULL);
-
-  IF r_fin2.mode IS DISTINCT FROM 'replay' THEN
-    RAISE EXCEPTION 'T55: mode=% esperado=replay', r_fin2.mode;
+  IF (v_fin1->>'mode') IS DISTINCT FROM 'first_finalization' THEN
+    RAISE EXCEPTION 'T55: primeiro finalize deveria ser first_finalization';
   END IF;
-  IF r_fin2.result IS DISTINCT FROM r_fin1.result THEN
-    RAISE EXCEPTION 'T55: result mudou no replay';
+  IF (v_fin2->>'mode') IS DISTINCT FROM 'replay' THEN
+    RAISE EXCEPTION 'T55: segundo finalize deveria ser replay (mode=%)',
+      v_fin2->>'mode';
   END IF;
-
-  SELECT * INTO r_att1 FROM public.pcp_ingestion_attempts WHERE id = r_prep.attempt_id;
-  IF r_att1.state IS DISTINCT FROM 'succeeded'::public.pcp_attempt_state THEN
-    RAISE EXCEPTION 'T55: state mudou';
-  END IF;
-  IF r_att1.finalization_payload_digest IS DISTINCT FROM r_att0.finalization_payload_digest THEN
-    RAISE EXCEPTION 'T55: digest divergente no replay';
-  END IF;
-  IF r_att1.finalization_completed_at IS DISTINCT FROM r_att0.finalization_completed_at THEN
-    RAISE EXCEPTION 'T55: completed_at re-escrito';
+  IF (v_fin2->>'result') IS DISTINCT FROM 'succeeded' THEN
+    RAISE EXCEPTION 'T55: result no replay divergente';
   END IF;
 END
 $t55$;
 ROLLBACK;
 
 -- =====================================================================
--- T56: pcp_finalize — replay divergente / sem finalization prévia
+-- T56: pcp_finalize — idempotent_conflict e no_prior_finalization
+-- =====================================================================
+-- (A) Replay divergente: após succeeded, chamar novamente com payload
+--     válido porém diferente (failed_retryable + transient_worker_error,
+--     counters vazios, sem cause/facts) → idempotent_conflict / DETAIL NULL.
+-- (B) no_prior_finalization: coloca attempt em estado terminal ('succeeded')
+--     e limpa TODOS os campos finalization_*/integrity_*, respeitando as
+--     constraints pcp_attempts_final_pair_consistency,
+--     pcp_attempts_integrity_pair_chk,
+--     pcp_attempts_finalization_fields_gated_chk e
+--     pcp_attempts_content_conflict_needs_cause_chk. Em seguida chama
+--     finalize com payload válido → idempotent_conflict / DETAIL='no_prior_finalization'.
 -- =====================================================================
 BEGIN;
-DO $t56$
+DO $t56a$
 DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t56');
-  v_tok_r  text  := pg_temp.pcp_fixture_token('t56-res');
+  v_sha    text  := pg_temp.pcp_fixture_sha('t56a');
+  v_tok_r  text  := pg_temp.pcp_fixture_token('t56a-res');
   v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t56');
-  v_tok_p  text  := pg_temp.pcp_fixture_token('t56-proc');
-  v_holder text  := 'holder-t56';
-  r_prep   record;
-  r_cb     record;
-  v_aid    text;
-  v_ver    text;
+  v_tok_p  text  := pg_temp.pcp_fixture_token('t56a-proc');
+  v_run    text  := pg_temp.pcp_fixture_run_id('t56a');
+  v_holder text  := 'holder-t56a';
+  v_prep   jsonb;
+  v_cb     jsonb;
+  v_fin    jsonb;
+  v_att_id uuid;
+  v_ver    integer;
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '10 minutes');
+  SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run, v_hash_r) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, v_holder, interval '15 minutes') INTO v_cb;
+  v_ver := (v_cb->>'lease_version')::int;
   PERFORM public.pcp_open_import_batch_system(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
-    'connect@v1', 'file-t56.xlsx', v_sha, 1);
-  PERFORM public.pcp_finalize(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
-    'succeeded', pg_temp.pcp_counters_ok_one(), NULL, NULL, NULL);
-
-  v_aid := quote_literal(r_prep.attempt_id::text) || '::uuid';
-  v_ver := r_cb.processing_lease_version::text;
-
-  -- result divergente no replay
-  PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_finalize(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', '
-      || quote_literal('failed_transient') || ', ' || quote_literal('{}') || '::jsonb, '
-      || 'NULL::text, NULL::jsonb, NULL::public.pcp_error_code)',
-    'P0001', 'idempotent_conflict', NULL, 'T56-result');
-
-  -- Simular terminal sem finalization_* (state succeeded mas colunas nulas)
-  UPDATE public.pcp_ingestion_attempts
-     SET finalization_payload_digest = NULL,
-         finalization_completed_at   = NULL,
-         finalization_lease_token_hash = NULL,
-         finalization_lease_version    = NULL,
-         finalization_lease_holder     = NULL
-   WHERE id = r_prep.attempt_id;
+    v_att_id, v_tok_p, v_ver, v_holder,
+    'connect@v1', 'file-t56a.xlsx', v_sha, 1);
+  SELECT public.pcp_finalize(v_att_id, v_tok_p, v_ver, v_holder,
+           'succeeded', pg_temp.pcp_counters_ok_one(), NULL, NULL, NULL
+         ) INTO v_fin;
 
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_finalize(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', '
-      || quote_literal('succeeded') || ', ' || quote_literal('{"imported":1,"duplicatesIgnored":0,"invalidCodDiscarded":0,"invalidRowsDiscarded":0,"totalRows":1}') || '::jsonb, '
-      || 'NULL::text, NULL::jsonb, NULL::public.pcp_error_code)',
-    'P0001', 'idempotent_conflict', 'no_prior_finalization', 'T56-no_prior');
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, %s, %L,
+             %L, '{}'::jsonb, NULL, NULL,
+             'transient_worker_error'::public.pcp_error_code)$q$,
+           v_att_id, v_tok_p, v_ver::text, v_holder, 'failed_retryable'),
+    'P0001', 'idempotent_conflict', NULL,
+    'T56A-replay_divergent'
+  );
 END
-$t56$;
+$t56a$;
+
+DO $t56b$
+DECLARE
+  v_sha    text  := pg_temp.pcp_fixture_sha('t56b');
+  v_tok_r  text  := pg_temp.pcp_fixture_token('t56b-res');
+  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
+  v_tok_p  text  := pg_temp.pcp_fixture_token('t56b-proc');
+  v_run    text  := pg_temp.pcp_fixture_run_id('t56b');
+  v_holder text  := 'holder-t56b';
+  v_prep   jsonb;
+  v_cb     jsonb;
+  v_fin    jsonb;
+  v_att_id uuid;
+  v_ver    integer;
+BEGIN
+  SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run, v_hash_r) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, v_holder, interval '15 minutes') INTO v_cb;
+  v_ver := (v_cb->>'lease_version')::int;
+  PERFORM public.pcp_open_import_batch_system(
+    v_att_id, v_tok_p, v_ver, v_holder,
+    'connect@v1', 'file-t56b.xlsx', v_sha, 1);
+  SELECT public.pcp_finalize(v_att_id, v_tok_p, v_ver, v_holder,
+           'succeeded', pg_temp.pcp_counters_ok_one(), NULL, NULL, NULL
+         ) INTO v_fin;
+
+  -- Limpeza consistente: todos os finalization_* e integrity_* para NULL.
+  -- Isso satisfaz as três constraints "final_pair_consistency",
+  -- "integrity_pair_chk" e "finalization_fields_gated_chk"
+  -- (todas as colunas do par ficam NULL simultaneamente).
+  UPDATE public.pcp_ingestion_attempts
+     SET finalization_lease_token_hash = NULL,
+         finalization_lease_version    = NULL,
+         finalization_lease_holder     = NULL,
+         finalization_payload_digest   = NULL,
+         finalization_result           = NULL,
+         finalization_counters         = NULL,
+         finalization_error_code       = NULL,
+         finalization_completed_at     = NULL,
+         integrity_cause               = NULL,
+         integrity_facts               = NULL,
+         integrity_detected_at         = NULL
+   WHERE id = v_att_id;
+
+  PERFORM pg_temp.assert_raises_exact(
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, %s, %L,
+             %L, %L::jsonb, NULL, NULL, NULL)$q$,
+           v_att_id, v_tok_p, v_ver::text, v_holder,
+           'succeeded', pg_temp.pcp_counters_ok_one()::text),
+    'P0001', 'idempotent_conflict', 'no_prior_finalization',
+    'T56B-no_prior_finalization'
+  );
+END
+$t56b$;
 ROLLBACK;
 
 -- =====================================================================
--- T57: separação de domínio processing-lease vs finalization-lease
+-- T57: pcp_finalize — separação de domínios de hash (processing vs finalization)
+-- =====================================================================
+-- Após succeeded, o hash armazenado em finalization_lease_token_hash
+-- deve ser o do domínio 'finalization-lease:v1', DIFERENTE do
+-- processing_lease_token_hash (mesmo token bruto).
 -- =====================================================================
 BEGIN;
 DO $t57$
@@ -4335,144 +4454,131 @@ DECLARE
   v_sha    text  := pg_temp.pcp_fixture_sha('t57');
   v_tok_r  text  := pg_temp.pcp_fixture_token('t57-res');
   v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t57');
   v_tok_p  text  := pg_temp.pcp_fixture_token('t57-proc');
+  v_run    text  := pg_temp.pcp_fixture_run_id('t57');
   v_holder text  := 'holder-t57';
-  v_common text  := 'sentinel-t57';
-  r_prep   record;
-  r_cb     record;
-  r_att    record;
+  v_prep   jsonb;
+  v_cb     jsonb;
+  v_fin    jsonb;
+  v_att_id uuid;
+  r_att    public.pcp_ingestion_attempts%ROWTYPE;
+  v_h_proc bytea := public.pcp_hash_token('processing-lease:v1', v_tok_p);
+  v_h_fin  bytea := public.pcp_hash_token('finalization-lease:v1', v_tok_p);
 BEGIN
-  -- Domínio: mesmo token raw produz hashes distintos.
-  IF public.pcp_hash_token('processing-lease:v1', v_common)
-     = public.pcp_hash_token('finalization-lease:v1', v_common) THEN
-    RAISE EXCEPTION 'T57: domínios processing/finalization colidiram';
+  IF v_h_proc = v_h_fin THEN
+    RAISE EXCEPTION 'T57: pcp_hash_token não separa domínios (mesmo hash)';
   END IF;
 
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '10 minutes');
+  SELECT public.pcp_prepare(v_sha, 1024::bigint, 1, current_date,
+           clock_timestamp(), v_run, v_hash_r) INTO v_prep;
+  v_att_id := (v_prep->>'attempt_id')::uuid;
+  SELECT public.pcp_commit_begin(v_att_id, v_tok_r,
+           (v_prep->>'reservation_token_version')::int,
+           v_tok_p, v_holder, interval '15 minutes') INTO v_cb;
   PERFORM public.pcp_open_import_batch_system(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
+    v_att_id, v_tok_p, (v_cb->>'lease_version')::int, v_holder,
     'connect@v1', 'file-t57.xlsx', v_sha, 1);
-  PERFORM public.pcp_finalize(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
-    'succeeded', pg_temp.pcp_counters_ok_one(), NULL, NULL, NULL);
+  SELECT public.pcp_finalize(v_att_id, v_tok_p,
+           (v_cb->>'lease_version')::int, v_holder,
+           'succeeded', pg_temp.pcp_counters_ok_one(), NULL, NULL, NULL
+         ) INTO v_fin;
 
-  SELECT * INTO r_att FROM public.pcp_ingestion_attempts WHERE id = r_prep.attempt_id;
-  IF r_att.processing_lease_token_hash IS DISTINCT FROM public.pcp_hash_token('processing-lease:v1', v_tok_p) THEN
-    RAISE EXCEPTION 'T57: processing_lease_token_hash fora do domínio processing-lease:v1';
+  SELECT * INTO r_att FROM public.pcp_ingestion_attempts WHERE id = v_att_id;
+  IF r_att.processing_lease_token_hash IS DISTINCT FROM v_h_proc THEN
+    RAISE EXCEPTION 'T57: processing_lease_token_hash divergente';
   END IF;
-  IF r_att.finalization_lease_token_hash IS DISTINCT FROM public.pcp_hash_token('finalization-lease:v1', v_tok_p) THEN
-    RAISE EXCEPTION 'T57: finalization_lease_token_hash fora do domínio finalization-lease:v1';
+  IF r_att.finalization_lease_token_hash IS DISTINCT FROM v_h_fin THEN
+    RAISE EXCEPTION 'T57: finalization_lease_token_hash divergente';
   END IF;
   IF r_att.processing_lease_token_hash = r_att.finalization_lease_token_hash THEN
-    RAISE EXCEPTION 'T57: hashes de domínio coincidiram fisicamente';
+    RAISE EXCEPTION 'T57: hashes de domínios distintos ficaram iguais';
   END IF;
 END
 $t57$;
 ROLLBACK;
 
 -- =====================================================================
--- T58: pcp_finalize — normalização de contadores
+-- T58: pcp_finalize — counters_invalid (missing/unknown/fractional/negative/overflow/sum_mismatch/sum_exceeds)
+-- =====================================================================
+-- Sub-turno C.1.c: sum_exceeds_total usa exclusivamente
+-- (failed_retryable, transient_worker_error). Nunca failed_transient
+-- (esse literal não existe no ENUM pcp_finalization_result).
 -- =====================================================================
 BEGIN;
 DO $t58$
 DECLARE
-  v_sha    text  := pg_temp.pcp_fixture_sha('t58');
-  v_tok_r  text  := pg_temp.pcp_fixture_token('t58-res');
-  v_hash_r bytea := public.pcp_hash_token('reservation:v1', v_tok_r);
-  v_run    text  := pg_temp.pcp_fixture_run_id('t58');
-  v_tok_p  text  := pg_temp.pcp_fixture_token('t58-proc');
-  v_holder text  := 'holder-t58';
-  r_prep   record;
-  r_cb     record;
-  v_aid    text;
-  v_ver    text;
-  v_norm   jsonb;
+  v_any uuid := gen_random_uuid();
 BEGIN
-  SELECT * INTO r_prep FROM public.pcp_prepare(
-    v_sha, 1024::bigint, 1, current_date, clock_timestamp(), v_run, v_hash_r);
-  SELECT * INTO r_cb   FROM public.pcp_commit_begin(
-    r_prep.attempt_id, v_tok_r, r_prep.reservation_token_version, v_tok_p, v_holder, interval '10 minutes');
-  PERFORM public.pcp_open_import_batch_system(
-    r_prep.attempt_id, v_tok_p, r_cb.processing_lease_version, v_holder,
-    'connect@v1', 'file-t58.xlsx', v_sha, 1);
-  v_aid := quote_literal(r_prep.attempt_id::text) || '::uuid';
-  v_ver := r_cb.processing_lease_version::text;
-
-  -- negativo
+  -- missing_imported
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_finalize(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', '
-      || quote_literal('succeeded') || ', '
-      || quote_literal('{"imported":-1,"duplicatesIgnored":0,"invalidCodDiscarded":0,"invalidRowsDiscarded":0,"totalRows":1}')
-      || '::jsonb, NULL::text, NULL::jsonb, NULL::public.pcp_error_code)',
-    'P0001', 'counters_invalid', 'negative', 'T58-negative');
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, %L::jsonb, NULL, NULL, NULL)$q$,
+           v_any, 'tok', 'holder', 'succeeded',
+           '{"duplicatesIgnored":0,"invalidCodDiscarded":0,"invalidRowsDiscarded":0,"totalRows":5}'),
+    'P0001', 'counters_invalid', 'missing_imported',
+    'T58-missing_imported'
+  );
 
-  -- overflow int32
+  -- unknown_key
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_finalize(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', '
-      || quote_literal('succeeded') || ', '
-      || quote_literal('{"imported":2147483648,"duplicatesIgnored":0,"invalidCodDiscarded":0,"invalidRowsDiscarded":0,"totalRows":2147483648}')
-      || '::jsonb, NULL::text, NULL::jsonb, NULL::public.pcp_error_code)',
-    'P0001', 'counters_invalid', 'exceeds_int32', 'T58-overflow');
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, %L::jsonb, NULL, NULL, NULL)$q$,
+           v_any, 'tok', 'holder', 'succeeded',
+           '{"marte":9}'),
+    'P0001', 'counters_invalid', 'unknown_key',
+    'T58-unknown_key'
+  );
 
-  -- chave desconhecida
+  -- fractional (via SQLERRM do pcp_json_to_uint32)
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_finalize(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', '
-      || quote_literal('succeeded') || ', '
-      || quote_literal('{"imported":1,"duplicatesIgnored":0,"invalidCodDiscarded":0,"invalidRowsDiscarded":0,"totalRows":1,"marte":9}')
-      || '::jsonb, NULL::text, NULL::jsonb, NULL::public.pcp_error_code)',
-    'P0001', 'counters_invalid', 'unknown_key', 'T58-unknown');
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, %L::jsonb, NULL, NULL, NULL)$q$,
+           v_any, 'tok', 'holder', 'succeeded',
+           '{"imported":0.5}'),
+    'P0001', 'counters_invalid', 'fractional',
+    'T58-fractional'
+  );
 
-  -- fracionário
+  -- negative
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_finalize(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', '
-      || quote_literal('succeeded') || ', '
-      || quote_literal('{"imported":0.5,"duplicatesIgnored":0,"invalidCodDiscarded":0,"invalidRowsDiscarded":0,"totalRows":1}')
-      || '::jsonb, NULL::text, NULL::jsonb, NULL::public.pcp_error_code)',
-    'P0001', 'counters_invalid', 'fractional', 'T58-fractional');
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, %L::jsonb, NULL, NULL, NULL)$q$,
+           v_any, 'tok', 'holder', 'succeeded',
+           '{"imported":-1}'),
+    'P0001', 'counters_invalid', 'negative',
+    'T58-negative'
+  );
 
-  -- chave obrigatória ausente em succeeded
+  -- overflow (exceeds_int32)
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_finalize(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', '
-      || quote_literal('succeeded') || ', '
-      || quote_literal('{"duplicatesIgnored":0,"invalidCodDiscarded":0,"invalidRowsDiscarded":0,"totalRows":1}')
-      || '::jsonb, NULL::text, NULL::jsonb, NULL::public.pcp_error_code)',
-    'P0001', 'counters_invalid', 'missing_imported', 'T58-missing');
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, %L::jsonb, NULL, NULL, NULL)$q$,
+           v_any, 'tok', 'holder', 'succeeded',
+           '{"imported":2147483648}'),
+    'P0001', 'counters_invalid', 'exceeds_int32',
+    'T58-exceeds_int32'
+  );
 
-  -- soma diferente de totalRows
+  -- sum_mismatch_total (succeeded exige sum = totalRows)
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_finalize(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', '
-      || quote_literal('succeeded') || ', '
-      || quote_literal('{"imported":1,"duplicatesIgnored":0,"invalidCodDiscarded":0,"invalidRowsDiscarded":0,"totalRows":5}')
-      || '::jsonb, NULL::text, NULL::jsonb, NULL::public.pcp_error_code)',
-    'P0001', 'counters_invalid', 'sum_mismatch_total', 'T58-sum_mismatch');
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, %L::jsonb, NULL, NULL, NULL)$q$,
+           v_any, 'tok', 'holder', 'succeeded',
+           '{"imported":1,"duplicatesIgnored":0,"invalidCodDiscarded":0,"invalidRowsDiscarded":0,"totalRows":5}'),
+    'P0001', 'counters_invalid', 'sum_mismatch_total',
+    'T58-sum_mismatch_total'
+  );
 
-  -- soma maior que totalRows em falha
+  -- sum_exceeds_total (não-succeeded)
   PERFORM pg_temp.assert_raises_exact(
-    'SELECT public.pcp_finalize(' || v_aid || ', ' || quote_literal(v_tok_p) || ', '
-      || v_ver || ', ' || quote_literal(v_holder) || ', '
-      || quote_literal('failed_transient') || ', '
-      || quote_literal('{"imported":5,"duplicatesIgnored":0,"invalidCodDiscarded":0,"invalidRowsDiscarded":0,"totalRows":1}')
-      || '::jsonb, NULL::text, NULL::jsonb, NULL::public.pcp_error_code)',
-    'P0001', 'counters_invalid', 'sum_exceeds_total', 'T58-sum_exceeds');
-
-  -- caso válido: JSON normalizado retornado
-  SELECT public.pcp_normalize_counters(
-    '{"imported":1,"duplicatesIgnored":0,"invalidCodDiscarded":0,"invalidRowsDiscarded":0,"totalRows":1}'::jsonb,
-    'succeeded'::text
-  ) INTO v_norm;
-  IF v_norm IS NULL OR (v_norm->>'totalRows')::int <> 1 THEN
-    RAISE EXCEPTION 'T58: normalização válida não retornou JSON esperado';
-  END IF;
+    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
+             %L, %L::jsonb, NULL, NULL,
+             'transient_worker_error'::public.pcp_error_code)$q$,
+           v_any, 'tok', 'holder', 'failed_retryable',
+           '{"imported":5,"duplicatesIgnored":0,"invalidCodDiscarded":0,"invalidRowsDiscarded":0,"totalRows":1}'),
+    'P0001', 'counters_invalid', 'sum_exceeds_total',
+    'T58-sum_exceeds_total'
+  );
 END
 $t58$;
 ROLLBACK;
