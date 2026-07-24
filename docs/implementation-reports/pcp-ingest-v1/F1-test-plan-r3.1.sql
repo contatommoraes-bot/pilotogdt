@@ -5003,6 +5003,38 @@ BEGIN
     'P0001', 'counters_invalid', 'sum_exceeds_total',
     'T58-sum_exceeds_total'
   );
+
+  -- Caso VALIDO terminal: chama public.pcp_normalize_counters diretamente
+  -- para 'succeeded' com contadores íntegros. Confirma retorno jsonb não
+  -- nulo, chaves oficiais, totalRows=1, imported=1, valores normalizados
+  -- numericamente e ausência de chaves desconhecidas.
+  DECLARE
+    v_norm jsonb;
+    v_key  text;
+    v_allowed text[] := ARRAY['imported','duplicatesIgnored',
+      'invalidCodDiscarded','invalidRowsDiscarded',
+      'techniciansCreated','durationMs','totalRows'];
+  BEGIN
+    v_norm := public.pcp_normalize_counters(
+      '{"imported":1,"duplicatesIgnored":0,"invalidCodDiscarded":0,"invalidRowsDiscarded":0,"totalRows":1}'::jsonb,
+      'succeeded');
+    IF v_norm IS NULL OR jsonb_typeof(v_norm) <> 'object' THEN
+      RAISE EXCEPTION 'T58-valid: retorno de pcp_normalize_counters inválido';
+    END IF;
+    IF (v_norm->>'totalRows')::int IS DISTINCT FROM 1
+       OR (v_norm->>'imported')::int IS DISTINCT FROM 1 THEN
+      RAISE EXCEPTION 'T58-valid: totalRows/imported divergentes (=%)', v_norm;
+    END IF;
+    IF jsonb_typeof(v_norm->'imported') <> 'number'
+       OR jsonb_typeof(v_norm->'totalRows') <> 'number' THEN
+      RAISE EXCEPTION 'T58-valid: valores não normalizados numericamente (=%)', v_norm;
+    END IF;
+    FOR v_key IN SELECT jsonb_object_keys(v_norm) LOOP
+      IF NOT (v_key = ANY(v_allowed)) THEN
+        RAISE EXCEPTION 'T58-valid: chave desconhecida no retorno (=%)', v_key;
+      END IF;
+    END LOOP;
+  END;
 END
 $t58$;
 ROLLBACK;
