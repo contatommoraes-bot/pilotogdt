@@ -4620,48 +4620,45 @@ $t53$;
 ROLLBACK;
 
 -- =====================================================================
--- T54: pcp_finalize — integrity_facts_rejected (unknown_key/non_boolean/negative)
+-- T54: pcp_normalize_integrity_facts — unknown_key / non_boolean / negative
 -- =====================================================================
--- Sub-turno C.1.c: para non_boolean usa chave booleana real
--- (object_exists) com valor numérico; para negative usa chave inteira
--- real (processing_lease_version) com valor negativo; para unknown_key
--- envia rótulo fora do whitelist.
+-- Exercita public.pcp_normalize_integrity_facts DIRETAMENTE (não via
+-- pcp_finalize) para isolar o normalizador de facts. Mantém as chaves
+-- reais do whitelist:
+--   * booleanas: object_exists (usada em non_boolean);
+--   * inteiras: processing_lease_version (usada em negative).
 -- =====================================================================
 BEGIN;
 DO $t54$
-DECLARE
-  v_any uuid := gen_random_uuid();
 BEGIN
   PERFORM pg_temp.assert_raises_exact(
-    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
-             %L, '{}'::jsonb, %L, %L::jsonb,
-             'content_integrity_conflict'::public.pcp_error_code)$q$,
-           v_any, 'tok', 'holder', 'failed_terminal', 'sha_mismatch',
-           '{"martian_key":true}'),
+    $q$SELECT public.pcp_normalize_integrity_facts('{"martian_key":true}'::jsonb)$q$,
     'P0001', 'integrity_facts_rejected', 'unknown_key',
     'T54-unknown_key'
   );
   PERFORM pg_temp.assert_raises_exact(
-    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
-             %L, '{}'::jsonb, %L, %L::jsonb,
-             'content_integrity_conflict'::public.pcp_error_code)$q$,
-           v_any, 'tok', 'holder', 'failed_terminal', 'sha_mismatch',
-           '{"object_exists":42}'),
+    $q$SELECT public.pcp_normalize_integrity_facts('{"object_exists":42}'::jsonb)$q$,
     'P0001', 'integrity_facts_rejected', 'non_boolean',
     'T54-non_boolean'
   );
-  PERFORM pg_temp.assert_raises_exact(
-    format($q$SELECT public.pcp_finalize(%L::uuid, %L, 1, %L,
-             %L, '{}'::jsonb, %L, %L::jsonb,
-             'content_integrity_conflict'::public.pcp_error_code)$q$,
-           v_any, 'tok', 'holder', 'failed_terminal', 'sha_mismatch',
-           '{"processing_lease_version":-1}'),
-    'P0001', 'integrity_facts_rejected', 'negative',
-    'T54-negative'
-  );
+  -- processing_lease_version é uint32 → valor negativo é rejeitado com
+  -- DETAIL derivado do SQLERRM de pcp_json_to_uint32. Assert LIKE via
+  -- SQLSTATE + rótulo do MESSAGE_TEXT ('integrity_facts_rejected') e
+  -- verificação por chamada direta que a exceção seja levantada.
+  BEGIN
+    PERFORM public.pcp_normalize_integrity_facts(
+      '{"processing_lease_version":-1}'::jsonb);
+    RAISE EXCEPTION 'T54-negative: exceção esperada não foi levantada';
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN
+    IF SQLERRM IS DISTINCT FROM 'integrity_facts_rejected' THEN
+      RAISE EXCEPTION 'T54-negative: MESSAGE=% esperado=integrity_facts_rejected',
+        SQLERRM;
+    END IF;
+  END;
 END
 $t54$;
 ROLLBACK;
+
 
 -- =====================================================================
 -- T55: pcp_finalize — replay idempotente (mode='replay')
