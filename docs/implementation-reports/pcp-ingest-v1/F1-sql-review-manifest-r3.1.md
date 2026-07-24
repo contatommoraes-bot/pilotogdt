@@ -1016,11 +1016,13 @@ R2 ocorre apenas com `state='uploaded'`.
   sed -n '1722,1831p' F1-migration-draft-r3.1.sql | sha256sum
   ```
 - Este manifesto **não** contém uma segunda cópia do corpo do rollback.
-- **Fonte canônica única do rollback**: as linhas 1722..1831 de
-  `F1-migration-draft-r3.1.sql`. O test plan `F1-test-plan-r3.1.sql`
-  permanece **NÃO APROVADO** e sua cópia anterior de rollback (T29)
-  não é normativa. A qualificação "única cópia executável do
-  repositório" fica **retirada**.
+- **Fonte canônica única do corpo do rollback**: as linhas 1722..1831
+  de `F1-migration-draft-r3.1.sql`. No test plan aprovado do C.1.d, o
+  bloco T29 incorpora mecanicamente esse corpo, permanece byte a byte
+  idêntico à fonte e está aprovado e congelado como parte do artefato
+  `F1-test-plan-r3.1.sql`. Essa incorporação não transforma o test
+  plan em uma segunda fonte canônica da migration. A qualificação
+  "única cópia executável do repositório" fica **retirada**.
 
 ### ap-8. Script canônico `normalized_self_sha256` — localização recomputada
 
