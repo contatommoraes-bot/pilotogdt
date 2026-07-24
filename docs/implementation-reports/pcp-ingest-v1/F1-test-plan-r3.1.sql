@@ -310,6 +310,161 @@ BEGIN
 END
 $fn$;
 
+-- Helpers de análise booleana consciente de profundidade (C.1.b.4).
+-- Usados por T6 e T17 para preservar o agrupamento lógico dos parênteses,
+-- rejeitando árvores AND/OR semanticamente diferentes que colapsariam sob
+-- uma remoção global de parênteses. Nenhum destes helpers cria objeto
+-- permanente; todos vivem em pg_temp e são criados uma única vez antes
+-- de T1. Percorrem a expressão caractere a caractere respeitando strings
+-- SQL (aspas simples com escape por aspa dupla) e profundidade de
+-- parênteses. Não removem parênteses de chamadas de função (ex.
+-- auth.uid(), is_management(...)).
+
+-- pg_temp.pcp_strip_outer_parens(_s): remove SOMENTE pares de parênteses
+-- que envolvem integralmente a expressão inteira. Aplica-se em loop até
+-- não haver mais casca externa redundante. Nunca remove parênteses
+-- internos de agrupamentos AND/OR nem de chamadas de função.
+CREATE OR REPLACE FUNCTION pg_temp.pcp_strip_outer_parens(_s text)
+RETURNS text LANGUAGE plpgsql IMMUTABLE AS $fn$
+DECLARE
+  s      text := btrim(coalesce(_s,''));
+  n      int;
+  i      int;
+  depth  int;
+  in_str boolean;
+  ch     text;
+  wraps  boolean;
+BEGIN
+  LOOP
+    s := btrim(s);
+    n := length(s);
+    IF n < 2 OR left(s,1) <> '(' OR right(s,1) <> ')' THEN
+      RETURN s;
+    END IF;
+    depth  := 0;
+    in_str := false;
+    wraps  := true;
+    i      := 1;
+    WHILE i <= n LOOP
+      ch := substr(s, i, 1);
+      IF in_str THEN
+        IF ch = '''' THEN
+          IF i < n AND substr(s, i+1, 1) = '''' THEN
+            i := i + 1;  -- aspa duplicada dentro de string
+          ELSE
+            in_str := false;
+          END IF;
+        END IF;
+      ELSE
+        IF ch = '''' THEN
+          in_str := true;
+        ELSIF ch = '(' THEN
+          depth := depth + 1;
+        ELSIF ch = ')' THEN
+          depth := depth - 1;
+          IF depth = 0 AND i < n THEN
+            wraps := false;
+            EXIT;
+          END IF;
+        END IF;
+      END IF;
+      i := i + 1;
+    END LOOP;
+    IF NOT wraps THEN
+      RETURN s;
+    END IF;
+    s := substr(s, 2, n - 2);
+  END LOOP;
+END
+$fn$;
+
+-- pg_temp.pcp_split_top(_s,_op): devolve os ramos separados pelo operador
+-- AND/OR quando encontrado EXCLUSIVAMENTE no nível zero de parênteses e
+-- fora de strings SQL. Match por palavra (word-boundary manual, ASCII) e
+-- case-insensitive. Ramos internos com o mesmo operador dentro de um
+-- grupo parentetizado NÃO são divididos. Devolve o array de trechos na
+-- ordem de ocorrência; sem ocorrência de nível zero, devolve um array de
+-- um único elemento igual à expressão inteira.
+CREATE OR REPLACE FUNCTION pg_temp.pcp_split_top(_s text, _op text)
+RETURNS text[] LANGUAGE plpgsql IMMUTABLE AS $fn$
+DECLARE
+  s         text := coalesce(_s,'');
+  n         int  := length(s);
+  i         int  := 1;
+  depth     int  := 0;
+  in_str    boolean := false;
+  ch        text;
+  parts     text[] := ARRAY[]::text[];
+  start_pos int  := 1;
+  oplen     int  := length(_op);
+  before_c  text;
+  after_c   text;
+  advanced  boolean;
+BEGIN
+  WHILE i <= n LOOP
+    advanced := false;
+    ch := substr(s, i, 1);
+    IF in_str THEN
+      IF ch = '''' THEN
+        IF i < n AND substr(s, i+1, 1) = '''' THEN
+          i := i + 2;
+          advanced := true;
+        ELSE
+          in_str := false;
+        END IF;
+      END IF;
+    ELSE
+      IF ch = '''' THEN
+        in_str := true;
+      ELSIF ch = '(' THEN
+        depth := depth + 1;
+      ELSIF ch = ')' THEN
+        depth := depth - 1;
+      ELSIF depth = 0
+        AND i + oplen - 1 <= n
+        AND upper(substr(s, i, oplen)) = upper(_op)
+      THEN
+        before_c := CASE WHEN i = 1 THEN ' ' ELSE substr(s, i-1, 1) END;
+        after_c  := CASE WHEN i + oplen > n THEN ' ' ELSE substr(s, i+oplen, 1) END;
+        IF before_c !~ '[A-Za-z0-9_]' AND after_c !~ '[A-Za-z0-9_]' THEN
+          parts := parts || substr(s, start_pos, i - start_pos);
+          i := i + oplen;
+          start_pos := i;
+          advanced := true;
+        END IF;
+      END IF;
+    END IF;
+    IF NOT advanced THEN
+      i := i + 1;
+    END IF;
+  END LOOP;
+  parts := parts || substr(s, start_pos, n - start_pos + 1);
+  RETURN parts;
+END
+$fn$;
+
+-- pg_temp.pcp_norm_atom(_s): normaliza um átomo escalar (folha da árvore
+-- booleana, sem AND/OR de nível zero). Preserva parênteses de chamadas
+-- de função; remove SOMENTE parênteses que envolvem integralmente o
+-- átomo. Colapsa whitespace, tira ::text, tira qualificação public.,
+-- normaliza espaço ao redor de '=' e capitaliza IS NULL / IS NOT NULL.
+CREATE OR REPLACE FUNCTION pg_temp.pcp_norm_atom(_s text)
+RETURNS text LANGUAGE plpgsql IMMUTABLE AS $fn$
+DECLARE
+  s text := _s;
+BEGIN
+  s := pg_temp.pcp_strip_outer_parens(s);
+  s := regexp_replace(s, '::text', '', 'g');
+  s := regexp_replace(s, 'public\.', '', 'g');
+  s := regexp_replace(s, '\s+', ' ', 'g');
+  s := btrim(s);
+  s := regexp_replace(s, '\s*=\s*', '=', 'g');
+  s := regexp_replace(s, '\mis\s+not\s+null\M', 'IS NOT NULL', 'gi');
+  s := regexp_replace(s, '\mis\s+null\M', 'IS NULL', 'gi');
+  RETURN s;
+END
+$fn$;
+
 -- T1: quatro ENUMs F1 existem no schema public com labels físicos
 --     EXATOS, na quantidade e ordem aprovadas. Qualquer ausência,
 --     excesso, troca ou reordenação falha o teste.
