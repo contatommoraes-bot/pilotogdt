@@ -373,6 +373,15 @@ $gate55$;
 --       - nao expressa grantor/grant option de forma exata.
 -- =====================================================================
 
+CREATE TEMP TABLE t_acl_actual(
+  phase          text NOT NULL,
+  table_name     text NOT NULL,
+  grantee_name   text NOT NULL,
+  grantor_name   text NOT NULL,
+  privilege_type text NOT NULL,
+  is_grantable   boolean NOT NULL
+) ON COMMIT DROP;
+
 CREATE OR REPLACE FUNCTION pg_temp.f_capture_acl(p_phase text)
 RETURNS void
 LANGUAGE plpgsql
@@ -393,15 +402,6 @@ BEGIN
   WHERE n.nspname = 'public' AND c.relkind = 'r';
 END
 $fn$;
-
-CREATE TEMP TABLE t_acl_actual(
-  phase          text NOT NULL,
-  table_name     text NOT NULL,
-  grantee_name   text NOT NULL,
-  grantor_name   text NOT NULL,
-  privilege_type text NOT NULL,
-  is_grantable   boolean NOT NULL
-) ON COMMIT DROP;
 
 SELECT pg_temp.f_capture_acl('PRE');
 
@@ -960,7 +960,7 @@ BEGIN
   FROM t_acl_actual WHERE phase = 'POST';
 
   IF (a_anon, a_auth, a_svc, a_tot) IS DISTINCT FROM (0, 43, 88, 131) THEN
-    RAISE EXCEPTION 'GATE11.5 FAIL: cardinalidades POST = %/%/%/%s (esperado 0/43/88/131)',
+    RAISE EXCEPTION 'GATE11.5 FAIL: cardinalidades POST = %/%/%/% (esperado 0/43/88/131)',
       a_anon, a_auth, a_svc, a_tot;
   END IF;
 
