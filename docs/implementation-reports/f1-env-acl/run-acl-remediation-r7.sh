@@ -60,7 +60,7 @@ ok()  { printf 'GATE OK    %s\n' "$1"; }
 # ---------------------------------------------------------------------
 [ -e "$SQL_FILE" ] || die "SQL ausente: ${SQL_FILE}" 3
 [ -f "$SQL_FILE" ] || die "SQL nao e arquivo regular: ${SQL_FILE}" 3
-[ -L "$SQL_FILE" ] && die "SQL e symlink: ${SQL_FILE}" 3
+if [ -L "$SQL_FILE" ]; then die "SQL e symlink: ${SQL_FILE}" 3; fi
 [ -r "$SQL_FILE" ] || die "SQL nao legivel: ${SQL_FILE}" 3
 ok '02 arquivo SQL existente, regular, nao-symlink e legivel'
 
@@ -187,6 +187,8 @@ case "$uri_host" in *"$HOMOLOG_REF"*|aws-*.pooler.supabase.com) assert 13 'host 
 case "$uri_user" in *"$HOMOLOG_REF") assert 14 'projeto de homologacao ancorado no username' 1 ;;
                     *)               assert 14 'projeto de homologacao ancorado no username' 0 ;; esac
 
+raw_pass="$uri_pass"
+pct_decode() { printf '%b' "$(printf '%s' "$1" | sed -e 's/+/ /g' -e 's/%/\\x/g')"; }
 unset uri_pass userinfo rest
 
 if [ "$fail_count" -ne 0 ] || [ "$uri_ok" -ne 14 ]; then
@@ -218,7 +220,8 @@ chmod 600 -- "$SERVICE_FILE"
   printf 'port=%s\n'     "$uri_port"
   printf 'dbname=%s\n'   "$uri_path"
   printf 'user=%s\n'     "$uri_user"
-  printf 'password=%s\n' "$(printf '%s' "${HOMOLOG_DATABASE_URL#*://}" | sed -e 's/@[^@]*$//' -e 's/^[^:]*://')"
+  # senha percent-decodificada (libpq nao decodifica valores de service file)
+  printf 'password=%s\n' "$(pct_decode "$raw_pass")"
   printf 'sslmode=require\n'
 } > "$SERVICE_FILE"
 
