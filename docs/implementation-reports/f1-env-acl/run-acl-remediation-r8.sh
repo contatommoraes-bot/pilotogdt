@@ -313,11 +313,30 @@ if [ "${ACL_R8_EXECUTE:-0}" != "1" ]; then
 fi
 
 PSQL_BIN="${PSQL_BIN:-psql}"
+PSQL_PID=''
 rc=0
+
+# Durante a execucao do filho, INT/TERM propagam o sinal ao psql, limpam o
+# diretorio temporario e saem com o codigo canonico (130/143). Fora dessa
+# janela valem os traps de topo.
+on_signal() { # on_signal <SIGNAL> <exit-code>
+  if [ -n "$PSQL_PID" ]; then kill -"$1" "$PSQL_PID" 2>/dev/null || true; wait "$PSQL_PID" 2>/dev/null || true; fi
+  cleanup
+  trap - EXIT
+  exit "$2"
+}
+trap 'on_signal INT 130'  INT
+trap 'on_signal TERM 143' TERM
+
 "$PSQL_BIN" -X --no-psqlrc \
   -v ON_ERROR_STOP=1 --single-transaction \
-  -f "$SQL_FILE" || rc=$?
+  -f "$SQL_FILE" &
+PSQL_PID=$!
+wait "$PSQL_PID" || rc=$?
+PSQL_PID=''
 
+trap 'exit 130' INT
+trap 'exit 143' TERM
 cleanup
 trap - EXIT
 exit "$rc"
