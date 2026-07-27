@@ -7,20 +7,24 @@
 -- ENTRYPOINT UNICO ADMITIDO (futuro, em homologacao isolada):
 --   bash docs/implementation-reports/f1-env-acl/run-acl-remediation-r7.sh
 --
--- O wrapper aplica o gate URI 12/12 sobre HOMOLOG_DATABASE_URL e so entao invoca:
---   psql "$HOMOLOG_DATABASE_URL" -X --no-psqlrc \
---        -v ON_ERROR_STOP=1 --single-transaction \
---        -f docs/implementation-reports/f1-env-acl/acl-remediation-r7.sql
+-- O wrapper valida (nesta ordem) integridade SHA-256 deste arquivo, tipo/permissao
+-- do arquivo, parsing ESTRUTURAL da URI, projeto exato de homologacao e ambiente
+-- libpq sanitizado. A URI NUNCA e passada em argv: a conexao usa um service file
+-- temporario 0600 (PGSERVICEFILE + PGSERVICE). Invocacao futura:
+--   psql -X --no-psqlrc -v ON_ERROR_STOP=1 --single-transaction \
+--        -f <SCRIPT_DIR>/acl-remediation-r7.sql
 --
 -- INVOCACAO INVALIDA: executar este arquivo diretamente (psql manual, editor,
 -- console SQL) SEM o wrapper. Sem --single-transaction o script pode operar em
 -- AUTOCOMMIT, e cada REVOKE/ALTER DEFAULT PRIVILEGES tornar-se-ia persistente
--- ainda que um gate posterior falhasse. O arquivo NAO contem, e nao deve conter,
--- BEGIN/COMMIT/ROLLBACK/SAVEPOINT: a atomicidade e integralmente delegada ao
--- wrapper.
+-- ainda que um gate posterior falhasse. O arquivo NAO contem BEGIN, COMMIT,
+-- ROLLBACK ou SAVEPOINT como COMANDOS TRANSACIONAIS DE NIVEL SUPERIOR; BEGIN
+-- internos de PL/pgSQL (corpo de funcoes e blocos DO) SAO ESPERADOS e legitimos.
+-- A atomicidade e integralmente delegada ao wrapper.
 --
 -- INVARIANTES DO ARQUIVO:
---   * nenhum BEGIN / COMMIT / ROLLBACK / SAVEPOINT
+--   * nenhum BEGIN / COMMIT / ROLLBACK / SAVEPOINT de nivel superior
+--     (BEGIN de PL/pgSQL sao esperados e nao violam esta invariante)
 --   * nenhum GRANT
 --   * nenhuma alteracao em service_role nas 11 tabelas
 --   * nenhuma alteracao no DEFAULT ACL global (defaclnamespace = 0)
