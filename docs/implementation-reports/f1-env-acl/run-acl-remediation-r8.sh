@@ -131,14 +131,14 @@ PASSFILE="${TMPDIR_RUN}/pgpass"
 
 # ---------------------------------------------------------------------
 # 4/5. Parsing ESTRUTURAL da URI em Python 3 e gravacao do PGPASSFILE 0600.
-#      A URI entra por STDIN (nunca argv). A senha decodificada nunca volta
+#      A URI entra pelo AMBIENTE (nunca argv). A senha decodificada nunca volta
 #      ao shell: o proprio parser escreve a linha libpq escapada no arquivo.
 #      Saida do parser: apenas rotulos OK/FALHA e componentes NAO sensiveis.
 # ---------------------------------------------------------------------
 set +e
 PARSE_OUT="$(
-  printf '%s' "${HOMOLOG_DATABASE_URL}" | python3 - \
-    "$PASSFILE" "$EXPECTED_USER" "$HOMOLOG_REF" "$PROD_REF" "$EXPECTED_PORT" "$EXPECTED_DB" <<'PYEOF'
+  python3 - "$PASSFILE" "$EXPECTED_USER" "$HOMOLOG_REF" "$PROD_REF" \
+           "$EXPECTED_PORT" "$EXPECTED_DB" <<'PYEOF'
 import fnmatch
 import os
 import re
@@ -146,7 +146,9 @@ import sys
 from urllib.parse import urlsplit, unquote
 
 passfile, expected_user, homolog_ref, prod_ref, expected_port, expected_db = sys.argv[1:7]
-raw = sys.stdin.read()
+# A URI e lida do AMBIENTE (nunca de argv, nunca de stdin — stdin transporta
+# o proprio programa) e nunca e impressa.
+raw = os.environ["HOMOLOG_DATABASE_URL"]
 
 ok_count = 0
 fail_count = 0
