@@ -9,8 +9,9 @@
 --
 -- O wrapper valida (nesta ordem) integridade SHA-256 deste arquivo, tipo/permissao
 -- do arquivo, parsing ESTRUTURAL da URI, projeto exato de homologacao e ambiente
--- libpq sanitizado. A URI NUNCA e passada em argv: a conexao usa um service file
--- temporario 0600 (PGSERVICEFILE + PGSERVICE). Invocacao futura:
+-- libpq sanitizado. A URI NUNCA e passada em argv nem a senha em PGPASSWORD: a
+-- conexao usa um PGPASSFILE temporario 0600. Invocacao futura (processo filho,
+-- sem exec, com cleanup garantido e preservacao do exit code):
 --   psql -X --no-psqlrc -v ON_ERROR_STOP=1 --single-transaction \
 --        -f <SCRIPT_DIR>/acl-remediation-r8.sql
 --
