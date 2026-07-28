@@ -1,0 +1,126 @@
+name: F1 ENV ACL R9 - homologacao manual
+
+run-name: "R9 homologacao | actor=${{ github.actor }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      authorization:
+        description: "Digite exatamente: EXECUTAR-R9-HOMOLOG"
+        required: true
+        type: string
+      isolated_window:
+        description: "Confirma janela sem sessoes administrativas concorrentes?"
+        required: true
+        type: choice
+        default: "NAO"
+        options:
+          - "NAO"
+          - "CONFIRMO"
+      scope_lock:
+        description: "Digite exatamente: SOMENTE-R9-HOMOLOG"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: f1-env-acl-r9-homolog
+  cancel-in-progress: false
+
+jobs:
+  execute-r9:
+    name: Executar R9 somente em homologacao
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Validar autorizacao e contexto
+        shell: bash
+        env:
+          AUTHORIZATION: ${{ inputs.authorization }}
+          ISOLATED_WINDOW: ${{ inputs.isolated_window }}
+          SCOPE_LOCK: ${{ inputs.scope_lock }}
+        run: |
+          set -Eeuo pipefail
+
+          test "$GITHUB_REPOSITORY" = "contatommoraes-bot/pilotogdt"
+          test "$GITHUB_ACTOR" = "contatommoraes-bot"
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_REF" = "refs/heads/main"
+
+          test "$AUTHORIZATION" = "EXECUTAR-R9-HOMOLOG"
+          test "$ISOLATED_WINDOW" = "CONFIRMO"
+          test "$SCOPE_LOCK" = "SOMENTE-R9-HOMOLOG"
+
+          echo "Autorizacao manual e escopo validados."
+
+      - name: Obter repositorio sem persistir credenciais
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Conferir integridade congelada da R9
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          cd docs/implementation-reports/f1-env-acl
+
+          REPORT="F1-ENV-1-4B-ACL-REMEDIATION-PLAN-R9.md"
+          SQL="acl-remediation-r9.sql"
+          WRAPPER="run-acl-remediation-r9.sh"
+          SIDECAR="F1-ENV-1-4B-ACL-REMEDIATION-PLAN-R9.sha256"
+
+          test -f "$REPORT"
+          test -f "$SQL"
+          test -f "$WRAPPER"
+          test -f "$SIDECAR"
+
+          printf '%s  %s\n' \
+            "c70f419ba9f886d721d1630d8e199e4be58a072979bcd8f003641d0098d429f0" \
+            "$REPORT" | sha256sum -c -
+
+          printf '%s  %s\n' \
+            "5ac79d339baa2127b07d986e74fad27439e3d2befba7bca72d5dd8f9f0fd7ec8" \
+            "$SQL" | sha256sum -c -
+
+          printf '%s  %s\n' \
+            "8792989f55259725abb534eb09ca7e219c05ae9d07330422eb45a4d466cbc93e" \
+            "$WRAPPER" | sha256sum -c -
+
+          sha256sum -c "$SIDECAR"
+
+          echo "Integridade da R9 confirmada."
+
+      - name: Instalar cliente PostgreSQL
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client
+          command -v psql
+          psql --version
+
+      - name: Executar wrapper R9 autorizado
+        shell: bash
+        env:
+          HOMOLOG_DATABASE_URL: ${{ secrets.HOMOLOG_DATABASE_URL }}
+          ACL_R9_EXECUTE: "1"
+        run: |
+          set -Eeuo pipefail
+          umask 077
+
+          test -n "${HOMOLOG_DATABASE_URL:-}"
+
+          cd docs/implementation-reports/f1-env-acl
+
+          chmod 500 run-acl-remediation-r9.sh
+          chmod 400 acl-remediation-r9.sql
+          chmod 400 F1-ENV-1-4B-ACL-REMEDIATION-PLAN-R9.md
+          chmod 400 F1-ENV-1-4B-ACL-REMEDIATION-PLAN-R9.sha256
+
+          ./run-acl-remediation-r9.sh
