@@ -102,8 +102,24 @@ jobs:
           set -Eeuo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends postgresql-client
-          command -v psql
-          psql --version
+
+          mapfile -t PSQL_VERSIONED < <(
+            find /usr/lib/postgresql -mindepth 3 -maxdepth 3 \
+              -path '/usr/lib/postgresql/*/bin/psql' \
+              -type f ! -type l -print | sort -V
+          )
+          test "${#PSQL_VERSIONED[@]}" -gt 0
+          PSQL_SOURCE="${PSQL_VERSIONED[-1]}"
+
+          sudo install -o root -g root -m 0755 \
+            -- "$PSQL_SOURCE" /usr/local/bin/psql
+
+          test -f /usr/local/bin/psql
+          test ! -L /usr/local/bin/psql
+          test -x /usr/local/bin/psql
+          test "$(stat -c '%a' -- /usr/local/bin/psql)" = "755"
+          test "$(stat -c '%U:%G' -- /usr/local/bin/psql)" = "root:root"
+          test "$(command -v psql)" = "/usr/local/bin/psql"
 
       - name: Executar wrapper R9 autorizado
         shell: bash
