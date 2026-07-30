@@ -1,16 +1,17 @@
 # F1-ENV.1.4B-ACL-REMEDIATION-PLAN-R9 — RELATÓRIO
 
-> **Natureza:** exclusivamente documental e de preparação técnica.
+> **Natureza:** documentação, preparação técnica e registro auditável das tentativas em homologação.
 > **Artefatos produzidos:**
 > `docs/implementation-reports/f1-env-acl/acl-remediation-r9.sql`
 > `docs/implementation-reports/f1-env-acl/run-acl-remediation-r9.sh`
 > `docs/implementation-reports/f1-env-acl/F1-ENV-1-4B-ACL-REMEDIATION-PLAN-R9.sha256`
 >
-> **Nesta preparação:** zero SQL executado · zero `psql` real executado · zero conexão ·
-> zero coleta read-only · zero acesso à produção · zero migration 38+ · zero F1.
-> O wrapper foi validado somente em modo documental e com mock interno fixo,
-> usando URIs sintéticas. A migration 37 permanece aplicada e **não congelada**.
-> A entrega da R9 **não autoriza execução real**.
+> **Histórico operacional:** houve três tentativas em homologação. As duas primeiras
+> abortaram antes de qualquer processo filho, conexão ou SQL. Na terceira, o `psql`
+> iniciou, conectou em homologação e iniciou o SQL, que falhou no gate PRE-LOCK com
+> `rc=3`, antes de qualquer `LOCK` ou `REVOKE`; a transação única efetuou rollback.
+> Não houve acesso à produção, migration 38+ ou execução de F1. Uma nova execução
+> real exige autorização operacional explícita.
 
 ---
 
@@ -24,7 +25,7 @@
 | 4 | `clean()` rejeitava C0/DEL, mas não controles Unicode C1 nem separadores de linha/parágrafo | O parser importa `unicodedata` e rejeita categorias `Cc`, `Zl` e `Zp` após percent-decoding, incluindo `U+0085`, `U+2028` e `U+2029`. |
 | 5 | Ambiente mínimo era apenas declarativo | O processo filho é iniciado por `env -i`, recebendo somente `HOME` temporário, `LC_ALL`, `PATH` controlado e os seis parâmetros libpq aprovados: `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSFILE`, `PGSSLMODE`. |
 | 6 | Tratamento de sinais dependia de filho em background | O filho permanece em primeiro plano e no mesmo process group. SIGINT/SIGTERM de terminal atingem o filho diretamente; traps do wrapper garantem cleanup e códigos 130/143. |
-| 7 | Conteúdo SQL | Preservado integralmente da R8 no corpo executável; apenas renomes R8→R9 e atualização documental do cabeçalho. |
+| 7 | Compatibilidade de tipos internos do PostgreSQL | A lógica de ACL foi preservada. Foram adicionados somente sete casts explícitos `::text` nas serializações de campos internos `"char"`, sem alterar comparações, gates, `LOCK`, `REVOKE` ou ordem de execução. |
 
 ---
 
@@ -51,9 +52,9 @@ Sem `ACL_R9_EXECUTE=1` e sem `ACL_R9_TEST_MODE=1`, o wrapper:
 - Verifica que o `PGPASSFILE` é regular, não symlink e possui permissão 0600.
 - Permite apenas controles sintéticos de resultado, espera e conferência do sufixo do `PGPASSFILE`.
 
-### 2.3 Modo real futuro — `ACL_R9_EXECUTE=1`
+### 2.3 Modo real — `ACL_R9_EXECUTE=1`
 
-Continua **não autorizado** nesta entrega. Quando/se houver autorização explícita:
+Cada execução real exige autorização operacional explícita. Nesse modo:
 
 - `PSQL_BIN` externo causa abort antes de qualquer conexão;
 - `PATH` é substituído por uma lista controlada;
@@ -154,9 +155,11 @@ O filho é criado com `env -i`. Os únicos parâmetros libpq presentes são:
 
 ---
 
-## 6. Preservação integral do SQL R8
+## 6. Preservação da lógica de ACL e compatibilidade de tipos
 
-A comparação automatizada foi feita a partir do primeiro comando executável (`SET LOCAL statement_timeout`). Após normalizar somente `R9/r9` para `R8/r8`, o corpo executável é idêntico ao SQL R8.
+A lógica de ACL da R9 foi preservada. A correção posterior à terceira tentativa adiciona somente sete casts explícitos `::text` para eliminar ambiguidades do operador de concatenação com campos internos `"char"` do PostgreSQL: `typtype`, dois usos de `relkind`, `attidentity`, `attgenerated`, `prokind` e `provolatile`.
+
+Não foram alterados comparações, gates, `LOCK`, `REVOKE`, migrations, ordem de execução ou regras de ACL. Como os sete casts alteram bytes do arquivo, o SQL corrigido não é byte a byte idêntico à versão anterior.
 
 Permanecem preservados:
 
@@ -180,9 +183,9 @@ Permanecem preservados:
 
 ---
 
-## 7. Validação local T1–T21
+## 7. Validação local anterior T1–T21
 
-Todos os testes usaram URIs sintéticas. Nenhum teste chamou `psql` real ou abriu conexão.
+Todos esses testes locais anteriores usaram URIs sintéticas. Nenhum deles chamou `psql` real ou abriu conexão; essa afirmação se limita à bateria T1–T21 e não às tentativas reais registradas na seção 8.
 
 | Teste | Cenário | Resultado |
 |---|---|---|
@@ -212,28 +215,39 @@ Além dos 21 cenários, foram feitas asserções separadas de cleanup, mensagens
 
 ---
 
-## 8. SHA-256
+## 8. Histórico das tentativas reais em homologação
 
-| Artefato | SHA-256 |
-|---|---|
-| `acl-remediation-r9.sql` | `5ac79d339baa2127b07d986e74fad27439e3d2befba7bca72d5dd8f9f0fd7ec8` |
-| `run-acl-remediation-r9.sh` | `8792989f55259725abb534eb09ca7e219c05ae9d07330422eb45a4d466cbc93e` |
-| relatório R9 | registrado no sidecar após a finalização deste documento |
+1. **Primeira tentativa:** abortada nos gates estruturais da URI, sem criação de processo filho, conexão ou execução de SQL.
+2. **Segunda tentativa:** abortada porque o `psql` canônico apresentou permissão `777`, sem criação de processo filho, conexão ou execução de SQL.
+3. **Terceira tentativa:** `psql` iniciado, conexão estabelecida em homologação e SQL iniciado. A execução falhou em `pg_temp.f_gate_relkind(text)`, chamado por `f_gates_critical('PRE-LOCK')`, com `rc=3`, antes do primeiro `LOCK` e de qualquer `REVOKE`. A opção `--single-transaction` garantiu rollback da transação.
 
-A autoverificação do wrapper cobre somente o SQL. Os hashes do SQL **e do wrapper** deverão ser congelados externamente e conferidos antes de qualquer autorização real.
+Não deve haver nova execução sem autorização operacional específica.
 
 ---
 
-## 9. Estado final
+## 9. SHA-256
 
-- SQL executado: **zero**;
-- `psql` real executado: **zero**;
-- conexões: **zero**;
-- coleta read-only: **zero**;
+| Artefato | SHA-256 |
+|---|---|
+| `acl-remediation-r9.sql` | `e06fd1378d150d34067fc4d365bdff9f083e3698ebf2976940824e58f9a26f4c` |
+| `run-acl-remediation-r9.sh` | `2f90128a94f3607fdaeae7f3d3d2aae3770a7f811dcb84cae73852d5682848a0` |
+| relatório R9 | registrado no sidecar após a finalização deste documento |
+
+A autoverificação do wrapper cobre somente o SQL. Os hashes do SQL **e do wrapper** são congelados externamente no sidecar e no workflow e devem ser conferidos antes de qualquer autorização real.
+
+---
+
+## 10. Estado final
+
+- SQL: **iniciado na terceira tentativa e interrompido no PRE-LOCK**;
+- `psql` real: **iniciado na terceira tentativa**;
+- conexões: **uma conexão em homologação na terceira tentativa**;
+- resultado transacional: **rollback por `--single-transaction`, antes de `LOCK` e `REVOKE`**;
 - acesso à produção: **zero**;
 - migration 38+: **zero**;
 - F1 / F1-EXEC.1: **zero**;
-- wrapper: executado apenas em modo documental e mock interno, sem rede;
+- wrapper: **três tentativas reais registradas na seção 8**;
+- lógica de ACL: **preservada; somente sete casts explícitos `::text` adicionados**;
 - migration 37: **aplicada em homologação e não congelada**.
 
 **F1-ENV.1.4B-ACL-REMEDIATION-PLAN-R9 — PREPARADO PARA AUDITORIA DOCUMENTAL.**
