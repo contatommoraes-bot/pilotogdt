@@ -298,7 +298,7 @@ BEGIN
 
   -- tipos: enums, dominios, ranges, multiranges e tipos base pcp_*
   -- em public/admin_internal (pg_type), inclusive nomes oficiais F1.
-  SELECT count(*), string_agg(ns.nspname||'.'||t.typname||'('||t.typtype||')', ',' ORDER BY ns.nspname, t.typname)
+  SELECT count(*), string_agg(ns.nspname||'.'||t.typname||'('||t.typtype::text||')', ',' ORDER BY ns.nspname, t.typname)
     INTO n, txt
     FROM pg_type t JOIN pg_namespace ns ON ns.oid=t.typnamespace
    WHERE ns.nspname IN ('public','admin_internal')
@@ -432,7 +432,7 @@ DECLARE n int; txt text;
 BEGIN
   SELECT count(*), string_agg(x, ',' ORDER BY x) INTO n, txt
     FROM (
-      SELECT e.table_name||': esperado='||e.relkind||' real='||coalesce(c.relkind::text,'AUSENTE') AS x
+      SELECT e.table_name||': esperado='||e.relkind::text||' real='||coalesce(c.relkind::text,'AUSENTE') AS x
         FROM t_relkind_expected e
         LEFT JOIN (
           SELECT c.relname, c.relkind
@@ -735,7 +735,7 @@ DECLARE r record; acc text := ''; c bigint;
 BEGIN
   INSERT INTO t_fp(phase,name,value)
   SELECT _phase,'fp_tables', md5(coalesce(string_agg(x,'|' ORDER BY x),''))
-  FROM (SELECT c.relname||';'||c.relkind||';'||pg_get_userbyid(c.relowner)||';'||
+  FROM (SELECT c.relname||';'||c.relkind::text||';'||pg_get_userbyid(c.relowner)||';'||
                c.relrowsecurity||';'||c.relforcerowsecurity AS x
         FROM pg_class c JOIN pg_namespace ns ON ns.oid=c.relnamespace
         WHERE ns.nspname='public') q;
@@ -743,7 +743,7 @@ BEGIN
   INSERT INTO t_fp(phase,name,value)
   SELECT _phase,'fp_columns', md5(coalesce(string_agg(x,'|' ORDER BY x),''))
   FROM (SELECT c.relname||'.'||a.attname||';'||a.atttypid::regtype::text||';'||a.attnotnull||';'||
-               coalesce(a.attidentity,'')||';'||coalesce(a.attgenerated,'')||';'||a.attnum AS x
+               coalesce(a.attidentity::text,'')||';'||coalesce(a.attgenerated::text,'')||';'||a.attnum AS x
         FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
         JOIN pg_namespace ns ON ns.oid=c.relnamespace
         WHERE ns.nspname='public' AND c.relkind IN ('r','p') AND a.attnum>0 AND NOT a.attisdropped) q;
@@ -768,7 +768,7 @@ BEGIN
   INSERT INTO t_fp(phase,name,value)
   SELECT _phase,'fp_functions_partial', md5(coalesce(string_agg(x,'|' ORDER BY x),''))
   FROM (SELECT ns.nspname||'.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')'||';'||
-               p.prokind||';'||p.prosecdef||';'||p.provolatile||';'||p.proisstrict||';'||
+               p.prokind::text||';'||p.prosecdef||';'||p.provolatile::text||';'||p.proisstrict||';'||
                p.proleakproof||';'||l.lanname||';'||pg_get_userbyid(p.proowner)||';'||
                coalesce(array_to_string(p.proconfig,','),'')||';'||
                coalesce(p.proacl::text,'')||';'||md5(coalesce(p.prosrc,'')) AS x

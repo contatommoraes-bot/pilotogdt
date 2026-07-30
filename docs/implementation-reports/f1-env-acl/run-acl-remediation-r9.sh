@@ -31,7 +31,7 @@ hash -r 2>/dev/null || true
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SQL_FILE="${SCRIPT_DIR}/acl-remediation-r9.sql"
-SQL_SHA256_EXPECTED='5ac79d339baa2127b07d986e74fad27439e3d2befba7bca72d5dd8f9f0fd7ec8'
+SQL_SHA256_EXPECTED='e06fd1378d150d34067fc4d365bdff9f083e3698ebf2976940824e58f9a26f4c'
 
 HOMOLOG_REF='fqqffqfsqjxiklizuqto'
 PROD_REF='fipyeknmajdkihuowrpk'

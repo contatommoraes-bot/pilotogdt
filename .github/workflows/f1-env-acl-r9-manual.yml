@@ -81,15 +81,15 @@ jobs:
           test -f "$SIDECAR"
 
           printf '%s  %s\n' \
-            "c70f419ba9f886d721d1630d8e199e4be58a072979bcd8f003641d0098d429f0" \
+            "ed0265a301417937ffb1ecf2bcb3f3a4ffe4a604098ecbe46a04fb68b9081692" \
             "$REPORT" | sha256sum -c -
 
           printf '%s  %s\n' \
-            "5ac79d339baa2127b07d986e74fad27439e3d2befba7bca72d5dd8f9f0fd7ec8" \
+            "e06fd1378d150d34067fc4d365bdff9f083e3698ebf2976940824e58f9a26f4c" \
             "$SQL" | sha256sum -c -
 
           printf '%s  %s\n' \
-            "8792989f55259725abb534eb09ca7e219c05ae9d07330422eb45a4d466cbc93e" \
+            "2f90128a94f3607fdaeae7f3d3d2aae3770a7f811dcb84cae73852d5682848a0" \
             "$WRAPPER" | sha256sum -c -
 
           sha256sum -c "$SIDECAR"
