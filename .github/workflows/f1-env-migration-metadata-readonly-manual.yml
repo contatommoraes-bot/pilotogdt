@@ -1,0 +1,120 @@
+name: F1 ENV migration metadata - diagnostico read-only manual
+
+run-name: "Metadata read-only homologacao | actor=${{ github.actor }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      authorization:
+        description: "Digite exatamente: EXECUTAR-DIAGNOSTICO-METADATA-HOMOLOG"
+        required: true
+        type: string
+      read_only_confirmation:
+        description: "Confirma coleta exclusivamente read-only?"
+        required: true
+        type: choice
+        default: "NAO"
+        options:
+          - "NAO"
+          - "CONFIRMO-READ-ONLY"
+      scope_confirmation:
+        description: "Digite exatamente: SOMENTE-METADATA-READONLY-HOMOLOG"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: f1-env-migration-metadata-readonly-homolog
+  cancel-in-progress: false
+
+jobs:
+  diagnose-migration-metadata:
+    name: Diagnosticar metadata de migrations somente em homologacao
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Validar autorizacao e contexto
+        shell: bash
+        env:
+          AUTHORIZATION: ${{ inputs.authorization }}
+          READ_ONLY_CONFIRMATION: ${{ inputs.read_only_confirmation }}
+          SCOPE_CONFIRMATION: ${{ inputs.scope_confirmation }}
+        run: |
+          set -Eeuo pipefail
+          test "$GITHUB_REPOSITORY" = "contatommoraes-bot/pilotogdt"
+          test "$GITHUB_ACTOR" = "contatommoraes-bot"
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$AUTHORIZATION" = "EXECUTAR-DIAGNOSTICO-METADATA-HOMOLOG"
+          test "$READ_ONLY_CONFIRMATION" = "CONFIRMO-READ-ONLY"
+          test "$SCOPE_CONFIRMATION" = "SOMENTE-METADATA-READONLY-HOMOLOG"
+
+      - name: Obter commit exato sem persistir credenciais
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Confirmar commit congelado da execucao
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Conferir integridade congelada do diagnostico
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cd docs/implementation-reports/f1-env-migration-metadata-readonly
+          REPORT="F1-ENV-MIGRATION-METADATA-READONLY-PLAN-V5.md"
+          SQL="migration-metadata-readonly.sql"
+          WRAPPER="run-migration-metadata-readonly.sh"
+          SIDECAR="F1-ENV-MIGRATION-METADATA-READONLY-PLAN-V5.sha256"
+          test -f "$REPORT" && test ! -L "$REPORT"
+          test -f "$SQL" && test ! -L "$SQL"
+          test -f "$WRAPPER" && test ! -L "$WRAPPER"
+          test -f "$SIDECAR" && test ! -L "$SIDECAR"
+          ! grep -U $'\r' "$REPORT" "$SQL" "$WRAPPER"
+          printf '%s  %s\n' 'eaddb7065ee0239b5b920e8c78ff11bcac388d2aa0569d275efd2d20440aa04e' "$REPORT" | sha256sum -c -
+          printf '%s  %s\n' '1db818ec9b58ff92683d9be4401ea0b71868fbefb7c64e937a27dd1afb49d880' "$SQL" | sha256sum -c -
+          printf '%s  %s\n' 'b8183350f6ed48777e3c23e4ac38ef5d32a88a53a67eedd6f352c80e660e7d89' "$WRAPPER" | sha256sum -c -
+          sha256sum -c "$SIDECAR"
+
+      - name: Instalar e endurecer cliente PostgreSQL
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client
+          mapfile -t PSQL_VERSIONED < <(
+            find /usr/lib/postgresql -mindepth 3 -maxdepth 3 \
+              -path '/usr/lib/postgresql/*/bin/psql' \
+              -type f ! -type l -print | sort -V
+          )
+          test "${#PSQL_VERSIONED[@]}" -gt 0
+          sudo install -o root -g root -m 0755 -- "${PSQL_VERSIONED[-1]}" /usr/local/bin/psql
+          test -f /usr/local/bin/psql
+          test ! -L /usr/local/bin/psql
+          test -x /usr/local/bin/psql
+          test "$(stat -c '%a' -- /usr/local/bin/psql)" = "755"
+          test "$(stat -c '%U:%G' -- /usr/local/bin/psql)" = "root:root"
+          test "$(command -v psql)" = "/usr/local/bin/psql"
+
+      - name: Executar coleta fixa read-only
+        shell: bash
+        env:
+          HOMOLOG_DATABASE_URL: ${{ secrets.HOMOLOG_DATABASE_URL }}
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          test -n "${HOMOLOG_DATABASE_URL:-}"
+          cd docs/implementation-reports/f1-env-migration-metadata-readonly
+          chmod 500 run-migration-metadata-readonly.sh
+          chmod 400 migration-metadata-readonly.sql
+          chmod 400 F1-ENV-MIGRATION-METADATA-READONLY-PLAN-V5.md
+          chmod 400 F1-ENV-MIGRATION-METADATA-READONLY-PLAN-V5.sha256
+          ./run-migration-metadata-readonly.sh
