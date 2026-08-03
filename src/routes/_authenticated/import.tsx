@@ -2,18 +2,13 @@ import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useRef, useState } from "react";
 import { Progress } from "@/components/ui/progress";
-import * as XLSX from "xlsx";
 import { supabase } from "@/integrations/supabase/client";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
-import {
-  importAttendances,
-  type RawExcelRow,
-  type ImportReport,
-} from "@/lib/api/import-attendances.functions";
+import { importAttendances, type ImportReport } from "@/lib/api/import-attendances.functions";
 import {
   consolidateAttendances,
   previewConsolidation,
@@ -21,91 +16,20 @@ import {
 } from "@/lib/api/consolidation.functions";
 import { useCurrentProfile } from "@/hooks/use-current-profile";
 import { isReadOnly, can, READ_ONLY_MESSAGE } from "@/lib/permissions";
-
+import { parseConnectXlsx } from "@/lib/import/parse-connect-xlsx";
+import { lastValidAutomaticImport } from "@/lib/api/automatic-import.functions";
 
 export const Route = createFileRoute("/_authenticated/import")({
   ssr: false,
   component: ImportPage,
 });
 
-const HEADER_MAP: Record<keyof RawExcelRow, string[]> = {
-  data_cadastro: ["data cadastro", "data de cadastro", "datacadastro"],
-  tecnico: ["técnico", "tecnico"],
-  wo: ["wo", "work order", "ordem", "ordem de servico"],
-  os: ["os", "ordem de serviço", "service order"],
-  contrato: ["contrato", "contract", "numero contrato", "número do contrato"],
-  cod: ["cod"],
-  endereco: ["endereço", "endereco", "destino", "endereço destino"],
-  numero: ["numero", "número", "nro"],
-  complemento: ["complemento"],
-  bairro: ["bairro"],
-  cidade: ["cidade", "municipio", "localidade", "cidade destino", "município"],
-  uf: ["uf", "estado"],
-  cep: ["cep"],
-  inicio: ["início", "inicio", "hora inicio", "start"],
-  fim: ["fim", "hora fim", "end"],
-  tipo_os: ["tipo os", "tipo de os", "tipo", "tipo servico", "tipo de serviço", "tipo de servico", "tipo_os"],
-};
-
-function normalizeHeader(h: string): string {
-  return h
-    .toString()
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .trim();
-}
-
-function buildHeaderIndex(headers: string[]): Record<keyof RawExcelRow, number | null> {
-  const normalized = headers.map(normalizeHeader);
-  const out: Record<string, number | null> = {};
-  for (const key of Object.keys(HEADER_MAP) as (keyof RawExcelRow)[]) {
-    const aliases = HEADER_MAP[key].map(normalizeHeader);
-    const idx = normalized.findIndex((h) => aliases.includes(h));
-    out[key] = idx === -1 ? null : idx;
-  }
-  return out as Record<keyof RawExcelRow, number | null>;
-}
-
-function excelSerialToDate(serial: number): string {
-  // Excel date serial (1900-based, com bug do 1900 leap)
-  const ms = Math.round((serial - 25569) * 86400 * 1000);
-  const d = new Date(ms);
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(d.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-function excelFractionToTime(fraction: number): string {
-  const totalSec = Math.round(fraction * 86400);
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
-  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-}
-
-function cellToString(v: unknown, kind: "date" | "time" | "text"): string | null {
-  if (v === null || v === undefined || v === "") return null;
-  if (typeof v === "number") {
-    if (kind === "date") return excelSerialToDate(v);
-    if (kind === "time") {
-      const frac = v - Math.floor(v);
-      return excelFractionToTime(frac >= 0 ? frac : v);
-    }
-    return String(v);
-  }
-  return String(v).trim();
-}
-
 function ImportPage() {
-
-
-
   const navigate = useNavigate();
   const importFn = useServerFn(importAttendances);
   const consolidateFn = useServerFn(consolidateAttendances);
   const previewFn = useServerFn(previewConsolidation);
+  const lastAutomaticFn = useServerFn(lastValidAutomaticImport);
   const { data: profile } = useCurrentProfile();
   const readOnly = isReadOnly(profile);
   const canImport = can(profile, "import");
@@ -116,9 +40,17 @@ function ImportPage() {
   const [consolidating, setConsolidating] = useState(false);
   const [report, setReport] = useState<ImportReport | null>(null);
   const [consolidationReport, setConsolidationReport] = useState<ConsolidationReport | null>(null);
-  const [preview, setPreview] = useState<{ newRawCount: number; alreadyConsolidatedCount: number; discardedCount?: number } | null>(null);
+  const [preview, setPreview] = useState<{
+    newRawCount: number;
+    alreadyConsolidatedCount: number;
+    discardedCount?: number;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
+  const [lastAutomatic, setLastAutomatic] = useState<{
+    file_name: string | null;
+    finished_at: string | null;
+  } | null>(null);
   const [consolidationStep, setConsolidationStep] = useState(0);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [consolidationSuccess, setConsolidationSuccess] = useState<string | null>(null);
@@ -127,9 +59,20 @@ function ImportPage() {
 
   // Carrega contadores de preview ao montar e após import/consolidação
   async function refreshPreview() {
-    try { setPreview(await previewFn()); } catch {}
+    try {
+      setPreview(await previewFn());
+    } catch {
+      // Preview is informative and must not block the import screen.
+    }
   }
-  useEffect(() => { refreshPreview(); /* eslint-disable-next-line */ }, []);
+  useEffect(() => {
+    refreshPreview(); /* eslint-disable-next-line */
+  }, []);
+  useEffect(() => {
+    lastAutomaticFn()
+      .then((value) => setLastAutomatic(value))
+      .catch(() => undefined); /* eslint-disable-next-line */
+  }, []);
 
   const CONSOLIDATION_STEPS = [
     "Preparando consolidação",
@@ -169,58 +112,33 @@ function ImportPage() {
 
     try {
       const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: "array", cellDates: false });
-      const sheetName = wb.SheetNames[0];
-      const sheet = wb.Sheets[sheetName];
-      const aoa = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: true, defval: null });
-
-      if (aoa.length < 2) {
-        setError("Planilha vazia ou sem dados.");
-        setLoading(false);
+      const parsed = parseConnectXlsx(buf);
+      if (!parsed.ok) {
+        setError(
+          parsed.error === "empty_sheet"
+            ? "Planilha vazia ou sem dados."
+            : `Cabeçalhos obrigatórios não encontrados: ${parsed.missing?.join(", ")}`,
+        );
         return;
       }
-
-      const headers = (aoa[0] as unknown[]).map((h) => (h ?? "").toString());
-      const idx = buildHeaderIndex(headers);
-
-      const missing = (Object.keys(idx) as (keyof RawExcelRow)[]).filter(
-        (k) => idx[k] === null && k !== "os" && k !== "wo" && k !== "contrato" && k !== "uf" && k !== "tipo_os",
-      );
-      if (missing.length > 0) {
-        setError(`Cabeçalhos obrigatórios não encontrados: ${missing.join(", ")}`);
-        setLoading(false);
-        return;
-      }
-
-      const rows: RawExcelRow[] = [];
-      for (let i = 1; i < aoa.length; i++) {
-        const r = aoa[i] as unknown[];
-        if (!r || r.every((c) => c === null || c === "")) continue;
-        rows.push({
-          data_cadastro: cellToString(idx.data_cadastro != null ? r[idx.data_cadastro] : null, "date"),
-          tecnico: cellToString(idx.tecnico != null ? r[idx.tecnico] : null, "text"),
-          wo: cellToString(idx.wo != null ? r[idx.wo] : null, "text"),
-          os: cellToString(idx.os != null ? r[idx.os] : null, "text"),
-          contrato: cellToString(idx.contrato != null ? r[idx.contrato] : null, "text"),
-          cod: cellToString(idx.cod != null ? r[idx.cod] : null, "text"),
-          endereco: cellToString(idx.endereco != null ? r[idx.endereco] : null, "text"),
-          numero: cellToString(idx.numero != null ? r[idx.numero] : null, "text"),
-          complemento: cellToString(idx.complemento != null ? r[idx.complemento] : null, "text"),
-          bairro: cellToString(idx.bairro != null ? r[idx.bairro] : null, "text"),
-          cidade: cellToString(idx.cidade != null ? r[idx.cidade] : null, "text"),
-          uf: cellToString(idx.uf != null ? r[idx.uf] : null, "text"),
-          cep: cellToString(idx.cep != null ? r[idx.cep] : null, "text"),
-          inicio: cellToString(idx.inicio != null ? r[idx.inicio] : null, "time"),
-          fim: cellToString(idx.fim != null ? r[idx.fim] : null, "time"),
-          tipo_os: cellToString(idx.tipo_os != null ? r[idx.tipo_os] : null, "text"),
-        });
-      }
-
-      const result = await importFn({ data: { rows } });
+      const digest = await crypto.subtle.digest("SHA-256", buf);
+      const fileHash = Array.from(new Uint8Array(digest), (b) =>
+        b.toString(16).padStart(2, "0"),
+      ).join("");
+      const result = await importFn({
+        data: {
+          rows: parsed.rows,
+          fileName: file.name,
+          fileHash,
+          layoutVersion: "connect-v1",
+        },
+      });
       setReport(result);
       const combinedWarnings = [...(result.warnings || [])];
       if (result.invalidRowsDiscarded > 0) {
-        combinedWarnings.push(`${result.invalidRowsDiscarded} linha(s) descartada(s) por dados estruturais obrigatórios faltando (técnico, endereço, data ou COD).`);
+        combinedWarnings.push(
+          `${result.invalidRowsDiscarded} linha(s) descartada(s) por dados estruturais obrigatórios faltando (técnico, endereço, data ou COD).`,
+        );
       }
       setWarnings(combinedWarnings);
       await refreshPreview();
@@ -290,6 +208,12 @@ function ImportPage() {
             Carregue planilhas Connect/TOA e consolide os atendimentos do dia.
           </p>
         </header>
+        <p className="text-xs text-muted-foreground">
+          Última carga automática válida:{" "}
+          {lastAutomatic?.finished_at
+            ? `${new Date(lastAutomatic.finished_at).toLocaleString("pt-BR")} — ${lastAutomatic.file_name ?? "arquivo histórico"}`
+            : "nenhuma registrada"}
+        </p>
         {readOnly && (
           <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
             {READ_ONLY_MESSAGE}
@@ -301,12 +225,11 @@ function ImportPage() {
           </div>
         )}
         <Card>
-
           <CardHeader>
             <CardTitle>Importar planilha Connect/TOA</CardTitle>
             <CardDescription>
-              O arquivo é processado linha a linha. Registros com COD vazio, "-" ou
-              "0 - CONTRATO DESATRIBUÍDO" são descartados. Duplicatas (mesmo hash) são ignoradas.
+              O arquivo é processado linha a linha. Registros com COD vazio, "-" ou "0 - CONTRATO
+              DESATRIBUÍDO" são descartados. Duplicatas (mesmo hash) são ignoradas.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -320,10 +243,13 @@ function ImportPage() {
                   onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                 />
               </div>
-              <Button type="submit" disabled={!file || loading || !canImport} title={!canImport ? READ_ONLY_MESSAGE : undefined}>
+              <Button
+                type="submit"
+                disabled={!file || loading || !canImport}
+                title={!canImport ? READ_ONLY_MESSAGE : undefined}
+              >
                 {loading ? "Importando..." : "Importar"}
               </Button>
-
             </form>
             {error && <p className="mt-4 text-sm text-destructive">{error}</p>}
           </CardContent>
@@ -333,7 +259,9 @@ function ImportPage() {
           <Card>
             <CardHeader>
               <CardTitle>Relatório da importação</CardTitle>
-              <CardDescription>Processado em {(report.durationMs / 1000).toFixed(2)}s</CardDescription>
+              <CardDescription>
+                Processado em {(report.durationMs / 1000).toFixed(2)}s
+              </CardDescription>
             </CardHeader>
             <CardContent>
               <dl className="grid grid-cols-2 gap-4 text-sm">
@@ -355,7 +283,9 @@ function ImportPage() {
                 </div>
               )}
               {warnings.map((w, i) => (
-                <p key={i} className="mt-4 text-sm text-amber-600">{w}</p>
+                <p key={i} className="mt-4 text-sm text-amber-600">
+                  {w}
+                </p>
               ))}
             </CardContent>
           </Card>
@@ -373,10 +303,12 @@ function ImportPage() {
             {preview && (
               <div className="mb-4 rounded-md border bg-muted/30 p-3 text-sm">
                 <p>
-                  <span className="font-semibold">{preview.newRawCount}</span> registro(s) novo(s) serão consolidados.
+                  <span className="font-semibold">{preview.newRawCount}</span> registro(s) novo(s)
+                  serão consolidados.
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {preview.alreadyConsolidatedCount} registro(s) já consolidado(s) serão ignorado(s) — duplicidades descartadas na importação não são reprocessadas.
+                  {preview.alreadyConsolidatedCount} registro(s) já consolidado(s) serão ignorado(s)
+                  — duplicidades descartadas na importação não são reprocessadas.
                 </p>
                 <p className="mt-1 text-xs text-amber-600">
                   A etapa de geocodificação pode demorar por limite do provedor (Nominatim/OSM).
@@ -386,17 +318,15 @@ function ImportPage() {
             <Button
               variant="outline"
               onClick={handleConsolidate}
-              disabled={consolidating || (preview?.newRawCount === 0) || !canConsolidate}
+              disabled={consolidating || preview?.newRawCount === 0 || !canConsolidate}
               title={!canConsolidate ? READ_ONLY_MESSAGE : undefined}
             >
-
               {consolidating
                 ? "Consolidando..."
                 : preview?.newRawCount === 0
                   ? "Nada a consolidar"
                   : `Rodar Consolidação${preview ? ` (${preview.newRawCount} novos)` : ""}`}
             </Button>
-
 
             {(consolidating || consolidationSuccess || (error && consolidationStep > 0)) && (
               <div className="mt-6 rounded-lg border p-4 space-y-3">
@@ -465,15 +395,38 @@ function ImportPage() {
               <div className="mt-6 space-y-4">
                 <h4 className="text-sm font-medium">Relatório da Consolidação:</h4>
                 <dl className="grid grid-cols-2 gap-4 text-sm">
-                  <Stat label="Registros novos processados" value={consolidationReport.totalRawProcessed} highlight />
-                  <Stat label="Ignorados (já consolidados)" value={consolidationReport.alreadyConsolidatedSkipped} />
-                  <Stat label="Visitas criadas (novas)" value={consolidationReport.totalVisitsCreated} highlight />
-                  <Stat label="Visitas reutilizadas (idempotência)" value={consolidationReport.totalVisitsReused} />
+                  <Stat
+                    label="Registros novos processados"
+                    value={consolidationReport.totalRawProcessed}
+                    highlight
+                  />
+                  <Stat
+                    label="Ignorados (já consolidados)"
+                    value={consolidationReport.alreadyConsolidatedSkipped}
+                  />
+                  <Stat
+                    label="Visitas criadas (novas)"
+                    value={consolidationReport.totalVisitsCreated}
+                    highlight
+                  />
+                  <Stat
+                    label="Visitas reutilizadas (idempotência)"
+                    value={consolidationReport.totalVisitsReused}
+                  />
                   <Stat label="Endereços criados" value={consolidationReport.addressesCreated} />
-                  <Stat label="Endereços reutilizados" value={consolidationReport.addressesReused} />
+                  <Stat
+                    label="Endereços reutilizados"
+                    value={consolidationReport.addressesReused}
+                  />
                   <Stat label="Vínculos atualizados" value={consolidationReport.linksUpdated} />
-                  <Stat label="Descartados (WO já consolidada em outro técnico/data)" value={consolidationReport.discardedAlreadyConsolidatedWO} />
-                  <Stat label="Anomalias detectadas (>10 OS)" value={consolidationReport.totalAnomalies} />
+                  <Stat
+                    label="Descartados (WO já consolidada em outro técnico/data)"
+                    value={consolidationReport.discardedAlreadyConsolidatedWO}
+                  />
+                  <Stat
+                    label="Anomalias detectadas (>10 OS)"
+                    value={consolidationReport.totalAnomalies}
+                  />
                   <div className="rounded-lg border p-3">
                     <dt className="text-xs text-muted-foreground">Tempo de processamento</dt>
                     <dd className="mt-1 text-2xl font-semibold">

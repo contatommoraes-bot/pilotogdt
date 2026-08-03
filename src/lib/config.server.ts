@@ -19,6 +19,9 @@ import process from "node:process";
 export function getServerConfig() {
   return {
     nodeEnv: process.env.NODE_ENV,
+    pcpSourceAccessUrl: process.env.PCP_SOURCE_ACCESS_URL,
+    pcpSourceAccessToken: process.env.PCP_SOURCE_ACCESS_TOKEN,
+    pcpAutoImportToken: process.env.PCP_AUTO_IMPORT_TOKEN,
     // Add server-only values here, e.g.:
     //   databaseUrl: process.env.DATABASE_URL,
     //   stripeSecretKey: process.env.STRIPE_SECRET_KEY,

@@ -1,0 +1,34 @@
+name: Automatic Connect import
+
+on:
+  schedule:
+    - cron: "20,50 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: automatic-connect-import
+  cancel-in-progress: false
+
+jobs:
+  trigger:
+    if: ${{ vars.PCP_AUTO_IMPORT_ENABLED == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Trigger authenticated server-side import
+        env:
+          GDT_AUTO_IMPORT_URL: ${{ secrets.GDT_AUTO_IMPORT_URL }}
+          PCP_AUTO_IMPORT_TOKEN: ${{ secrets.PCP_AUTO_IMPORT_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$GDT_AUTO_IMPORT_URL"
+          test -n "$PCP_AUTO_IMPORT_TOKEN"
+          curl --fail-with-body --silent --show-error \
+            --request POST \
+            --header "Authorization: Bearer ${PCP_AUTO_IMPORT_TOKEN}" \
+            --header "Content-Type: application/json" \
+            --data '{}' \
+            "$GDT_AUTO_IMPORT_URL"

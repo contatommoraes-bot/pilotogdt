@@ -14,6 +14,7 @@ import { Route as McpRouteImport } from './routes/mcp'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ApiAutomaticConnectImportRouteImport } from './routes/api/automatic-connect-import'
 import { Route as AuthenticatedUsersRouteImport } from './routes/_authenticated/users'
 import { Route as AuthenticatedTechniciansBaseRouteImport } from './routes/_authenticated/technicians-base'
 import { Route as AuthenticatedTeamRouteImport } from './routes/_authenticated/team'
@@ -57,6 +58,12 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAutomaticConnectImportRoute =
+  ApiAutomaticConnectImportRouteImport.update({
+    id: '/api/automatic-connect-import',
+    path: '/api/automatic-connect-import',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AuthenticatedUsersRoute = AuthenticatedUsersRouteImport.update({
   id: '/users',
   path: '/users',
@@ -160,6 +167,7 @@ const DotlovableOauthConsentRoute = DotlovableOauthConsentRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/api/automatic-connect-import': typeof ApiAutomaticConnectImportRoute
   '/auth': typeof AuthRoute
   '/mcp': typeof McpRoute
   '/set-password': typeof SetPasswordRoute
@@ -184,6 +192,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/api/automatic-connect-import': typeof ApiAutomaticConnectImportRoute
   '/auth': typeof AuthRoute
   '/mcp': typeof McpRoute
   '/set-password': typeof SetPasswordRoute
@@ -209,6 +218,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/api/automatic-connect-import': typeof ApiAutomaticConnectImportRoute
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRoute
   '/mcp': typeof McpRoute
@@ -236,6 +246,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/api/automatic-connect-import'
     | '/auth'
     | '/mcp'
     | '/set-password'
@@ -260,6 +271,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/api/automatic-connect-import'
     | '/auth'
     | '/mcp'
     | '/set-password'
@@ -284,6 +296,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/api/automatic-connect-import'
     | '/_authenticated'
     | '/auth'
     | '/mcp'
@@ -310,6 +323,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ApiAutomaticConnectImportRoute: typeof ApiAutomaticConnectImportRoute
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
   McpRoute: typeof McpRoute
@@ -322,6 +336,13 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/api/automatic-connect-import': {
+      id: '/api/automatic-connect-import'
+      path: '/api/automatic-connect-import'
+      fullPath: '/api/automatic-connect-import'
+      preLoaderRoute: typeof ApiAutomaticConnectImportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/set-password': {
       id: '/set-password'
       path: '/set-password'
@@ -525,6 +546,7 @@ const AuthenticatedRouteRouteWithChildren =
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ApiAutomaticConnectImportRoute: ApiAutomaticConnectImportRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
   McpRoute: McpRoute,
