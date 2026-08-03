@@ -1,0 +1,2 @@
+[functions.pcp-extraction-access]
+verify_jwt = false

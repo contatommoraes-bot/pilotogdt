@@ -19,10 +19,7 @@ export type OpenBatchInput = {
   totalRows: number;
 };
 
-export async function openBatch(
-  supabase: SupabaseClient,
-  input: OpenBatchInput,
-): Promise<string> {
+export async function openBatch(supabase: SupabaseClient, input: OpenBatchInput): Promise<string> {
   const { data, error } = await supabase.rpc("fn_open_import_batch", {
     _source_code: input.sourceCode,
     _layout_version: input.layoutVersion ?? null,
@@ -45,20 +42,31 @@ export async function openBatch(
 export async function fetchBatchIdentity(
   supabase: SupabaseClient,
   batchId: string,
-): Promise<{ dataSourceId: string | null; layoutVersion: string | null }> {
+): Promise<{ dataSourceId: string | null; layoutVersion: string | null; status: string | null }> {
   const { data, error } = await supabase
     .from("import_batches")
-    .select("data_source_id, layout_version")
+    .select("data_source_id, layout_version, status")
     .eq("id", batchId)
     .maybeSingle();
   if (error) {
     console.warn(`[Import] Não foi possível ler identidade do lote ${batchId}: ${error.message}`);
-    return { dataSourceId: null, layoutVersion: null };
+    return { dataSourceId: null, layoutVersion: null, status: null };
   }
   return {
     dataSourceId: (data?.data_source_id as string | null) ?? null,
     layoutVersion: (data?.layout_version as string | null) ?? null,
+    status: (data?.status as string | null) ?? null,
   };
+}
+
+export async function markBatchProcessing(
+  supabase: SupabaseClient,
+  batchId: string,
+): Promise<void> {
+  const { error } = await supabase.rpc("fn_mark_import_batch_processing", {
+    _batch_id: batchId,
+  });
+  if (error) throw new Error(`Falha ao reservar lote ${batchId}: ${error.message}`);
 }
 
 export async function closeBatchSuccess(

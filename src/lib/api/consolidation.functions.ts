@@ -2,7 +2,10 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { getOrCreateAddress } from "./geocoding.functions";
 import { assertCanAct } from "./_authz";
-
+import {
+  countEligibleRawAttendances,
+  fetchEligibleRawAttendances,
+} from "@/lib/import/consolidation-eligibility";
 
 export type ConsolidationReport = {
   totalRawProcessed: number;
@@ -23,11 +26,7 @@ export const previewConsolidation = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     const { supabase } = context;
     const [pending, done, discarded] = await Promise.all([
-      supabase
-        .from("raw_attendances")
-        .select("id", { count: "exact", head: true })
-        .is("operational_visit_id", null)
-        .or("consolidation_status.is.null,consolidation_status.eq.pending"),
+      countEligibleRawAttendances(supabase),
       supabase
         .from("raw_attendances")
         .select("id", { count: "exact", head: true })
@@ -38,7 +37,7 @@ export const previewConsolidation = createServerFn({ method: "GET" })
         .eq("consolidation_status", "discarded"),
     ]);
     return {
-      newRawCount: pending.count || 0,
+      newRawCount: pending,
       alreadyConsolidatedCount: done.count || 0,
       discardedCount: discarded.count || 0,
     };
@@ -51,16 +50,15 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
     const t0 = Date.now();
     const { supabase } = context;
 
-
     // 1) Buscar apenas atendimentos brutos ainda pendentes de consolidação.
     //    Fila = operational_visit_id IS NULL AND consolidation_status pending/null.
-    const { data: rawData, error: fetchErr } = await supabase
-      .from("raw_attendances")
-      .select("*")
-      .is("operational_visit_id", null)
-      .or("consolidation_status.is.null,consolidation_status.eq.pending");
-
-    if (fetchErr) throw new Error(`Erro ao buscar dados brutos: ${fetchErr.message}`);
+    let rawData;
+    try {
+      rawData = await fetchEligibleRawAttendances(supabase);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`Erro ao buscar dados brutos: ${message}`);
+    }
 
     // Conta raw_attendances já consolidados (informativo — não reprocessados)
     const { count: skippedCount } = await supabase
@@ -191,7 +189,7 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
           city: r.cidade,
           state: r.uf,
           postal_code: r.cep,
-          full_geocode_address: r.full_geocode_address
+          full_geocode_address: r.full_geocode_address,
         });
       }
     }
@@ -249,8 +247,8 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
           neighborhood: group.neighborhood,
           city: group.city,
           state: group.state,
-          postal_code: group.postal_code
-        }
+          postal_code: group.postal_code,
+        },
       );
 
       if (masterAddress.created) report.addressesCreated++;
@@ -311,7 +309,7 @@ export const consolidateAttendances = createServerFn({ method: "POST" })
             city: group.city,
             state: group.state,
             postal_code: group.postal_code,
-            full_geocode_address: group.full_geocode_address
+            full_geocode_address: group.full_geocode_address,
           })
           .select("id")
           .single();

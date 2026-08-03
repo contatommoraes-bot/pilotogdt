@@ -1,10 +1,17 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { assertCanAct } from "./_authz";
-import { adaptConnectRows, type RawExcelRow } from "@/lib/import/adapters/connect";
-import { runImportPipeline } from "@/lib/import/pipeline";
-import { openBatch, closeBatchSuccess, closeBatchError, fetchBatchIdentity } from "@/lib/import/batch";
+import type { RawExcelRow } from "@/lib/import/adapters/connect";
+import { importConnectRows } from "@/lib/import/import-service";
+import {
+  openBatch,
+  closeBatchSuccess,
+  closeBatchError,
+  fetchBatchIdentity,
+  markBatchProcessing,
+} from "@/lib/import/batch";
 import type { ImportReport } from "@/lib/import/types";
+import { recoverPendingImportRows } from "@/lib/import/retry-recovery";
 
 // Re-exports para preservar a API pública consumida pelas telas atuais
 // (ex.: src/routes/_authenticated/import.tsx importa `RawExcelRow` e
@@ -48,49 +55,39 @@ export const importAttendances = createServerFn({ method: "POST" })
   .handler(async ({ data, context }): Promise<ImportReport> => {
     await assertCanAct(context.supabase, context.userId, "import");
 
-    const adapted = await adaptConnectRows(data.rows);
-
     // Padrão do layout Connect quando não vier da tela.
     const effectiveLayoutVersion = data.layoutVersion ?? "connect-v1";
 
     // 1) Abre lote. Se falhar aqui, aborta antes de gravar em raw_attendances.
     const batchId = await openBatch(context.supabase, {
-      sourceCode: 'connect',
+      sourceCode: "connect",
       layoutVersion: effectiveLayoutVersion,
       fileName: data.fileName ?? null,
       fileHash: data.fileHash ?? null,
-      totalRows: adapted.totalRows,
+      totalRows: data.rows.length,
     });
 
     // Etapa 3: resolve identidade da fonte (data_source_id + layout_version)
     // a partir do lote recém-aberto, sem alterar a assinatura da RPC.
     const identity = await fetchBatchIdentity(context.supabase, batchId);
 
-    // 2) Executa pipeline. Falha aqui = falha real de dados → lote 'error'.
-    let report: ImportReport;
-    try {
-      report = await runImportPipeline(context.supabase, adapted, batchId, {
-        dataSourceId: identity.dataSourceId,
-        layoutVersion: identity.layoutVersion ?? effectiveLayoutVersion,
-      });
-    } catch (pipelineErr) {
-      const message =
-        pipelineErr instanceof Error ? pipelineErr.message : String(pipelineErr);
-      await closeBatchError(context.supabase, batchId, message);
-      throw pipelineErr;
-    }
-
-    // 3) Finaliza lote. Se falhar AQUI, os dados já foram gravados: não
-    //    mascaramos a importação bem-sucedida — reportamos como warning.
-    try {
-      await closeBatchSuccess(context.supabase, batchId, report);
-    } catch (closeErr) {
-      const message =
-        closeErr instanceof Error ? closeErr.message : String(closeErr);
-      const warn = `Importação concluída, mas falha ao finalizar o registro do lote ${batchId}: ${message}`;
-      console.error("[Import]", warn);
-      report.warnings = [...report.warnings, warn];
-    }
-
-    return report;
+    return importConnectRows(context.supabase, data.rows, {
+      batchId,
+      dataSourceId: identity.dataSourceId,
+      layoutVersion: identity.layoutVersion ?? effectiveLayoutVersion,
+      duplicate: identity.status === "duplicate",
+      recoverPending:
+        data.fileHash && identity.dataSourceId
+          ? (attendanceHashes) =>
+              recoverPendingImportRows(context.supabase, {
+                batchId,
+                dataSourceId: identity.dataSourceId!,
+                fileHash: data.fileHash!,
+                attendanceHashes,
+              })
+          : undefined,
+      markProcessing: () => markBatchProcessing(context.supabase, batchId),
+      markSuccess: (report) => closeBatchSuccess(context.supabase, batchId, report),
+      markError: (message, report) => closeBatchError(context.supabase, batchId, message, report),
+    });
   });
