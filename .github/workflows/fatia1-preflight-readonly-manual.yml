@@ -761,6 +761,184 @@ jobs:
             END AS structural_verdict
           FROM prerequisite_checks;
 
+          SELECT 'HELPER_TRANSITIVE_DEPENDENCY_PROBE' AS section;
+
+          WITH expected_columns(table_name, column_name, expected_type, nullable) AS (
+            VALUES
+              ('user_profiles', 'auth_user_id', 'uuid', false),
+              ('user_profiles', 'role', 'public.app_role', false),
+              ('user_profiles', 'status', 'public.user_status', false),
+              ('user_extra_permissions', 'user_profile_id', 'uuid', false),
+              ('user_extra_permissions', 'permission', 'text', false),
+              ('user_extra_permissions', 'active', 'boolean', false)
+          )
+          SELECT
+            expected_columns.table_name,
+            expected_columns.column_name,
+            expected_columns.expected_type,
+            expected_columns.nullable AS expected_nullable,
+            columns.column_name IS NOT NULL AS column_exists,
+            CASE WHEN columns.data_type = 'USER-DEFINED'
+              THEN format('%I.%I', columns.udt_schema, columns.udt_name)
+              ELSE columns.data_type
+            END AS actual_type,
+            columns.is_nullable = 'YES' AS actual_nullable,
+            CASE expected_columns.expected_type
+              WHEN 'public.app_role' THEN columns.data_type = 'USER-DEFINED'
+                AND columns.udt_schema = 'public' AND columns.udt_name = 'app_role'
+              WHEN 'public.user_status' THEN columns.data_type = 'USER-DEFINED'
+                AND columns.udt_schema = 'public' AND columns.udt_name = 'user_status'
+              ELSE columns.data_type = expected_columns.expected_type
+            END
+            AND (columns.is_nullable = 'YES') = expected_columns.nullable AS compatible
+          FROM expected_columns
+          LEFT JOIN information_schema.columns AS columns
+            ON columns.table_schema = 'public'
+           AND columns.table_name = expected_columns.table_name
+           AND columns.column_name = expected_columns.column_name
+          ORDER BY expected_columns.table_name, expected_columns.column_name;
+
+          WITH expected_enums(type_name, required_labels) AS (
+            VALUES
+              ('app_role', ARRAY['admin','supervisor','gerencia','coordenacao','supervisao','consulta']::text[]),
+              ('user_status', ARRAY['active','pending','disabled']::text[])
+          )
+          SELECT
+            expected_enums.type_name,
+            expected_enums.required_labels,
+            enum_type.oid IS NOT NULL AS type_exists,
+            CASE enum_type.typtype WHEN 'e' THEN 'enum' ELSE enum_type.typtype::text END AS object_type,
+            COALESCE(labels.actual_labels, ARRAY[]::text[]) AS actual_labels,
+            enum_type.typtype = 'e'
+              AND expected_enums.required_labels <@ COALESCE(labels.actual_labels, ARRAY[]::text[])
+              AS compatible
+          FROM expected_enums
+          LEFT JOIN pg_catalog.pg_namespace AS enum_schema ON enum_schema.nspname = 'public'
+          LEFT JOIN pg_catalog.pg_type AS enum_type
+            ON enum_type.typnamespace = enum_schema.oid
+           AND enum_type.typname = expected_enums.type_name
+          LEFT JOIN LATERAL (
+            SELECT array_agg(enum_row.enumlabel ORDER BY enum_row.enumsortorder) AS actual_labels
+            FROM pg_catalog.pg_enum AS enum_row
+            WHERE enum_row.enumtypid = enum_type.oid
+          ) AS labels ON true
+          ORDER BY expected_enums.type_name;
+
+          SELECT object_kind, object_schema, object_name,
+            CASE object_kind
+              WHEN 'schema' THEN EXISTS (
+                SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = object_schema
+              )
+              ELSE to_regclass(format('%I.%I', object_schema, object_name)) IS NOT NULL
+            END AS object_exists
+          FROM (VALUES
+            ('schema', 'admin_internal', 'admin_internal'),
+            ('table', 'public', 'user_extra_permissions')
+          ) AS required_objects(object_kind, object_schema, object_name)
+          ORDER BY object_kind, object_name;
+
+          WITH expected_functions(function_schema, function_name, expected_arguments) AS (
+            VALUES
+              ('public', 'user_has_extra_permission', 'uuid, text'),
+              ('admin_internal', 'can_use_extra_permission', 'uuid, text')
+          )
+          SELECT
+            expected_functions.function_schema,
+            expected_functions.function_name,
+            expected_functions.expected_arguments,
+            pg_get_function_identity_arguments(proc_row.oid) AS actual_arguments,
+            pg_get_function_result(proc_row.oid) AS return_type,
+            CASE WHEN proc_row.prosecdef THEN 'SECURITY DEFINER' ELSE 'SECURITY INVOKER' END AS security_mode,
+            CASE proc_row.provolatile WHEN 'i' THEN 'IMMUTABLE' WHEN 's' THEN 'STABLE' ELSE 'VOLATILE' END AS volatility,
+            oidvectortypes(proc_row.proargtypes) = expected_functions.expected_arguments AS exact_signature,
+            oidvectortypes(proc_row.proargtypes) <> expected_functions.expected_arguments AS incompatible_overload
+          FROM expected_functions
+          LEFT JOIN pg_catalog.pg_namespace AS schema_row
+            ON schema_row.nspname = expected_functions.function_schema
+          LEFT JOIN pg_catalog.pg_proc AS proc_row
+            ON proc_row.pronamespace = schema_row.oid
+           AND proc_row.proname = expected_functions.function_name
+          ORDER BY expected_functions.function_schema, expected_functions.function_name,
+                   oidvectortypes(proc_row.proargtypes);
+
+          SELECT role_name,
+            EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = role_name) AS role_exists
+          FROM (VALUES ('anon'), ('authenticated'), ('service_role')) AS roles(role_name)
+          ORDER BY role_name;
+
+          WITH helper_dependency_checks(check_name, passed) AS (
+            VALUES
+              ('schema_public', EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname='public')),
+              ('schema_auth', EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname='auth')),
+              ('table_user_profiles', to_regclass('public.user_profiles') IS NOT NULL),
+              ('user_profiles_id_uuid', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='user_profiles' AND column_name='id' AND data_type='uuid' AND is_nullable='NO')),
+              ('user_profiles_auth_user_id_uuid', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='user_profiles' AND column_name='auth_user_id' AND data_type='uuid' AND is_nullable='NO')),
+              ('user_profiles_role_app_role', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='user_profiles' AND column_name='role' AND data_type='USER-DEFINED' AND udt_schema='public' AND udt_name='app_role' AND is_nullable='NO')),
+              ('user_profiles_status_user_status', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='user_profiles' AND column_name='status' AND data_type='USER-DEFINED' AND udt_schema='public' AND udt_name='user_status' AND is_nullable='NO')),
+              ('enum_app_role_compatible', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_type AS t JOIN pg_catalog.pg_namespace AS n ON n.oid=t.typnamespace
+                WHERE n.nspname='public' AND t.typname='app_role' AND t.typtype='e'
+                  AND ARRAY['admin','supervisor','gerencia','coordenacao','supervisao','consulta']::text[]
+                    <@ ARRAY(SELECT e.enumlabel FROM pg_catalog.pg_enum AS e WHERE e.enumtypid=t.oid)
+              )),
+              ('enum_user_status_compatible', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_type AS t JOIN pg_catalog.pg_namespace AS n ON n.oid=t.typnamespace
+                WHERE n.nspname='public' AND t.typname='user_status' AND t.typtype='e'
+                  AND ARRAY['active','pending','disabled']::text[]
+                    <@ ARRAY(SELECT e.enumlabel FROM pg_catalog.pg_enum AS e WHERE e.enumtypid=t.oid)
+              )),
+              ('function_auth_uid', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_namespace AS n ON n.oid=p.pronamespace
+                WHERE n.nspname='auth' AND p.proname='uid' AND oidvectortypes(p.proargtypes)=''
+                  AND pg_get_function_result(p.oid)='uuid'
+              )),
+              ('schema_admin_internal', EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname='admin_internal')),
+              ('table_user_extra_permissions', to_regclass('public.user_extra_permissions') IS NOT NULL),
+              ('user_extra_permissions_user_profile_id_uuid', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='user_extra_permissions' AND column_name='user_profile_id' AND data_type='uuid' AND is_nullable='NO')),
+              ('user_extra_permissions_permission_text', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='user_extra_permissions' AND column_name='permission' AND data_type IN ('text','character varying') AND is_nullable='NO')),
+              ('user_extra_permissions_active_boolean', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='user_extra_permissions' AND column_name='active' AND data_type='boolean' AND is_nullable='NO')),
+              ('function_user_has_extra_permission', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_namespace AS n ON n.oid=p.pronamespace
+                WHERE n.nspname='public' AND p.proname='user_has_extra_permission'
+                  AND oidvectortypes(p.proargtypes)='uuid, text' AND pg_get_function_result(p.oid)='boolean'
+                  AND p.prosecdef AND p.provolatile='s'
+              )),
+              ('function_admin_can_use_extra_permission', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_namespace AS n ON n.oid=p.pronamespace
+                WHERE n.nspname='admin_internal' AND p.proname='can_use_extra_permission'
+                  AND oidvectortypes(p.proargtypes)='uuid, text' AND pg_get_function_result(p.oid)='boolean'
+                  AND p.prosecdef AND p.provolatile='s'
+              )),
+              ('role_anon', EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='anon')),
+              ('role_authenticated', EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='authenticated')),
+              ('role_service_role', EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='service_role'))
+          ), helper_dependency_report AS (
+            SELECT check_name, passed,
+              COUNT(*) OVER () AS check_count,
+              COUNT(*) FILTER (WHERE passed) OVER () AS pass_count,
+              COUNT(*) FILTER (WHERE NOT passed) OVER () AS fail_count
+            FROM helper_dependency_checks
+          )
+          SELECT
+            check_name,
+            passed,
+            CASE WHEN check_name='HELPER_DEPENDENCY_SUMMARY' THEN check_count END AS helper_dependency_check_count,
+            CASE WHEN check_name='HELPER_DEPENDENCY_SUMMARY' THEN pass_count END AS helper_dependency_pass_count,
+            CASE WHEN check_name='HELPER_DEPENDENCY_SUMMARY' THEN fail_count END AS helper_dependency_fail_count,
+            CASE WHEN check_name='HELPER_DEPENDENCY_SUMMARY' THEN
+              CASE WHEN fail_count=0 THEN 'HELPERS_CANONICOS_INSTALAVEIS'
+                   ELSE 'HELPERS_CANONICOS_BLOQUEADOS' END
+            END AS helper_dependency_verdict
+          FROM (
+            SELECT check_name, passed, check_count, pass_count, fail_count
+            FROM helper_dependency_report
+            UNION ALL
+            SELECT 'HELPER_DEPENDENCY_SUMMARY', NULL::boolean,
+                   MAX(check_count), MAX(pass_count), MAX(fail_count)
+            FROM helper_dependency_report
+          ) AS report
+          ORDER BY check_name='HELPER_DEPENDENCY_SUMMARY', check_name;
+
           \\endif
 
           SELECT 'ROLLBACK' AS section;
