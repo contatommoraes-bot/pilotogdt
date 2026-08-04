@@ -41,10 +41,11 @@ jobs:
           set -Eeuo pipefail
           python3 - <<'PY'
           import os
+          import re
           import subprocess
           import sys
           from pathlib import Path
-          from urllib.parse import unquote, urlsplit
+          from urllib.parse import quote, quote_plus, unquote, urlsplit
 
           HOMOLOG_REF = "fqqffqfsqjxiklizuqto"
           PRODUCTION_REF = "fipyeknmajdkihuowrpk"
@@ -88,6 +89,52 @@ jobs:
           if PRODUCTION_REF in username or PRODUCTION_REF in hostname:
               abort("referência de produção detectada nos componentes da conexão")
 
+          def sanitize(text: str) -> str:
+              replacements = {
+                  raw_url: "[REDACTED_DATABASE_URL]",
+                  password: "[REDACTED_PASSWORD]",
+                  username: "[REDACTED_USER]",
+                  hostname: "[REDACTED_HOST]",
+              }
+              for value, marker in list(replacements.items()):
+                  if value:
+                      replacements[quote(value, safe="")] = marker
+                      replacements[quote_plus(value, safe="")] = marker
+
+              sanitized = text
+              for value, marker in sorted(
+                  replacements.items(), key=lambda item: len(item[0]), reverse=True
+              ):
+                  if value:
+                      sanitized = sanitized.replace(value, marker)
+
+              sanitized = re.sub(
+                  r"(?i)postgres(?:ql)?://[^\s\"'<>]+",
+                  "[REDACTED_DATABASE_URL]",
+                  sanitized,
+              )
+              sanitized = re.sub(
+                  r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b",
+                  "[REDACTED_UUID]",
+                  sanitized,
+              )
+              sanitized = re.sub(
+                  r"(?i)\b[0-9a-f]{64}\b",
+                  "[REDACTED_SHA256]",
+                  sanitized,
+              )
+              sanitized = re.sub(
+                  r"(?im)(\b(?:batch_ids|data_source_id|file_hash)\b\s*(?:=|:|\|)\s*)([^\r\n|]+)",
+                  r"\1[REDACTED_OPERATIONAL_IDENTIFIER]",
+                  sanitized,
+              )
+              sanitized = re.sub(
+                  r"(?i)(\([^)]*\b(?:batch_ids|data_source_id|file_hash)\b[^)]*\)\s*=\s*)\([^)]*\)",
+                  r"\1([REDACTED_OPERATIONAL_IDENTIFIER])",
+                  sanitized,
+              )
+              return sanitized
+
           preflight_path = Path("supabase/preflight/fatia1_import_batch_duplicates.sql")
           if not preflight_path.is_file() or preflight_path.is_symlink():
               abort("preflight versionado ausente ou inválido")
@@ -96,6 +143,8 @@ jobs:
           sql = f"""BEGIN TRANSACTION READ ONLY;
           SET LOCAL statement_timeout = '30s';
           SET LOCAL lock_timeout = '5s';
+
+          SELECT 'IDENTIDADE_READ_ONLY' AS section;
 
           SELECT
             current_database() AS current_database,
@@ -106,7 +155,13 @@ jobs:
               ELSE 0
             END AS read_only_guard;
 
+          SELECT 'PREFLIGHT_VERSIONADO' AS section;
+
+          \\o /dev/null
           {preflight_sql}
+          \\o
+
+          SELECT 'LOTES_E_DUPLICIDADES' AS section;
 
           SELECT COUNT(*) AS total_import_batches
           FROM public.import_batches;
@@ -116,39 +171,88 @@ jobs:
           GROUP BY status
           ORDER BY status;
 
-          SELECT COUNT(*) AS running_batch_count
+          SELECT
+            COUNT(*) AS running_batch_count,
+            MIN(started_at) AS oldest_running_started_at,
+            MAX(started_at) AS newest_running_started_at
           FROM public.import_batches
           WHERE status = 'running';
 
-          SELECT id, status, started_at
-          FROM public.import_batches
-          WHERE status = 'running'
-          ORDER BY started_at, id;
-
+          WITH duplicate_groups AS (
+            SELECT data_source_id, file_hash
+            FROM public.import_batches
+            WHERE file_hash IS NOT NULL
+            GROUP BY data_source_id, file_hash
+            HAVING COUNT(*) > 1
+          ), involved_batches AS (
+            SELECT batch.status
+            FROM public.import_batches AS batch
+            JOIN duplicate_groups AS duplicate_group
+              ON batch.data_source_id IS NOT DISTINCT FROM duplicate_group.data_source_id
+             AND batch.file_hash = duplicate_group.file_hash
+          )
           SELECT
-            data_source_id,
-            file_hash,
-            COUNT(*) AS occurrences,
-            ARRAY_AGG(id ORDER BY started_at, id) AS batch_ids,
-            ARRAY_AGG(status ORDER BY started_at, id) AS batch_statuses
-          FROM public.import_batches
-          WHERE file_hash IS NOT NULL
-          GROUP BY data_source_id, file_hash
-          HAVING COUNT(*) > 1
-          ORDER BY occurrences DESC, data_source_id, file_hash;
+            (SELECT COUNT(*) FROM duplicate_groups) AS duplicate_group_count,
+            (SELECT COUNT(*) FROM involved_batches) AS involved_batch_count;
 
+          WITH duplicate_groups AS (
+            SELECT data_source_id, file_hash
+            FROM public.import_batches
+            WHERE file_hash IS NOT NULL
+            GROUP BY data_source_id, file_hash
+            HAVING COUNT(*) > 1
+          ), involved_batches AS (
+            SELECT batch.status
+            FROM public.import_batches AS batch
+            JOIN duplicate_groups AS duplicate_group
+              ON batch.data_source_id IS NOT DISTINCT FROM duplicate_group.data_source_id
+             AND batch.file_hash = duplicate_group.file_hash
+          )
+          SELECT status, COUNT(*) AS involved_batch_count
+          FROM involved_batches
+          GROUP BY status
+          ORDER BY status;
+
+          WITH conflicting_groups AS (
+            SELECT data_source_id, file_hash
+            FROM public.import_batches
+            WHERE file_hash IS NOT NULL
+              AND status IN ('detected', 'processing', 'success')
+            GROUP BY data_source_id, file_hash
+            HAVING COUNT(*) > 1
+          ), involved_batches AS (
+            SELECT batch.status
+            FROM public.import_batches AS batch
+            JOIN conflicting_groups AS conflicting_group
+              ON batch.data_source_id IS NOT DISTINCT FROM conflicting_group.data_source_id
+             AND batch.file_hash = conflicting_group.file_hash
+            WHERE batch.status IN ('detected', 'processing', 'success')
+          )
           SELECT
-            data_source_id,
-            file_hash,
-            COUNT(*) AS occurrences,
-            ARRAY_AGG(id ORDER BY started_at, id) AS batch_ids,
-            ARRAY_AGG(status ORDER BY started_at, id) AS batch_statuses
-          FROM public.import_batches
-          WHERE file_hash IS NOT NULL
-            AND status IN ('detected', 'processing', 'success')
-          GROUP BY data_source_id, file_hash
-          HAVING COUNT(*) > 1
-          ORDER BY occurrences DESC, data_source_id, file_hash;
+            (SELECT COUNT(*) FROM conflicting_groups) AS conflicting_group_count,
+            (SELECT COUNT(*) FROM involved_batches) AS involved_batch_count;
+
+          WITH conflicting_groups AS (
+            SELECT data_source_id, file_hash
+            FROM public.import_batches
+            WHERE file_hash IS NOT NULL
+              AND status IN ('detected', 'processing', 'success')
+            GROUP BY data_source_id, file_hash
+            HAVING COUNT(*) > 1
+          ), involved_batches AS (
+            SELECT batch.status
+            FROM public.import_batches AS batch
+            JOIN conflicting_groups AS conflicting_group
+              ON batch.data_source_id IS NOT DISTINCT FROM conflicting_group.data_source_id
+             AND batch.file_hash = conflicting_group.file_hash
+            WHERE batch.status IN ('detected', 'processing', 'success')
+          )
+          SELECT status, COUNT(*) AS involved_batch_count
+          FROM involved_batches
+          GROUP BY status
+          ORDER BY status;
+
+          SELECT 'ESTRUTURA_E_FK' AS section;
 
           SELECT
             to_regclass('public.import_batches') IS NOT NULL AS import_batches_exists,
@@ -216,6 +320,8 @@ jobs:
             AND parent_column.attname = 'id'
           ORDER BY constraint_row.conname, key_pair.position;
 
+          SELECT 'CONSTRAINTS_E_INDICES' AS section;
+
           SELECT
             table_row.relname AS table_name,
             constraint_row.conname AS constraint_name,
@@ -239,6 +345,8 @@ jobs:
           WHERE schemaname = 'public'
             AND tablename IN ('import_batches', 'raw_attendances')
           ORDER BY tablename, indexname;
+
+          SELECT 'RELACIONAMENTO_POSTGREST' AS section;
 
           SELECT EXISTS (
             SELECT 1
@@ -271,6 +379,8 @@ jobs:
               ]::smallint[]
           ) AS postgrest_relationship_present_and_validated;
 
+          SELECT 'ROLLBACK' AS section;
+
           ROLLBACK;
           """
 
@@ -299,9 +409,16 @@ jobs:
               check=False,
           )
           if completed.returncode != 0:
+              sanitized_stdout = sanitize(completed.stdout)
+              sanitized_stderr = sanitize(completed.stderr)
+              if sanitized_stdout.strip():
+                  sys.stdout.write(sanitized_stdout)
+              if sanitized_stderr.strip():
+                  sys.stderr.write(sanitized_stderr)
+              print(f"psql exit code: {completed.returncode}", file=sys.stderr)
               print("Preflight read-only falhou; nenhuma alteração foi persistida.", file=sys.stderr)
               raise SystemExit(completed.returncode)
 
-          sys.stdout.write(completed.stdout)
+          sys.stdout.write(sanitize(completed.stdout))
           print("Transação read-only concluída e revertida com ROLLBACK.")
           PY
