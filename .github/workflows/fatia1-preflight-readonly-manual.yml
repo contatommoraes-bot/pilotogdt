@@ -818,7 +818,7 @@ jobs:
             ON enum_type.typnamespace = enum_schema.oid
            AND enum_type.typname = expected_enums.type_name
           LEFT JOIN LATERAL (
-            SELECT array_agg(enum_row.enumlabel ORDER BY enum_row.enumsortorder) AS actual_labels
+            SELECT array_agg(enum_row.enumlabel::text ORDER BY enum_row.enumsortorder) AS actual_labels
             FROM pg_catalog.pg_enum AS enum_row
             WHERE enum_row.enumtypid = enum_type.oid
           ) AS labels ON true
