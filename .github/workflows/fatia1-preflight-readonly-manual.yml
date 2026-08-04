@@ -879,13 +879,13 @@ jobs:
                 SELECT 1 FROM pg_catalog.pg_type AS t JOIN pg_catalog.pg_namespace AS n ON n.oid=t.typnamespace
                 WHERE n.nspname='public' AND t.typname='app_role' AND t.typtype='e'
                   AND ARRAY['admin','supervisor','gerencia','coordenacao','supervisao','consulta']::text[]
-                    <@ ARRAY(SELECT e.enumlabel FROM pg_catalog.pg_enum AS e WHERE e.enumtypid=t.oid)
+                    <@ ARRAY(SELECT e.enumlabel::text FROM pg_catalog.pg_enum AS e WHERE e.enumtypid=t.oid ORDER BY e.enumsortorder)
               )),
               ('enum_user_status_compatible', EXISTS (
                 SELECT 1 FROM pg_catalog.pg_type AS t JOIN pg_catalog.pg_namespace AS n ON n.oid=t.typnamespace
                 WHERE n.nspname='public' AND t.typname='user_status' AND t.typtype='e'
                   AND ARRAY['active','pending','disabled']::text[]
-                    <@ ARRAY(SELECT e.enumlabel FROM pg_catalog.pg_enum AS e WHERE e.enumtypid=t.oid)
+                    <@ ARRAY(SELECT e.enumlabel::text FROM pg_catalog.pg_enum AS e WHERE e.enumtypid=t.oid ORDER BY e.enumsortorder)
               )),
               ('function_auth_uid', EXISTS (
                 SELECT 1 FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_namespace AS n ON n.oid=p.pronamespace
