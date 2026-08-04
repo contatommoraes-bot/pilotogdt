@@ -155,6 +155,26 @@ jobs:
               ELSE 0
             END AS read_only_guard;
 
+          SELECT CASE
+            WHEN to_regclass('public.import_batches') IS NOT NULL THEN 'true'
+            ELSE 'false'
+          END AS import_batches_exists
+          \\gset
+
+          \\if :import_batches_exists
+
+          SELECT COUNT(*) = 18 AS import_batches_minimum_shape_compatible
+          FROM information_schema.columns
+          WHERE table_schema = 'public'
+            AND table_name = 'import_batches'
+            AND column_name IN (
+              'id', 'data_source_id', 'layout_version', 'file_name', 'file_hash',
+              'imported_by', 'started_at', 'finished_at', 'status', 'total_rows',
+              'imported_rows', 'duplicates_ignored', 'invalid_cod_discarded',
+              'invalid_rows_discarded', 'technicians_created', 'warnings',
+              'error_message', 'duration_ms'
+            );
+
           SELECT 'PREFLIGHT_VERSIONADO' AS section;
 
           \\o /dev/null
@@ -378,6 +398,370 @@ jobs:
                    AND NOT attisdropped)
               ]::smallint[]
           ) AS postgrest_relationship_present_and_validated;
+
+          \\else
+
+          SELECT 'BASELINE_DEPENDENCY_PROBE' AS section;
+
+          WITH expected_objects(schema_name, object_name, object_kind) AS (
+            VALUES
+              ('public', 'public', 'schema'),
+              ('auth', 'auth', 'schema'),
+              ('public', 'raw_attendances', 'table'),
+              ('public', 'user_profiles', 'table'),
+              ('public', 'operational_visits', 'table'),
+              ('public', 'data_sources', 'table_created_by_foundation'),
+              ('public', 'import_batches', 'table_created_by_foundation'),
+              ('auth', 'users', 'table')
+          )
+          SELECT
+            schema_name,
+            object_name,
+            object_kind,
+            CASE
+              WHEN object_kind = 'schema'
+                THEN EXISTS (
+                  SELECT 1 FROM pg_catalog.pg_namespace
+                  WHERE nspname = expected_objects.schema_name
+                )
+              ELSE to_regclass(
+                format('%I.%I', expected_objects.schema_name, expected_objects.object_name)
+              ) IS NOT NULL
+            END AS object_exists
+          FROM expected_objects
+          ORDER BY schema_name, object_name;
+
+          WITH expected_columns(table_name, column_name, expected_type, allowed_absent) AS (
+            VALUES
+              ('raw_attendances', 'id', 'uuid', false),
+              ('raw_attendances', 'attendance_hash', 'text', false),
+              ('raw_attendances', 'operational_visit_id', 'uuid', false),
+              ('raw_attendances', 'import_batch_id', 'uuid', true),
+              ('user_profiles', 'id', 'uuid', false),
+              ('data_sources', 'id', 'uuid', true),
+              ('data_sources', 'code', 'text', true),
+              ('data_sources', 'active', 'boolean', true)
+          )
+          SELECT
+            expected_columns.table_name,
+            expected_columns.column_name,
+            expected_columns.expected_type,
+            expected_columns.allowed_absent,
+            columns.data_type AS actual_type,
+            columns.is_nullable,
+            columns.column_name IS NOT NULL AS column_exists
+          FROM expected_columns
+          LEFT JOIN information_schema.columns AS columns
+            ON columns.table_schema = 'public'
+           AND columns.table_name = expected_columns.table_name
+           AND columns.column_name = expected_columns.column_name
+          ORDER BY expected_columns.table_name, expected_columns.column_name;
+
+          WITH expected_functions(expected_schema, function_name, identity_arguments) AS (
+            VALUES
+              ('public', 'gdt_set_updated_at', ''),
+              ('public', 'is_management', 'uuid'),
+              ('public', 'is_active_profile', 'uuid'),
+              ('public', 'can_perform_action', 'text, uuid'),
+              ('auth', 'uid', ''),
+              (NULL::text, 'gen_random_uuid', '')
+          )
+          SELECT
+            expected_functions.function_name,
+            expected_functions.identity_arguments AS expected_arguments,
+            functions.function_schema,
+            functions.actual_arguments,
+            functions.return_type,
+            functions.security_mode,
+            EXISTS (
+              SELECT 1
+              FROM pg_catalog.pg_proc AS named_function
+              JOIN pg_catalog.pg_namespace AS named_schema
+                ON named_schema.oid = named_function.pronamespace
+              WHERE named_function.proname = expected_functions.function_name
+                AND (
+                  expected_functions.expected_schema IS NULL
+                  OR named_schema.nspname = expected_functions.expected_schema
+                )
+            ) AS function_name_exists,
+            functions.function_name IS NOT NULL AS exact_signature_exists,
+            EXISTS (
+              SELECT 1
+              FROM pg_catalog.pg_proc AS named_function
+              JOIN pg_catalog.pg_namespace AS named_schema
+                ON named_schema.oid = named_function.pronamespace
+              WHERE named_function.proname = expected_functions.function_name
+                AND (
+                  expected_functions.expected_schema IS NULL
+                  OR named_schema.nspname = expected_functions.expected_schema
+                )
+            ) AND functions.function_name IS NULL AS signature_mismatch
+          FROM expected_functions
+          LEFT JOIN LATERAL (
+            SELECT
+              function_row.proname AS function_name,
+              schema_row.nspname AS function_schema,
+              pg_get_function_identity_arguments(function_row.oid) AS actual_arguments,
+              pg_get_function_result(function_row.oid) AS return_type,
+              CASE WHEN function_row.prosecdef
+                THEN 'SECURITY DEFINER'
+                ELSE 'SECURITY INVOKER'
+              END AS security_mode
+            FROM pg_catalog.pg_proc AS function_row
+            JOIN pg_catalog.pg_namespace AS schema_row
+              ON schema_row.oid = function_row.pronamespace
+            WHERE function_row.proname = expected_functions.function_name
+              AND (
+                expected_functions.expected_schema IS NULL
+                OR schema_row.nspname = expected_functions.expected_schema
+              )
+              AND oidvectortypes(function_row.proargtypes)
+                    = expected_functions.identity_arguments
+            ORDER BY schema_row.nspname
+            LIMIT 1
+          ) AS functions ON true
+          ORDER BY expected_functions.function_name;
+
+          SELECT
+            role_name,
+            EXISTS (
+              SELECT 1 FROM pg_catalog.pg_roles
+              WHERE rolname = required_roles.role_name
+            ) AS role_exists
+          FROM (VALUES ('anon'), ('authenticated')) AS required_roles(role_name)
+          ORDER BY role_name;
+
+          SELECT
+            EXISTS (
+              SELECT 1
+              FROM information_schema.columns
+              WHERE table_schema = 'public'
+                AND table_name = 'raw_attendances'
+                AND column_name = 'import_batch_id'
+            )
+            AND to_regclass('public.import_batches') IS NULL
+              AS orphan_import_batch_id_column,
+            to_regclass('public.data_sources') IS NOT NULL
+            AND NOT (
+              EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'data_sources'
+                  AND column_name = 'id' AND data_type = 'uuid'
+              )
+              AND EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'data_sources'
+                  AND column_name = 'code' AND data_type IN ('text', 'character varying')
+              )
+              AND EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'data_sources'
+                  AND column_name = 'active' AND data_type = 'boolean'
+              )
+            ) AS incompatible_data_sources_shape,
+            EXISTS (
+              SELECT 1
+              FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = 'import_batches'
+            )
+            AND NOT (
+              SELECT COUNT(*) = 18
+              FROM information_schema.columns
+              WHERE table_schema = 'public'
+                AND table_name = 'import_batches'
+                AND column_name IN (
+                  'id', 'data_source_id', 'layout_version', 'file_name', 'file_hash',
+                  'imported_by', 'started_at', 'finished_at', 'status', 'total_rows',
+                  'imported_rows', 'duplicates_ignored', 'invalid_cod_discarded',
+                  'invalid_rows_discarded', 'technicians_created', 'warnings',
+                  'error_message', 'duration_ms'
+                )
+            ) AS partial_import_batches_shape;
+
+          SELECT
+            constraint_row.conname AS constraint_name,
+            constraint_row.convalidated AS is_validated,
+            parent_schema.nspname AS referenced_schema,
+            parent_table.relname AS referenced_table,
+            parent_column.attname AS referenced_column
+          FROM pg_catalog.pg_constraint AS constraint_row
+          JOIN pg_catalog.pg_class AS child_table
+            ON child_table.oid = constraint_row.conrelid
+          JOIN pg_catalog.pg_namespace AS child_schema
+            ON child_schema.oid = child_table.relnamespace
+          JOIN pg_catalog.pg_class AS parent_table
+            ON parent_table.oid = constraint_row.confrelid
+          JOIN pg_catalog.pg_namespace AS parent_schema
+            ON parent_schema.oid = parent_table.relnamespace
+          JOIN LATERAL unnest(constraint_row.conkey, constraint_row.confkey)
+            WITH ORDINALITY AS key_pair(child_attnum, parent_attnum, position)
+            ON true
+          JOIN pg_catalog.pg_attribute AS child_column
+            ON child_column.attrelid = child_table.oid
+           AND child_column.attnum = key_pair.child_attnum
+          JOIN pg_catalog.pg_attribute AS parent_column
+            ON parent_column.attrelid = parent_table.oid
+           AND parent_column.attnum = key_pair.parent_attnum
+          WHERE constraint_row.contype = 'f'
+            AND child_schema.nspname = 'public'
+            AND child_table.relname = 'raw_attendances'
+            AND child_column.attname = 'import_batch_id'
+          ORDER BY constraint_row.conname;
+
+          WITH prerequisite_checks(check_name, passed) AS (
+            VALUES
+              ('schema_public', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'public'
+              )),
+              ('schema_auth', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'auth'
+              )),
+              ('table_raw_attendances', to_regclass('public.raw_attendances') IS NOT NULL),
+              ('table_user_profiles', to_regclass('public.user_profiles') IS NOT NULL),
+              ('table_operational_visits', to_regclass('public.operational_visits') IS NOT NULL),
+              ('table_auth_users', to_regclass('auth.users') IS NOT NULL),
+              ('raw_attendances_id_uuid', EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'raw_attendances'
+                  AND column_name = 'id' AND data_type = 'uuid'
+              )),
+              ('raw_attendances_attendance_hash_text', EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'raw_attendances'
+                  AND column_name = 'attendance_hash'
+                  AND data_type IN ('text', 'character varying')
+              )),
+              ('raw_attendances_operational_visit_id_uuid', EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'raw_attendances'
+                  AND column_name = 'operational_visit_id' AND data_type = 'uuid'
+              )),
+              ('user_profiles_id_uuid', EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'user_profiles'
+                  AND column_name = 'id' AND data_type = 'uuid'
+              )),
+              ('function_gdt_set_updated_at', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_proc AS p
+                JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+                WHERE n.nspname = 'public' AND p.proname = 'gdt_set_updated_at'
+                  AND oidvectortypes(p.proargtypes) = ''
+                  AND pg_get_function_result(p.oid) = 'trigger'
+              )),
+              ('function_is_management_uuid', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_proc AS p
+                JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+                WHERE n.nspname = 'public' AND p.proname = 'is_management'
+                  AND oidvectortypes(p.proargtypes) = 'uuid'
+                  AND pg_get_function_result(p.oid) = 'boolean'
+              )),
+              ('function_is_active_profile_uuid', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_proc AS p
+                JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+                WHERE n.nspname = 'public' AND p.proname = 'is_active_profile'
+                  AND oidvectortypes(p.proargtypes) = 'uuid'
+                  AND pg_get_function_result(p.oid) = 'boolean'
+              )),
+              ('function_can_perform_action_text_uuid', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_proc AS p
+                JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+                WHERE n.nspname = 'public' AND p.proname = 'can_perform_action'
+                  AND oidvectortypes(p.proargtypes) = 'text, uuid'
+                  AND pg_get_function_result(p.oid) = 'boolean'
+              )),
+              ('function_auth_uid', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_proc AS p
+                JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+                WHERE n.nspname = 'auth' AND p.proname = 'uid'
+                  AND oidvectortypes(p.proargtypes) = ''
+                  AND pg_get_function_result(p.oid) = 'uuid'
+              )),
+              ('function_gen_random_uuid', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_proc AS p
+                WHERE p.proname = 'gen_random_uuid'
+                  AND oidvectortypes(p.proargtypes) = ''
+                  AND pg_get_function_result(p.oid) = 'uuid'
+              )),
+              ('role_anon', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'anon'
+              )),
+              ('role_authenticated', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'authenticated'
+              )),
+              ('data_sources_absent_or_compatible',
+                to_regclass('public.data_sources') IS NULL OR (
+                  EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'data_sources'
+                      AND column_name = 'id' AND data_type = 'uuid'
+                  )
+                  AND EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'data_sources'
+                      AND column_name = 'code'
+                      AND data_type IN ('text', 'character varying')
+                  )
+                  AND EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'data_sources'
+                      AND column_name = 'active' AND data_type = 'boolean'
+                  )
+                )
+              ),
+              ('no_orphan_import_batch_id', NOT (
+                EXISTS (
+                  SELECT 1 FROM information_schema.columns
+                  WHERE table_schema = 'public' AND table_name = 'raw_attendances'
+                    AND column_name = 'import_batch_id'
+                )
+                AND to_regclass('public.import_batches') IS NULL
+              ))
+          )
+          SELECT check_name, passed
+          FROM prerequisite_checks
+          ORDER BY check_name;
+
+          WITH prerequisite_checks(passed) AS (
+            VALUES
+              (EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'public')),
+              (EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'auth')),
+              (to_regclass('public.raw_attendances') IS NOT NULL),
+              (to_regclass('public.user_profiles') IS NOT NULL),
+              (to_regclass('public.operational_visits') IS NOT NULL),
+              (to_regclass('auth.users') IS NOT NULL),
+              (EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='raw_attendances' AND column_name='id' AND data_type='uuid')),
+              (EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='raw_attendances' AND column_name='attendance_hash' AND data_type IN ('text','character varying'))),
+              (EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='raw_attendances' AND column_name='operational_visit_id' AND data_type='uuid')),
+              (EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='user_profiles' AND column_name='id' AND data_type='uuid')),
+              (EXISTS (SELECT 1 FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_namespace AS n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname='gdt_set_updated_at' AND oidvectortypes(p.proargtypes)='' AND pg_get_function_result(p.oid)='trigger')),
+              (EXISTS (SELECT 1 FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_namespace AS n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname='is_management' AND oidvectortypes(p.proargtypes)='uuid' AND pg_get_function_result(p.oid)='boolean')),
+              (EXISTS (SELECT 1 FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_namespace AS n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname='is_active_profile' AND oidvectortypes(p.proargtypes)='uuid' AND pg_get_function_result(p.oid)='boolean')),
+              (EXISTS (SELECT 1 FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_namespace AS n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname='can_perform_action' AND oidvectortypes(p.proargtypes)='text, uuid' AND pg_get_function_result(p.oid)='boolean')),
+              (EXISTS (SELECT 1 FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_namespace AS n ON n.oid=p.pronamespace WHERE n.nspname='auth' AND p.proname='uid' AND oidvectortypes(p.proargtypes)='' AND pg_get_function_result(p.oid)='uuid')),
+              (EXISTS (SELECT 1 FROM pg_catalog.pg_proc WHERE proname='gen_random_uuid' AND oidvectortypes(proargtypes)='' AND pg_get_function_result(oid)='uuid')),
+              (EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='anon')),
+              (EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='authenticated')),
+              (to_regclass('public.data_sources') IS NULL OR (
+                EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='data_sources' AND column_name='id' AND data_type='uuid')
+                AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='data_sources' AND column_name='code' AND data_type IN ('text','character varying'))
+                AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='data_sources' AND column_name='active' AND data_type='boolean')
+              )),
+              (NOT (
+                EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='raw_attendances' AND column_name='import_batch_id')
+                AND to_regclass('public.import_batches') IS NULL
+              ))
+          )
+          SELECT
+            COUNT(*) AS prerequisite_check_count,
+            COUNT(*) FILTER (WHERE passed) AS prerequisite_pass_count,
+            COUNT(*) FILTER (WHERE NOT passed) AS prerequisite_fail_count,
+            CASE WHEN BOOL_AND(passed)
+              THEN 'FOUNDATION_ISOLADA_CANDIDATA'
+              ELSE 'BASELINE_DEDICADA_NECESSARIA'
+            END AS structural_verdict
+          FROM prerequisite_checks;
+
+          \\endif
 
           SELECT 'ROLLBACK' AS section;
 
