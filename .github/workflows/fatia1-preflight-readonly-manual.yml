@@ -1,0 +1,307 @@
+name: Fatia 1 - Preflight read-only homologação
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fatia1-preflight-readonly
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    name: Executar preflight read-only da Fatia 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout da ref selecionada
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Instalar cliente PostgreSQL no runner efêmero
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client
+          psql --version
+
+      - name: Validar homologação e executar preflight read-only
+        shell: bash
+        env:
+          HOMOLOG_DATABASE_URL: ${{ secrets.HOMOLOG_DATABASE_URL }}
+        run: |
+          set -Eeuo pipefail
+          python3 - <<'PY'
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+          from urllib.parse import unquote, urlsplit
+
+          HOMOLOG_REF = "fqqffqfsqjxiklizuqto"
+          PRODUCTION_REF = "fipyeknmajdkihuowrpk"
+
+          raw_url = os.environ.get("HOMOLOG_DATABASE_URL", "")
+
+          def abort(message: str) -> None:
+              print(f"ABORTADO: {message}", file=sys.stderr)
+              raise SystemExit(2)
+
+          if not raw_url:
+              abort("secret de homologação ausente ou vazio")
+          if HOMOLOG_REF not in raw_url:
+              abort("referência obrigatória de homologação ausente")
+          if PRODUCTION_REF in raw_url:
+              abort("referência de produção detectada")
+
+          try:
+              parsed = urlsplit(raw_url)
+              port = parsed.port
+          except (TypeError, ValueError):
+              abort("URL de conexão inválida")
+
+          database = unquote(parsed.path.lstrip("/"))
+          username = unquote(parsed.username or "")
+          password = unquote(parsed.password or "")
+          hostname = unquote(parsed.hostname or "")
+
+          if parsed.scheme not in {"postgres", "postgresql"}:
+              abort("protocolo PostgreSQL inválido")
+          if port != 5432:
+              abort("porta de homologação inválida")
+          if database != "postgres":
+              abort("database de homologação inválida")
+          if username != "postgres.fqqffqfsqjxiklizuqto":
+              abort("usuário de homologação inválido")
+          if not hostname.endswith(".pooler.supabase.com"):
+              abort("host do Session Pooler inválido")
+          if not password:
+              abort("senha ausente")
+          if PRODUCTION_REF in username or PRODUCTION_REF in hostname:
+              abort("referência de produção detectada nos componentes da conexão")
+
+          preflight_path = Path("supabase/preflight/fatia1_import_batch_duplicates.sql")
+          if not preflight_path.is_file() or preflight_path.is_symlink():
+              abort("preflight versionado ausente ou inválido")
+          preflight_sql = preflight_path.read_text(encoding="utf-8")
+
+          sql = f"""BEGIN TRANSACTION READ ONLY;
+          SET LOCAL statement_timeout = '30s';
+          SET LOCAL lock_timeout = '5s';
+
+          SELECT
+            current_database() AS current_database,
+            current_user AS current_user,
+            current_setting('transaction_read_only') AS transaction_read_only,
+            1 / CASE
+              WHEN current_setting('transaction_read_only') = 'on' THEN 1
+              ELSE 0
+            END AS read_only_guard;
+
+          {preflight_sql}
+
+          SELECT COUNT(*) AS total_import_batches
+          FROM public.import_batches;
+
+          SELECT status, COUNT(*) AS batch_count
+          FROM public.import_batches
+          GROUP BY status
+          ORDER BY status;
+
+          SELECT COUNT(*) AS running_batch_count
+          FROM public.import_batches
+          WHERE status = 'running';
+
+          SELECT id, status, started_at
+          FROM public.import_batches
+          WHERE status = 'running'
+          ORDER BY started_at, id;
+
+          SELECT
+            data_source_id,
+            file_hash,
+            COUNT(*) AS occurrences,
+            ARRAY_AGG(id ORDER BY started_at, id) AS batch_ids,
+            ARRAY_AGG(status ORDER BY started_at, id) AS batch_statuses
+          FROM public.import_batches
+          WHERE file_hash IS NOT NULL
+          GROUP BY data_source_id, file_hash
+          HAVING COUNT(*) > 1
+          ORDER BY occurrences DESC, data_source_id, file_hash;
+
+          SELECT
+            data_source_id,
+            file_hash,
+            COUNT(*) AS occurrences,
+            ARRAY_AGG(id ORDER BY started_at, id) AS batch_ids,
+            ARRAY_AGG(status ORDER BY started_at, id) AS batch_statuses
+          FROM public.import_batches
+          WHERE file_hash IS NOT NULL
+            AND status IN ('detected', 'processing', 'success')
+          GROUP BY data_source_id, file_hash
+          HAVING COUNT(*) > 1
+          ORDER BY occurrences DESC, data_source_id, file_hash;
+
+          SELECT
+            to_regclass('public.import_batches') IS NOT NULL AS import_batches_exists,
+            to_regclass('public.raw_attendances') IS NOT NULL AS raw_attendances_exists;
+
+          SELECT
+            table_name,
+            column_name,
+            data_type,
+            udt_name,
+            is_nullable
+          FROM information_schema.columns
+          WHERE table_schema = 'public'
+            AND (
+              (table_name = 'import_batches'
+                AND column_name IN ('data_source_id', 'file_hash', 'status', 'imported_by'))
+              OR (table_name = 'raw_attendances'
+                AND column_name = 'import_batch_id')
+            )
+          ORDER BY table_name, ordinal_position;
+
+          SELECT
+            constraint_row.conname AS constraint_name,
+            constraint_row.convalidated AS is_validated,
+            child_ns.nspname AS child_schema,
+            child_table.relname AS child_table,
+            child_column.attname AS child_column,
+            parent_ns.nspname AS parent_schema,
+            parent_table.relname AS parent_table,
+            parent_column.attname AS parent_column,
+            CASE constraint_row.confupdtype
+              WHEN 'a' THEN 'NO ACTION' WHEN 'r' THEN 'RESTRICT'
+              WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL'
+              WHEN 'd' THEN 'SET DEFAULT'
+            END AS on_update,
+            CASE constraint_row.confdeltype
+              WHEN 'a' THEN 'NO ACTION' WHEN 'r' THEN 'RESTRICT'
+              WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL'
+              WHEN 'd' THEN 'SET DEFAULT'
+            END AS on_delete
+          FROM pg_catalog.pg_constraint AS constraint_row
+          JOIN pg_catalog.pg_class AS child_table
+            ON child_table.oid = constraint_row.conrelid
+          JOIN pg_catalog.pg_namespace AS child_ns
+            ON child_ns.oid = child_table.relnamespace
+          JOIN pg_catalog.pg_class AS parent_table
+            ON parent_table.oid = constraint_row.confrelid
+          JOIN pg_catalog.pg_namespace AS parent_ns
+            ON parent_ns.oid = parent_table.relnamespace
+          JOIN LATERAL unnest(constraint_row.conkey, constraint_row.confkey)
+            WITH ORDINALITY AS key_pair(child_attnum, parent_attnum, position)
+            ON TRUE
+          JOIN pg_catalog.pg_attribute AS child_column
+            ON child_column.attrelid = child_table.oid
+           AND child_column.attnum = key_pair.child_attnum
+          JOIN pg_catalog.pg_attribute AS parent_column
+            ON parent_column.attrelid = parent_table.oid
+           AND parent_column.attnum = key_pair.parent_attnum
+          WHERE constraint_row.contype = 'f'
+            AND child_ns.nspname = 'public'
+            AND child_table.relname = 'raw_attendances'
+            AND child_column.attname = 'import_batch_id'
+            AND parent_ns.nspname = 'public'
+            AND parent_table.relname = 'import_batches'
+            AND parent_column.attname = 'id'
+          ORDER BY constraint_row.conname, key_pair.position;
+
+          SELECT
+            table_row.relname AS table_name,
+            constraint_row.conname AS constraint_name,
+            constraint_row.contype AS constraint_type,
+            constraint_row.convalidated AS is_validated,
+            pg_get_constraintdef(constraint_row.oid, true) AS definition
+          FROM pg_catalog.pg_constraint AS constraint_row
+          JOIN pg_catalog.pg_class AS table_row
+            ON table_row.oid = constraint_row.conrelid
+          JOIN pg_catalog.pg_namespace AS schema_row
+            ON schema_row.oid = table_row.relnamespace
+          WHERE schema_row.nspname = 'public'
+            AND table_row.relname IN ('import_batches', 'raw_attendances')
+          ORDER BY table_row.relname, constraint_row.conname;
+
+          SELECT
+            tablename AS table_name,
+            indexname AS index_name,
+            indexdef AS definition
+          FROM pg_catalog.pg_indexes
+          WHERE schemaname = 'public'
+            AND tablename IN ('import_batches', 'raw_attendances')
+          ORDER BY tablename, indexname;
+
+          SELECT EXISTS (
+            SELECT 1
+            FROM pg_catalog.pg_constraint AS constraint_row
+            JOIN pg_catalog.pg_class AS child_table
+              ON child_table.oid = constraint_row.conrelid
+            JOIN pg_catalog.pg_namespace AS child_ns
+              ON child_ns.oid = child_table.relnamespace
+            JOIN pg_catalog.pg_class AS parent_table
+              ON parent_table.oid = constraint_row.confrelid
+            JOIN pg_catalog.pg_namespace AS parent_ns
+              ON parent_ns.oid = parent_table.relnamespace
+            WHERE constraint_row.contype = 'f'
+              AND constraint_row.convalidated
+              AND child_ns.nspname = 'public'
+              AND child_table.relname = 'raw_attendances'
+              AND parent_ns.nspname = 'public'
+              AND parent_table.relname = 'import_batches'
+              AND constraint_row.conkey = ARRAY[
+                (SELECT attnum FROM pg_catalog.pg_attribute
+                 WHERE attrelid = child_table.oid
+                   AND attname = 'import_batch_id'
+                   AND NOT attisdropped)
+              ]::smallint[]
+              AND constraint_row.confkey = ARRAY[
+                (SELECT attnum FROM pg_catalog.pg_attribute
+                 WHERE attrelid = parent_table.oid
+                   AND attname = 'id'
+                   AND NOT attisdropped)
+              ]::smallint[]
+          ) AS postgrest_relationship_present_and_validated;
+
+          ROLLBACK;
+          """
+
+          child_env = {
+              "HOME": os.environ.get("HOME", "/tmp"),
+              "LANG": os.environ.get("LANG", "C.UTF-8"),
+              "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+              "PGHOST": hostname,
+              "PGPORT": str(port),
+              "PGDATABASE": database,
+              "PGUSER": username,
+              "PGPASSWORD": password,
+              "PGSSLMODE": "require",
+              "PGCONNECT_TIMEOUT": "10",
+              "PAGER": "cat",
+              "PSQL_PAGER": "cat",
+          }
+
+          completed = subprocess.run(
+              ["psql", "-X", "--no-password", "-P", "pager=off", "-v", "ON_ERROR_STOP=1"],
+              input=sql,
+              text=True,
+              env=child_env,
+              stdout=subprocess.PIPE,
+              stderr=subprocess.PIPE,
+              check=False,
+          )
+          if completed.returncode != 0:
+              print("Preflight read-only falhou; nenhuma alteração foi persistida.", file=sys.stderr)
+              raise SystemExit(completed.returncode)
+
+          sys.stdout.write(completed.stdout)
+          print("Transação read-only concluída e revertida com ROLLBACK.")
+          PY
