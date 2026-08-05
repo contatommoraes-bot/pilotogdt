@@ -40,6 +40,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           python3 - <<'PY'
+          import hashlib
           import os
           import re
           import subprocess
@@ -139,6 +140,18 @@ jobs:
           if not preflight_path.is_file() or preflight_path.is_symlink():
               abort("preflight versionado ausente ou inválido")
           preflight_sql = preflight_path.read_text(encoding="utf-8")
+
+          foundation_path = Path(
+              "supabase/migrations/"
+              "20260713164222_114621b0-def4-4521-96e7-e7adac5b5632.sql"
+          )
+          foundation_sha256 = (
+              "9a45a339ae9b4a749801db04c8617217b71f231a2534816f182e1ad00b6b9107"
+          )
+          if not foundation_path.is_file() or foundation_path.is_symlink():
+              abort("migration foundation ausente ou inválida")
+          if hashlib.sha256(foundation_path.read_bytes()).hexdigest() != foundation_sha256:
+              abort("hash da migration foundation divergente")
 
           sql = f"""BEGIN TRANSACTION READ ONLY;
           SET LOCAL statement_timeout = '30s';
@@ -940,6 +953,233 @@ jobs:
           ORDER BY check_name='HELPER_DEPENDENCY_SUMMARY', check_name;
 
           \\endif
+
+          SELECT 'FOUNDATION_READINESS_PROBE' AS section;
+
+          WITH foundation_checks(check_name, passed) AS (
+            VALUES
+              ('schema_public', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'public'
+              )),
+              ('schema_auth', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'auth'
+              )),
+              ('table_raw_attendances', EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_class AS table_row
+                JOIN pg_catalog.pg_namespace AS schema_row
+                  ON schema_row.oid = table_row.relnamespace
+                WHERE schema_row.nspname = 'public'
+                  AND table_row.relname = 'raw_attendances'
+                  AND table_row.relkind IN ('r', 'p')
+              )),
+              ('column_raw_attendances_id_uuid_not_null', EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_attribute AS column_row
+                JOIN pg_catalog.pg_class AS table_row
+                  ON table_row.oid = column_row.attrelid
+                JOIN pg_catalog.pg_namespace AS schema_row
+                  ON schema_row.oid = table_row.relnamespace
+                WHERE schema_row.nspname = 'public'
+                  AND table_row.relname = 'raw_attendances'
+                  AND table_row.relkind IN ('r', 'p')
+                  AND column_row.attname = 'id'
+                  AND column_row.atttypid = 'uuid'::regtype
+                  AND column_row.attnotnull
+                  AND column_row.attnum > 0
+                  AND NOT column_row.attisdropped
+              )),
+              ('function_gdt_set_updated_at', (
+                SELECT COUNT(*) = 1
+                  AND bool_and(oidvectortypes(proc_row.proargtypes) = '')
+                  AND bool_and(pg_get_function_result(proc_row.oid) = 'trigger')
+                  AND bool_and(NOT proc_row.prosecdef)
+                  AND bool_and(proc_row.provolatile = 'v')
+                FROM pg_catalog.pg_proc AS proc_row
+                JOIN pg_catalog.pg_namespace AS schema_row
+                  ON schema_row.oid = proc_row.pronamespace
+                WHERE schema_row.nspname = 'public'
+                  AND proc_row.proname = 'gdt_set_updated_at'
+              )),
+              ('function_is_management', (
+                SELECT COUNT(*) = 1
+                  AND bool_and(oidvectortypes(proc_row.proargtypes) = 'uuid')
+                  AND bool_and(pg_get_function_result(proc_row.oid) = 'boolean')
+                  AND bool_and(proc_row.prosecdef)
+                  AND bool_and(proc_row.provolatile = 's')
+                FROM pg_catalog.pg_proc AS proc_row
+                JOIN pg_catalog.pg_namespace AS schema_row
+                  ON schema_row.oid = proc_row.pronamespace
+                WHERE schema_row.nspname = 'public'
+                  AND proc_row.proname = 'is_management'
+              )),
+              ('function_is_active_profile', (
+                SELECT COUNT(*) = 1
+                  AND bool_and(oidvectortypes(proc_row.proargtypes) = 'uuid')
+                  AND bool_and(pg_get_function_result(proc_row.oid) = 'boolean')
+                  AND bool_and(proc_row.prosecdef)
+                  AND bool_and(proc_row.provolatile = 's')
+                FROM pg_catalog.pg_proc AS proc_row
+                JOIN pg_catalog.pg_namespace AS schema_row
+                  ON schema_row.oid = proc_row.pronamespace
+                WHERE schema_row.nspname = 'public'
+                  AND proc_row.proname = 'is_active_profile'
+              )),
+              ('function_can_perform_action', (
+                SELECT COUNT(*) = 1
+                  AND bool_and(oidvectortypes(proc_row.proargtypes) = 'text, uuid')
+                  AND bool_and(pg_get_function_result(proc_row.oid) = 'boolean')
+                  AND bool_and(proc_row.prosecdef)
+                  AND bool_and(proc_row.provolatile = 's')
+                FROM pg_catalog.pg_proc AS proc_row
+                JOIN pg_catalog.pg_namespace AS schema_row
+                  ON schema_row.oid = proc_row.pronamespace
+                WHERE schema_row.nspname = 'public'
+                  AND proc_row.proname = 'can_perform_action'
+              )),
+              ('function_auth_uid', (
+                SELECT COUNT(*) = 1
+                  AND bool_and(oidvectortypes(proc_row.proargtypes) = '')
+                  AND bool_and(pg_get_function_result(proc_row.oid) = 'uuid')
+                FROM pg_catalog.pg_proc AS proc_row
+                JOIN pg_catalog.pg_namespace AS schema_row
+                  ON schema_row.oid = proc_row.pronamespace
+                WHERE schema_row.nspname = 'auth'
+                  AND proc_row.proname = 'uid'
+              )),
+              ('function_gen_random_uuid_resolvable',
+                to_regprocedure('gen_random_uuid()') IS NOT NULL
+                AND pg_get_function_result(to_regprocedure('gen_random_uuid()')) = 'uuid'),
+              ('language_plpgsql', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_language
+                WHERE lanname = 'plpgsql' AND lanispl
+              )),
+              ('role_authenticated', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'authenticated'
+              )),
+              ('role_service_role', EXISTS (
+                SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'service_role'
+              )),
+              ('clean_table_data_sources', to_regclass('public.data_sources') IS NULL),
+              ('clean_table_import_batches', to_regclass('public.import_batches') IS NULL),
+              ('clean_column_raw_attendances_import_batch_id', NOT EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_attribute AS column_row
+                JOIN pg_catalog.pg_class AS table_row
+                  ON table_row.oid = column_row.attrelid
+                JOIN pg_catalog.pg_namespace AS schema_row
+                  ON schema_row.oid = table_row.relnamespace
+                WHERE schema_row.nspname = 'public'
+                  AND table_row.relname = 'raw_attendances'
+                  AND column_row.attname = 'import_batch_id'
+                  AND column_row.attnum > 0
+                  AND NOT column_row.attisdropped
+              )),
+              ('clean_rpc_fn_open_import_batch',
+                to_regprocedure('public.fn_open_import_batch(text,text,text,text,integer)') IS NULL),
+              ('clean_rpc_fn_close_import_batch_success',
+                to_regprocedure('public.fn_close_import_batch_success(uuid,jsonb)') IS NULL),
+              ('clean_rpc_fn_close_import_batch_error',
+                to_regprocedure('public.fn_close_import_batch_error(uuid,text,jsonb)') IS NULL),
+              ('clean_index_data_sources_pkey', to_regclass('public.data_sources_pkey') IS NULL),
+              ('clean_index_data_sources_code_key',
+                to_regclass('public.data_sources_code_key') IS NULL),
+              ('clean_index_import_batches_pkey',
+                to_regclass('public.import_batches_pkey') IS NULL),
+              ('clean_index_idx_import_batches_data_source_id',
+                to_regclass('public.idx_import_batches_data_source_id') IS NULL),
+              ('clean_index_idx_import_batches_imported_by',
+                to_regclass('public.idx_import_batches_imported_by') IS NULL),
+              ('clean_index_idx_import_batches_started_at',
+                to_regclass('public.idx_import_batches_started_at') IS NULL),
+              ('clean_index_idx_raw_attendances_import_batch_id',
+                to_regclass('public.idx_raw_attendances_import_batch_id') IS NULL),
+              ('clean_policy_data_sources_select_active_profile', NOT EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_policy AS policy_row
+                JOIN pg_catalog.pg_class AS table_row ON table_row.oid = policy_row.polrelid
+                JOIN pg_catalog.pg_namespace AS schema_row
+                  ON schema_row.oid = table_row.relnamespace
+                WHERE schema_row.nspname = 'public'
+                  AND table_row.relname = 'data_sources'
+                  AND policy_row.polname = 'data_sources_select_active_profile'
+              )),
+              ('clean_policy_import_batches_select_own_or_mgmt', NOT EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_policy AS policy_row
+                JOIN pg_catalog.pg_class AS table_row ON table_row.oid = policy_row.polrelid
+                JOIN pg_catalog.pg_namespace AS schema_row
+                  ON schema_row.oid = table_row.relnamespace
+                WHERE schema_row.nspname = 'public'
+                  AND table_row.relname = 'import_batches'
+                  AND policy_row.polname = 'import_batches_select_own_or_mgmt'
+              )),
+              ('clean_trigger_trg_data_sources_updated_at', NOT EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_trigger AS trigger_row
+                JOIN pg_catalog.pg_class AS table_row ON table_row.oid = trigger_row.tgrelid
+                JOIN pg_catalog.pg_namespace AS schema_row
+                  ON schema_row.oid = table_row.relnamespace
+                WHERE schema_row.nspname = 'public'
+                  AND table_row.relname = 'data_sources'
+                  AND trigger_row.tgname = 'trg_data_sources_updated_at'
+                  AND NOT trigger_row.tgisinternal
+              )),
+              ('clean_trigger_trg_import_batches_updated_at', NOT EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_trigger AS trigger_row
+                JOIN pg_catalog.pg_class AS table_row ON table_row.oid = trigger_row.tgrelid
+                JOIN pg_catalog.pg_namespace AS schema_row
+                  ON schema_row.oid = table_row.relnamespace
+                WHERE schema_row.nspname = 'public'
+                  AND table_row.relname = 'import_batches'
+                  AND trigger_row.tgname = 'trg_import_batches_updated_at'
+                  AND NOT trigger_row.tgisinternal
+              )),
+              ('no_other_backend_raw_attendances_relation_lock', NOT EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_locks AS lock_row
+                JOIN pg_catalog.pg_stat_activity AS activity_row
+                  ON activity_row.pid = lock_row.pid
+                WHERE lock_row.locktype = 'relation'
+                  AND lock_row.relation = to_regclass('public.raw_attendances')
+                  AND lock_row.pid <> pg_backend_pid()
+              ))
+          ), foundation_report AS (
+            SELECT
+              check_name,
+              passed,
+              COUNT(*) OVER () AS check_count,
+              COUNT(*) FILTER (WHERE passed) OVER () AS pass_count,
+              COUNT(*) FILTER (WHERE NOT passed) OVER () AS fail_count
+            FROM foundation_checks
+          )
+          SELECT
+            check_name,
+            passed,
+            CASE WHEN check_name = 'FOUNDATION_READINESS_SUMMARY'
+              THEN check_count END AS foundation_check_count,
+            CASE WHEN check_name = 'FOUNDATION_READINESS_SUMMARY'
+              THEN pass_count END AS foundation_pass_count,
+            CASE WHEN check_name = 'FOUNDATION_READINESS_SUMMARY'
+              THEN fail_count END AS foundation_fail_count,
+            CASE WHEN check_name = 'FOUNDATION_READINESS_SUMMARY' THEN
+              CASE WHEN fail_count = 0 THEN 'FOUNDATION_PRONTA_PARA_APLICACAO'
+                   ELSE 'FOUNDATION_BLOQUEADA' END
+            END AS foundation_readiness_verdict
+          FROM (
+            SELECT check_name, passed, check_count, pass_count, fail_count
+            FROM foundation_report
+            UNION ALL
+            SELECT
+              'FOUNDATION_READINESS_SUMMARY',
+              NULL::boolean,
+              MAX(check_count),
+              MAX(pass_count),
+              MAX(fail_count)
+            FROM foundation_report
+          ) AS report
+          ORDER BY check_name = 'FOUNDATION_READINESS_SUMMARY', check_name;
 
           SELECT 'ROLLBACK' AS section;
 
