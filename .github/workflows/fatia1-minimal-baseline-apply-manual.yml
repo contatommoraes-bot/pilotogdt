@@ -1,0 +1,378 @@
+name: Fatia 1 - Aplicar baseline mínima na homologação
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_target:
+        description: "Digite exatamente: HOMOLOG_FQQFFQFSQJXIKLIZUQTO"
+        required: true
+        type: string
+      confirm_action:
+        description: "Digite exatamente: APLICAR_BASELINE_MINIMA_FATIA1"
+        required: true
+        type: string
+      confirm_change:
+        description: "Digite exatamente: ENTENDO_QUE_ESTA_EXECUCAO_ALTERA_A_HOMOLOGACAO"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fatia1-minimal-baseline-homolog
+  cancel-in-progress: false
+
+env:
+  BASELINE_SQL_PATH: supabase/manual/homologation/20260804_fatia1_minimal_baseline.sql
+  BASELINE_SQL_SHA256: 49acbfde64755e5198268fec609ca9314deb948fb9f9a7b5c914a576a7fe0804
+
+jobs:
+  preflight:
+    name: Validar autorização e pacote sem secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Validar autorização e contexto
+        shell: bash
+        env:
+          CONFIRM_TARGET: ${{ inputs.confirm_target }}
+          CONFIRM_ACTION: ${{ inputs.confirm_action }}
+          CONFIRM_CHANGE: ${{ inputs.confirm_change }}
+        run: |
+          set -Eeuo pipefail
+          set +x
+
+          test "$GITHUB_REPOSITORY" = "contatommoraes-bot/pilotogdt"
+          test "$GITHUB_ACTOR" = "contatommoraes-bot"
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$CONFIRM_TARGET" = "HOMOLOG_FQQFFQFSQJXIKLIZUQTO"
+          test "$CONFIRM_ACTION" = "APLICAR_BASELINE_MINIMA_FATIA1"
+          test "$CONFIRM_CHANGE" = "ENTENDO_QUE_ESTA_EXECUCAO_ALTERA_A_HOMOLOGACAO"
+
+      - name: Obter commit exato sem persistir credenciais
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Validar commit e pacote congelado
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +x
+
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -e "$BASELINE_SQL_PATH"
+          test -f "$BASELINE_SQL_PATH"
+          test ! -L "$BASELINE_SQL_PATH"
+          test -r "$BASELINE_SQL_PATH"
+
+          mode="$(stat -c '%a' -- "$BASELINE_SQL_PATH")"
+          mode="$(printf '%03d' "$((10#$mode % 1000))")"
+          case "$mode" in
+            *[2367]?|*?[2367])
+              echo "ABORTADO: SQL gravável por grupo ou outros." >&2
+              exit 3
+              ;;
+          esac
+
+          test "$(head -c 3 -- "$BASELINE_SQL_PATH" | od -An -tx1 | tr -d ' \n')" != "efbbbf"
+          test "$(awk 'NF && $1 !~ /^--/ { print; exit }' "$BASELINE_SQL_PATH")" = "BEGIN;"
+          test "$(awk 'NF && $1 !~ /^--/ { line=$0 } END { print line }' "$BASELINE_SQL_PATH")" = "COMMIT;"
+          test "$(grep -Ec '^[[:space:]]*BEGIN;[[:space:]]*$' "$BASELINE_SQL_PATH")" = "1"
+          test "$(grep -Ec '^[[:space:]]*COMMIT;[[:space:]]*$' "$BASELINE_SQL_PATH")" = "1"
+          printf '%s  %s\n' "$BASELINE_SQL_SHA256" "$BASELINE_SQL_PATH" | sha256sum -c -
+
+  apply-baseline:
+    name: Aplicar baseline mínima somente na homologação
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: GDT-HOMOLOG-F1
+
+    steps:
+      - name: Revalidar autorização e contexto protegido
+        shell: bash
+        env:
+          CONFIRM_TARGET: ${{ inputs.confirm_target }}
+          CONFIRM_ACTION: ${{ inputs.confirm_action }}
+          CONFIRM_CHANGE: ${{ inputs.confirm_change }}
+        run: |
+          set -Eeuo pipefail
+          set +x
+
+          test "$GITHUB_REPOSITORY" = "contatommoraes-bot/pilotogdt"
+          test "$GITHUB_ACTOR" = "contatommoraes-bot"
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$CONFIRM_TARGET" = "HOMOLOG_FQQFFQFSQJXIKLIZUQTO"
+          test "$CONFIRM_ACTION" = "APLICAR_BASELINE_MINIMA_FATIA1"
+          test "$CONFIRM_CHANGE" = "ENTENDO_QUE_ESTA_EXECUCAO_ALTERA_A_HOMOLOGACAO"
+
+      - name: Obter novamente o commit exato
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Revalidar commit e SHA-256 do SQL
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +x
+
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -f "$BASELINE_SQL_PATH"
+          test ! -L "$BASELINE_SQL_PATH"
+          printf '%s  %s\n' "$BASELINE_SQL_SHA256" "$BASELINE_SQL_PATH" | sha256sum -c -
+
+      - name: Instalar e endurecer cliente PostgreSQL
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          set +x
+
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client
+
+          mapfile -t PSQL_VERSIONED < <(
+            find /usr/lib/postgresql -mindepth 3 -maxdepth 3 \
+              -path '/usr/lib/postgresql/*/bin/psql' \
+              -type f ! -type l -print | sort -V
+          )
+          test "${#PSQL_VERSIONED[@]}" -gt 0
+          sudo install -o root -g root -m 0755 \
+            -- "${PSQL_VERSIONED[-1]}" /usr/local/bin/psql
+
+          test -f /usr/local/bin/psql
+          test ! -L /usr/local/bin/psql
+          test -x /usr/local/bin/psql
+          test "$(stat -c '%a' -- /usr/local/bin/psql)" = "755"
+          test "$(stat -c '%U:%G' -- /usr/local/bin/psql)" = "root:root"
+          test "$(command -v psql)" = "/usr/local/bin/psql"
+
+      - name: Aplicar pacote congelado com saída sanitizada
+        shell: bash
+        env:
+          HOMOLOG_DATABASE_URL: ${{ secrets.HOMOLOG_DATABASE_URL }}
+        run: |
+          set -Eeuo pipefail
+          set +x
+          umask 077
+
+          SAFE_PATH='/usr/local/bin:/usr/bin:/bin'
+          HOMOLOG_REF='fqqffqfsqjxiklizuqto'
+          PRODUCTION_REF='fipyeknmajdkihuowrpk'
+          EXPECTED_USER="postgres.${HOMOLOG_REF}"
+          EXPECTED_PORT='5432'
+          EXPECTED_DATABASE='postgres'
+          TMPDIR_RUN=''
+
+          cleanup() {
+            if [ -n "${TMPDIR_RUN:-}" ] && [ -d "$TMPDIR_RUN" ]; then
+              rm -rf -- "$TMPDIR_RUN" || true
+            fi
+            TMPDIR_RUN=''
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+
+          abort() {
+            printf 'ABORTADO: %s\n' "$1" >&2
+            exit "${2:-2}"
+          }
+
+          test -n "${HOMOLOG_DATABASE_URL:-}" || abort 'secret de homologação ausente ou vazio'
+
+          unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE \
+            PGSERVICEFILE PGOPTIONS PGPASSFILE PGSSLMODE PGSSLCERT PGSSLKEY \
+            PGSSLROOTCERT PGSSLCRL PGREQUIRESSL PGCONNECT_TIMEOUT PGCLIENTENCODING \
+            PGTARGETSESSIONATTRS PGAPPNAME PGCHANNELBINDING PGKRBSRVNAME PGGSSLIB \
+            PGSYSCONFDIR PGLOCALEDIR PGTZ PGDATESTYLE PGGEQO 2>/dev/null || true
+
+          TMPDIR_RUN="$(mktemp -d "${RUNNER_TEMP%/}/fatia1-baseline.XXXXXX")"
+          chmod 700 -- "$TMPDIR_RUN"
+          PASSFILE="$TMPDIR_RUN/pgpass"
+          CONNECTION_FILE="$TMPDIR_RUN/connection.env"
+          SECRET_FILE="$TMPDIR_RUN/connection.secret"
+          STDOUT_FILE="$TMPDIR_RUN/psql.stdout"
+          STDERR_FILE="$TMPDIR_RUN/psql.stderr"
+
+          printf '%s' "$HOMOLOG_DATABASE_URL" > "$SECRET_FILE"
+          chmod 600 -- "$SECRET_FILE"
+
+          export HOMOLOG_DATABASE_URL
+          python3 - "$PASSFILE" "$CONNECTION_FILE" "$EXPECTED_USER" \
+            "$HOMOLOG_REF" "$PRODUCTION_REF" "$EXPECTED_PORT" "$EXPECTED_DATABASE" <<'PY_PARSE'
+          import os
+          import re
+          import sys
+          import unicodedata
+          from urllib.parse import unquote, urlsplit
+
+          passfile, connection_file, expected_user, homolog_ref, production_ref, expected_port, expected_database = sys.argv[1:8]
+          raw_url = os.environ["HOMOLOG_DATABASE_URL"]
+
+          if any(char in raw_url for char in "'\"") or re.search(r"\s", raw_url):
+              raise SystemExit("URL de conexão contém caracteres proibidos")
+
+          try:
+              parsed = urlsplit(raw_url)
+              port = parsed.port
+              username = unquote(parsed.username or "", errors="strict")
+              password = unquote(parsed.password or "", errors="strict")
+              hostname = unquote(parsed.hostname or "", errors="strict")
+              database = unquote(parsed.path.lstrip("/"), errors="strict")
+          except (TypeError, UnicodeError, ValueError):
+              raise SystemExit("URL de conexão inválida")
+
+          components = (raw_url, username, password, hostname, database)
+          if production_ref in "\n".join(components):
+              raise SystemExit("referência de produção detectada")
+          if homolog_ref not in raw_url:
+              raise SystemExit("referência obrigatória de homologação ausente")
+          if parsed.scheme != "postgresql":
+              raise SystemExit("protocolo PostgreSQL inválido")
+          if username != expected_user:
+              raise SystemExit("usuário de homologação inválido")
+          if re.fullmatch(r"aws-[a-z0-9-]+\.pooler\.supabase\.com", hostname) is None:
+              raise SystemExit("host do Session Pooler inválido")
+          if port != int(expected_port):
+              raise SystemExit("porta de homologação inválida")
+          if database != expected_database or parsed.query or parsed.fragment:
+              raise SystemExit("database de homologação inválida")
+          if not password:
+              raise SystemExit("senha ausente")
+          if any(
+              unicodedata.category(char) == "Cc" or unicodedata.category(char) in {"Zl", "Zp"}
+              for value in (username, password, hostname)
+              for char in value
+          ):
+              raise SystemExit("componente de conexão contém caractere de controle")
+
+          for value in (raw_url, password, username, hostname):
+              print(f"::add-mask::{value}")
+
+          def escape_pgpass(value: str) -> str:
+              return value.replace("\\", "\\\\").replace(":", "\\:")
+
+          pgpass_line = ":".join(
+              escape_pgpass(value)
+              for value in (hostname, expected_port, expected_database, username, password)
+          ) + "\n"
+          fd = os.open(passfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+          with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+              handle.write(pgpass_line)
+          os.chmod(passfile, 0o600)
+
+          fd = os.open(connection_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+          with os.fdopen(fd, "w", encoding="ascii", newline="") as handle:
+              handle.write(f"PGHOST={hostname}\n")
+          os.chmod(connection_file, 0o600)
+          PY_PARSE
+
+          unset HOMOLOG_DATABASE_URL
+          test "${HOMOLOG_DATABASE_URL+set}" != "set" || abort 'URL permaneceu no ambiente'
+          test -f "$PASSFILE" && test ! -L "$PASSFILE"
+          test "$(stat -c '%a' -- "$PASSFILE")" = "600"
+          test -f "$CONNECTION_FILE" && test ! -L "$CONNECTION_FILE"
+          # shellcheck disable=SC1090
+          source "$CONNECTION_FILE"
+
+          PSQL_PATH='/usr/local/bin/psql'
+          test "$(command -v psql)" = "$PSQL_PATH"
+          test -f "$PSQL_PATH" && test ! -L "$PSQL_PATH" && test -x "$PSQL_PATH"
+          psql_mode="$(stat -c '%a' -- "$PSQL_PATH")"
+          case "$psql_mode" in
+            *[2367]?|*?[2367]) abort 'binário psql gravável por grupo ou outros' 10 ;;
+          esac
+
+          set +e
+          env -i \
+            HOME="$TMPDIR_RUN" \
+            LC_ALL=C.UTF-8 \
+            PATH="$SAFE_PATH" \
+            PGHOST="$PGHOST" \
+            PGPORT="$EXPECTED_PORT" \
+            PGDATABASE="$EXPECTED_DATABASE" \
+            PGUSER="$EXPECTED_USER" \
+            PGPASSFILE="$PASSFILE" \
+            PGSSLMODE=require \
+            PGCONNECT_TIMEOUT=15 \
+            PAGER=cat \
+            PSQL_PAGER=cat \
+            "$PSQL_PATH" \
+              -X \
+              --no-psqlrc \
+              --no-password \
+              -P pager=off \
+              -v ON_ERROR_STOP=1 \
+              -f "$BASELINE_SQL_PATH" \
+              >"$STDOUT_FILE" 2>"$STDERR_FILE"
+          psql_rc=$?
+          set -e
+
+          if [ "$psql_rc" -ne 0 ]; then
+            python3 - "$SECRET_FILE" "$PASSFILE" "$CONNECTION_FILE" \
+              "$STDOUT_FILE" "$STDERR_FILE" <<'PY_SANITIZE'
+          import re
+          import sys
+          from pathlib import Path
+          from urllib.parse import quote, quote_plus, unquote, urlsplit
+
+          secret_file, passfile, connection_file, stdout_file, stderr_file = map(Path, sys.argv[1:6])
+          raw_url = secret_file.read_text(encoding="utf-8")
+          parsed = urlsplit(raw_url)
+          password = unquote(parsed.password or "")
+          username = unquote(parsed.username or "")
+          hostname = unquote(parsed.hostname or "")
+
+          def sanitize(text: str) -> str:
+              replacements = {
+                  raw_url: "[REDACTED_DATABASE_URL]",
+                  password: "[REDACTED_PASSWORD]",
+                  username: "[REDACTED_USER]",
+                  hostname: "[REDACTED_HOST]",
+              }
+              for value, marker in list(replacements.items()):
+                  if value:
+                      replacements[quote(value, safe="")] = marker
+                      replacements[quote_plus(value, safe="")] = marker
+              for value, marker in sorted(replacements.items(), key=lambda item: len(item[0]), reverse=True):
+                  if value:
+                      text = text.replace(value, marker)
+              text = re.sub(r"(?i)postgres(?:ql)?://[^\s\"'<>]+", "[REDACTED_DATABASE_URL]", text)
+              text = re.sub(
+                  r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b",
+                  "[REDACTED_UUID]",
+                  text,
+              )
+              text = re.sub(r"(?i)\b[0-9a-f]{64}\b", "[REDACTED_SHA256]", text)
+              text = re.sub(
+                  r"(?im)(\b(?:batch_ids|data_source_id|file_hash)\b\s*(?:=|:|\|)\s*)([^\r\n|]+)",
+                  r"\1[REDACTED_OPERATIONAL_IDENTIFIER]",
+                  text,
+              )
+              return text
+
+          sanitized_stdout = sanitize(stdout_file.read_text(encoding="utf-8", errors="replace"))
+          sanitized_stderr = sanitize(stderr_file.read_text(encoding="utf-8", errors="replace"))
+          if sanitized_stdout.strip():
+              sys.stdout.write(sanitized_stdout)
+          if sanitized_stderr.strip():
+              sys.stderr.write(sanitized_stderr)
+          PY_SANITIZE
+            printf 'Aplicação da baseline falhou com exit code %s.\n' "$psql_rc" >&2
+            exit "$psql_rc"
+          fi
+
+          printf 'Baseline mínima concluída com exit code 0.\n'
+          printf 'Commit aplicado: %s\n' "$GITHUB_SHA"
+          printf 'Arquivo aplicado: %s\n' "$BASELINE_SQL_PATH"
