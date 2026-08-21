@@ -26,45 +26,66 @@ interface OSRMRouteResponse {
 /**
  * Calcula rota via OSRM (Open Source Routing Machine)
  */
+const OSRM_ENDPOINTS = [
+  "https://router.project-osrm.org/route/v1/driving",
+  "https://routing.openstreetmap.de/routed-car/route/v1/driving",
+];
+
 export async function calculateRouteWithOSRM(
   coordinates: string,
 ): Promise<{ ok: true; data: OSRMRouteResponse } | { ok: false; httpStatus?: number; code?: string; message: string }> {
-  try {
-    // coordinates format: "lng,lat;lng,lat;lng,lat"
-    const url = `https://router.project-osrm.org/route/v1/driving/${coordinates}?overview=full&geometries=polyline&steps=true`;
+  let lastFailure: { ok: false; httpStatus?: number; code?: string; message: string } = {
+    ok: false,
+    message: "Não foi possível contatar o provedor de rota.",
+  };
 
-    const response = await fetch(url, {
-      headers: {
-        "User-Agent": "GDT-Roteirizacao/1.0 (+https://pilotogdt.lovable.app)",
-        Accept: "application/json",
-      },
-    });
-    const bodyText = await response.text();
-    let parsed: any = null;
-    try { parsed = JSON.parse(bodyText); } catch { /* not json */ }
+  for (const base of OSRM_ENDPOINTS) {
+    try {
+      // coordinates format: "lng,lat;lng,lat;lng,lat"
+      const url = `${base}/${coordinates}?overview=full&geometries=polyline&steps=true`;
 
-    if (!response.ok) {
-      console.error(`[OSRM] HTTP ${response.status} body=${bodyText.slice(0, 500)}`);
-      if (response.status === 429) {
-        return { ok: false, httpStatus: 429, message: "O provedor de rota está temporariamente indisponível (limite de requisições). Tente novamente em alguns minutos." };
+      const response = await fetch(url, {
+        headers: {
+          "User-Agent": "GDT-Roteirizacao/1.0 (+https://pilotogdt.lovable.app)",
+          Accept: "application/json",
+        },
+      });
+      const bodyText = await response.text();
+      let parsed: any = null;
+      try { parsed = JSON.parse(bodyText); } catch { /* not json */ }
+
+      if (!response.ok) {
+        console.error(`[OSRM] ${base} HTTP ${response.status} body=${bodyText.slice(0, 300)}`);
+        if (response.status === 403 || response.status === 401) {
+          lastFailure = { ok: false, httpStatus: response.status, message: "O provedor de rota recusou a requisição (HTTP 403). Tente novamente em alguns minutos." };
+          continue; // tenta o próximo provedor
+        }
+        if (response.status === 429) {
+          lastFailure = { ok: false, httpStatus: 429, message: "O provedor de rota está temporariamente indisponível (limite de requisições). Tente novamente em alguns minutos." };
+          continue;
+        }
+        if (response.status >= 500) {
+          lastFailure = { ok: false, httpStatus: response.status, message: "O provedor de rota está indisponível no momento. Tente novamente em alguns minutos." };
+          continue;
+        }
+        return { ok: false, httpStatus: response.status, code: parsed?.code, message: parsed?.message || `Provedor de rota retornou HTTP ${response.status}.` };
       }
-      if (response.status >= 500) {
-        return { ok: false, httpStatus: response.status, message: "O provedor de rota está indisponível no momento. Tente novamente em alguns minutos." };
-      }
-      return { ok: false, httpStatus: response.status, code: parsed?.code, message: parsed?.message || `Provedor de rota retornou HTTP ${response.status}.` };
-    }
 
-    const data = parsed as OSRMRouteResponse;
-    if (!data || data.code !== "Ok") {
-      console.error(`[OSRM] code=${data?.code} message=${(data as any)?.message}`);
-      return { ok: false, httpStatus: response.status, code: data?.code, message: (data as any)?.message || `Provedor retornou ${data?.code || "erro"}.` };
+      const data = parsed as OSRMRouteResponse;
+      if (!data || data.code !== "Ok") {
+        console.error(`[OSRM] code=${data?.code} message=${(data as any)?.message}`);
+        return { ok: false, httpStatus: response.status, code: data?.code, message: (data as any)?.message || `Provedor retornou ${data?.code || "erro"}.` };
+      }
+      return { ok: true, data };
+    } catch (error: any) {
+      console.error(`Falha no cálculo OSRM (${base}):`, error);
+      lastFailure = { ok: false, message: `Não foi possível contatar o provedor de rota: ${error?.message || error}` };
     }
-    return { ok: true, data };
-  } catch (error: any) {
-    console.error("Falha no cálculo OSRM:", error);
-    return { ok: false, message: `Não foi possível contatar o provedor de rota: ${error?.message || error}` };
   }
+
+  return lastFailure;
 }
+
 
 
 /**
