@@ -31,9 +31,14 @@ export async function calculateRouteWithOSRM(
 ): Promise<{ ok: true; data: OSRMRouteResponse } | { ok: false; httpStatus?: number; code?: string; message: string }> {
   try {
     // coordinates format: "lng,lat;lng,lat;lng,lat"
-    const url = `http://router.project-osrm.org/route/v1/driving/${coordinates}?overview=full&geometries=polyline&steps=true`;
+    const url = `https://router.project-osrm.org/route/v1/driving/${coordinates}?overview=full&geometries=polyline&steps=true`;
 
-    const response = await fetch(url);
+    const response = await fetch(url, {
+      headers: {
+        "User-Agent": "GDT-Roteirizacao/1.0 (+https://pilotogdt.lovable.app)",
+        Accept: "application/json",
+      },
+    });
     const bodyText = await response.text();
     let parsed: any = null;
     try { parsed = JSON.parse(bodyText); } catch { /* not json */ }
