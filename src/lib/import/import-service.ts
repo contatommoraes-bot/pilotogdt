@@ -11,7 +11,7 @@ export type ImportBatchController = {
   markProcessing(): Promise<void>;
   markSuccess(report: ImportReport): Promise<void>;
   markError(message: string, report?: ImportReport): Promise<void>;
-  recoverPending?(attendanceHashes: string[]): Promise<void>;
+  recoverPending?(attendanceHashes: string[]): Promise<number | void>;
 };
 
 export function sanitizeImportError(error: unknown): string {

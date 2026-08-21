@@ -10,12 +10,13 @@ import { touchLastLogin } from "@/lib/api/user-management.functions";
 
 export const Route = createFileRoute("/auth")({
   ssr: false,
-  validateSearch: (s: Record<string, unknown>) => ({
-    next:
+  validateSearch: (s: Record<string, unknown>): { next?: string } => {
+    const next =
       typeof s.next === "string" && s.next.startsWith("/") && !s.next.startsWith("//")
         ? s.next
-        : undefined,
-  }),
+        : undefined;
+    return next ? { next } : {};
+  },
   component: AuthPage,
 });
 

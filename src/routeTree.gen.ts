@@ -167,7 +167,6 @@ const DotlovableOauthConsentRoute = DotlovableOauthConsentRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/api/automatic-connect-import': typeof ApiAutomaticConnectImportRoute
   '/auth': typeof AuthRoute
   '/mcp': typeof McpRoute
   '/set-password': typeof SetPasswordRoute
@@ -186,13 +185,13 @@ export interface FileRoutesByFullPath {
   '/team': typeof AuthenticatedTeamRoute
   '/technicians-base': typeof AuthenticatedTechniciansBaseRoute
   '/users': typeof AuthenticatedUsersRoute
+  '/api/automatic-connect-import': typeof ApiAutomaticConnectImportRoute
   '/.lovable/oauth/consent': typeof DotlovableOauthConsentRoute
   '/.mcp/invoke-tool/$tool': typeof Char91DotmcpChar93InvokeToolToolRoute
   '/admin/technicians': typeof AuthenticatedAdminTechniciansRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/api/automatic-connect-import': typeof ApiAutomaticConnectImportRoute
   '/auth': typeof AuthRoute
   '/mcp': typeof McpRoute
   '/set-password': typeof SetPasswordRoute
@@ -211,6 +210,7 @@ export interface FileRoutesByTo {
   '/team': typeof AuthenticatedTeamRoute
   '/technicians-base': typeof AuthenticatedTechniciansBaseRoute
   '/users': typeof AuthenticatedUsersRoute
+  '/api/automatic-connect-import': typeof ApiAutomaticConnectImportRoute
   '/.lovable/oauth/consent': typeof DotlovableOauthConsentRoute
   '/.mcp/invoke-tool/$tool': typeof Char91DotmcpChar93InvokeToolToolRoute
   '/admin/technicians': typeof AuthenticatedAdminTechniciansRoute
@@ -218,7 +218,6 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/api/automatic-connect-import': typeof ApiAutomaticConnectImportRoute
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRoute
   '/mcp': typeof McpRoute
@@ -238,6 +237,7 @@ export interface FileRoutesById {
   '/_authenticated/team': typeof AuthenticatedTeamRoute
   '/_authenticated/technicians-base': typeof AuthenticatedTechniciansBaseRoute
   '/_authenticated/users': typeof AuthenticatedUsersRoute
+  '/api/automatic-connect-import': typeof ApiAutomaticConnectImportRoute
   '/.lovable/oauth/consent': typeof DotlovableOauthConsentRoute
   '/.mcp/invoke-tool/$tool': typeof Char91DotmcpChar93InvokeToolToolRoute
   '/_authenticated/admin/technicians': typeof AuthenticatedAdminTechniciansRoute
@@ -246,7 +246,6 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
-    | '/api/automatic-connect-import'
     | '/auth'
     | '/mcp'
     | '/set-password'
@@ -265,13 +264,13 @@ export interface FileRouteTypes {
     | '/team'
     | '/technicians-base'
     | '/users'
+    | '/api/automatic-connect-import'
     | '/.lovable/oauth/consent'
     | '/.mcp/invoke-tool/$tool'
     | '/admin/technicians'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
-    | '/api/automatic-connect-import'
     | '/auth'
     | '/mcp'
     | '/set-password'
@@ -290,13 +289,13 @@ export interface FileRouteTypes {
     | '/team'
     | '/technicians-base'
     | '/users'
+    | '/api/automatic-connect-import'
     | '/.lovable/oauth/consent'
     | '/.mcp/invoke-tool/$tool'
     | '/admin/technicians'
   id:
     | '__root__'
     | '/'
-    | '/api/automatic-connect-import'
     | '/_authenticated'
     | '/auth'
     | '/mcp'
@@ -316,6 +315,7 @@ export interface FileRouteTypes {
     | '/_authenticated/team'
     | '/_authenticated/technicians-base'
     | '/_authenticated/users'
+    | '/api/automatic-connect-import'
     | '/.lovable/oauth/consent'
     | '/.mcp/invoke-tool/$tool'
     | '/_authenticated/admin/technicians'
@@ -323,26 +323,19 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  ApiAutomaticConnectImportRoute: typeof ApiAutomaticConnectImportRoute
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
   McpRoute: typeof McpRoute
   SetPasswordRoute: typeof SetPasswordRoute
   Char91DotmcpChar93ListToolsRoute: typeof Char91DotmcpChar93ListToolsRoute
   Char91DotwellKnownChar93OauthProtectedResourceRoute: typeof Char91DotwellKnownChar93OauthProtectedResourceRoute
+  ApiAutomaticConnectImportRoute: typeof ApiAutomaticConnectImportRoute
   DotlovableOauthConsentRoute: typeof DotlovableOauthConsentRoute
   Char91DotmcpChar93InvokeToolToolRoute: typeof Char91DotmcpChar93InvokeToolToolRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/api/automatic-connect-import': {
-      id: '/api/automatic-connect-import'
-      path: '/api/automatic-connect-import'
-      fullPath: '/api/automatic-connect-import'
-      preLoaderRoute: typeof ApiAutomaticConnectImportRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/set-password': {
       id: '/set-password'
       path: '/set-password'
@@ -376,6 +369,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/automatic-connect-import': {
+      id: '/api/automatic-connect-import'
+      path: '/api/automatic-connect-import'
+      fullPath: '/api/automatic-connect-import'
+      preLoaderRoute: typeof ApiAutomaticConnectImportRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authenticated/users': {
@@ -546,7 +546,6 @@ const AuthenticatedRouteRouteWithChildren =
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  ApiAutomaticConnectImportRoute: ApiAutomaticConnectImportRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
   McpRoute: McpRoute,
@@ -554,6 +553,7 @@ const rootRouteChildren: RootRouteChildren = {
   Char91DotmcpChar93ListToolsRoute: Char91DotmcpChar93ListToolsRoute,
   Char91DotwellKnownChar93OauthProtectedResourceRoute:
     Char91DotwellKnownChar93OauthProtectedResourceRoute,
+  ApiAutomaticConnectImportRoute: ApiAutomaticConnectImportRoute,
   DotlovableOauthConsentRoute: DotlovableOauthConsentRoute,
   Char91DotmcpChar93InvokeToolToolRoute: Char91DotmcpChar93InvokeToolToolRoute,
 }

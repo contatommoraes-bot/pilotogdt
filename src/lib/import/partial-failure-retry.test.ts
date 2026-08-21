@@ -64,7 +64,8 @@ class Query {
     if (this.table === "raw_attendances" && this.innerSuccess) {
       rows = rows.filter(
         (row) =>
-          this.batches.find((batch) => batch.id === row.import_batch_id)?.status === "success",
+          this.batches.find((batch) => batch.id === (row as Raw).import_batch_id)?.status ===
+          "success",
       );
     }
     if (this.updateValue) rows.forEach((row) => Object.assign(row, this.updateValue));
