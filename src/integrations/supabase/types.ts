@@ -240,11 +240,12 @@ export type Database = {
           file_name: string | null
           finished_at: string | null
           id: string
-          imported_by: string
+          imported_by: string | null
           imported_rows: number
           invalid_cod_discarded: number
           invalid_rows_discarded: number
           layout_version: string | null
+          origin: string
           started_at: string
           status: string
           technicians_created: number
@@ -262,11 +263,12 @@ export type Database = {
           file_name?: string | null
           finished_at?: string | null
           id?: string
-          imported_by: string
+          imported_by?: string | null
           imported_rows?: number
           invalid_cod_discarded?: number
           invalid_rows_discarded?: number
           layout_version?: string | null
+          origin?: string
           started_at?: string
           status?: string
           technicians_created?: number
@@ -284,11 +286,12 @@ export type Database = {
           file_name?: string | null
           finished_at?: string | null
           id?: string
-          imported_by?: string
+          imported_by?: string | null
           imported_rows?: number
           invalid_cod_discarded?: number
           invalid_rows_discarded?: number
           layout_version?: string | null
+          origin?: string
           started_at?: string
           status?: string
           technicians_created?: number
@@ -1272,6 +1275,10 @@ export type Database = {
       fn_is_coord_in_operational_area: {
         Args: { p_city: string; p_lat: number; p_lng: number; p_state: string }
         Returns: boolean
+      }
+      fn_mark_import_batch_processing: {
+        Args: { _batch_id: string }
+        Returns: undefined
       }
       fn_open_import_batch: {
         Args: {
