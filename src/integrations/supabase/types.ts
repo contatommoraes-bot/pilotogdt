@@ -26,6 +26,7 @@ export type Database = {
           old_latitude: number | null
           old_longitude: number | null
         }
+        ComputedFields: never
         Insert: {
           address_id: string
           corrected_by?: string | null
@@ -91,6 +92,7 @@ export type Database = {
           street_name: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           audit_query?: string | null
           city?: string | null
@@ -168,6 +170,7 @@ export type Database = {
           type: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           code: string
@@ -203,6 +206,7 @@ export type Database = {
           requires_cop_validation: boolean
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           classification?: string
@@ -251,8 +255,9 @@ export type Database = {
           technicians_created: number
           total_rows: number
           updated_at: string
-          warnings: Json
+          warnings: NonNullable<Json>
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           data_source_id: string
@@ -274,7 +279,7 @@ export type Database = {
           technicians_created?: number
           total_rows?: number
           updated_at?: string
-          warnings?: Json
+          warnings?: NonNullable<Json>
         }
         Update: {
           created_at?: string
@@ -297,7 +302,7 @@ export type Database = {
           technicians_created?: number
           total_rows?: number
           updated_at?: string
-          warnings?: Json
+          warnings?: NonNullable<Json>
         }
         Relationships: [
           {
@@ -323,6 +328,7 @@ export type Database = {
           state: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           city: string
@@ -384,6 +390,7 @@ export type Database = {
           visit_type: string | null
           work_order: string | null
         }
+        ComputedFields: never
         Insert: {
           address_id?: string | null
           anomaly_reason?: string | null
@@ -504,6 +511,7 @@ export type Database = {
           uf: string | null
           work_order: string | null
         }
+        ComputedFields: never
         Insert: {
           address_id?: string | null
           attendance_hash: string
@@ -625,15 +633,16 @@ export type Database = {
           id: string
           provider: string
           request_hash: string
-          response_data: Json
+          response_data: NonNullable<Json>
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           expires_at?: string | null
           id?: string
           provider?: string
           request_hash: string
-          response_data: Json
+          response_data: NonNullable<Json>
         }
         Update: {
           created_at?: string
@@ -641,7 +650,7 @@ export type Database = {
           id?: string
           provider?: string
           request_hash?: string
-          response_data?: Json
+          response_data?: NonNullable<Json>
         }
         Relationships: []
       }
@@ -665,6 +674,7 @@ export type Database = {
           snapshot_longitude: number | null
           waypoint_type: Database["public"]["Enums"]["waypoint_type"] | null
         }
+        ComputedFields: never
         Insert: {
           adjustment_notes?: string | null
           adjustment_reason?: string | null
@@ -762,6 +772,7 @@ export type Database = {
           total_visits_found: number | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           adjustment_notes?: string | null
           adjustment_reason?: string | null
@@ -865,6 +876,7 @@ export type Database = {
           tipo_os: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           created_at?: string
@@ -908,6 +920,7 @@ export type Database = {
           technician_name: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           base_address?: string | null
@@ -985,7 +998,7 @@ export type Database = {
           actor_profile_id: string | null
           actor_user_id: string | null
           created_at: string
-          details: Json
+          details: NonNullable<Json>
           id: string
           target_downtime_code_id: string | null
           target_operational_area_id: string | null
@@ -993,12 +1006,13 @@ export type Database = {
           target_technician_id: string | null
           target_user_profile_id: string | null
         }
+        ComputedFields: never
         Insert: {
           action: string
           actor_profile_id?: string | null
           actor_user_id?: string | null
           created_at?: string
-          details?: Json
+          details?: NonNullable<Json>
           id?: string
           target_downtime_code_id?: string | null
           target_operational_area_id?: string | null
@@ -1011,7 +1025,7 @@ export type Database = {
           actor_profile_id?: string | null
           actor_user_id?: string | null
           created_at?: string
-          details?: Json
+          details?: NonNullable<Json>
           id?: string
           target_downtime_code_id?: string | null
           target_operational_area_id?: string | null
@@ -1078,6 +1092,7 @@ export type Database = {
           updated_at: string
           user_profile_id: string
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           grant_reason?: string | null
@@ -1127,6 +1142,7 @@ export type Database = {
           status: Database["public"]["Enums"]["user_status"]
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           auth_user_id: string
           created_at?: string
@@ -1163,6 +1179,7 @@ export type Database = {
           updated_at: string
           user_profile_id: string
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           assigned_by?: string | null
@@ -1230,14 +1247,17 @@ export type Database = {
         Args: { p_full_address: string }
         Returns: string
       }
-      execute_global_backfill: { Args: never; Returns: Json }
+      execute_global_backfill: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       extract_door_number: { Args: { raw_numero: string }; Returns: string }
       extract_neighborhood_from_number: {
         Args: { raw_numero: string }
         Returns: string
       }
       fn_backfill_visit_snapshots: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           updated_count: number
         }[]
@@ -1301,14 +1321,20 @@ export type Database = {
         }
         Returns: string
       }
-      get_global_audit_stats: { Args: never; Returns: Json }
+      get_global_audit_stats: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       has_role: { Args: { _role: string; _uid: string }; Returns: boolean }
       is_active_non_consulta: { Args: { _uid?: string }; Returns: boolean }
       is_active_operator: { Args: { _uid?: string }; Returns: boolean }
       is_active_profile: { Args: { _uid?: string }; Returns: boolean }
       is_admin: { Args: { _uid?: string }; Returns: boolean }
       is_management: { Args: { _uid?: string }; Returns: boolean }
-      my_visible_technician_ids: { Args: never; Returns: string[] }
+      my_visible_technician_ids: {
+        Args: Record<PropertyKey, never>
+        Returns: string[]
+      }
       parse_excel_number: {
         Args: { p_numero_raw: string }
         Returns: {
@@ -1529,12 +1555,12 @@ export type Tables<
   DefaultSchemaTableNameOrOptions extends
     | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
         DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -1558,11 +1584,11 @@ export type TablesInsert<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -1583,11 +1609,11 @@ export type TablesUpdate<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -1608,11 +1634,11 @@ export type Enums<
   DefaultSchemaEnumNameOrOptions extends
     | keyof DefaultSchema["Enums"]
     | { schema: keyof DatabaseWithoutInternals },
-  EnumName extends DefaultSchemaEnumNameOrOptions extends {
+  EnumName extends (DefaultSchemaEnumNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaEnumNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -1625,11 +1651,11 @@ export type CompositeTypes<
   PublicCompositeTypeNameOrOptions extends
     | keyof DefaultSchema["CompositeTypes"]
     | { schema: keyof DatabaseWithoutInternals },
-  CompositeTypeName extends PublicCompositeTypeNameOrOptions extends {
+  CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
-    : never = never,
+    : never) = never,
 > = PublicCompositeTypeNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
